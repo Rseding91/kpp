@@ -3435,6 +3435,11 @@ auto GlobalScope::Impl::astNeedsArguments(Node* n, Scope* scope, const LocalStac
       auto* named = static_cast<NamedType*>(n);
       if (typeTraitPart(named->name, scope, locals, depth + 1))
         return true; // `RemoveReference<T>&&` (std::move's result): the trait of the deduced T, not T
+      // `decltype(D)::PayloadType` of a `template<auto D>`: a member of the class the decltype gives under the arguments,
+      // which the generic type cannot name, `auto` having no members (until 2026-11-29 the call's type was unknown, so a
+      // requirement calling it was false, silently)
+      if (named->name.typeQualifier && astNeedsArguments(named->name.typeQualifier, scope, locals, depth + 1))
+        return true;
       bool hasArgs = false;
       for (const NamePart& part : named->name.parts)
         for (Node* arg : part.templateArgs)
