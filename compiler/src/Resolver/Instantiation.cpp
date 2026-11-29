@@ -1739,10 +1739,24 @@ auto GlobalScope::Impl::typeOfTypeDecl(Decl* d, const Lookup& l, const NamePart&
               const Ty* self = selfType(s->owner);
               return self && own ? substitute(self, *own) : self;
             }
-        // Injected class name inside its own template, or a dependent mention: keep parameters.
+        // Injected class name inside its own template, or a dependent mention: keep parameters. A pack bound to its elements
+        // gives them, as the instance's own type has them (substitute splices them; a pack before another parameter stays one
+        // argument there, and here). Until 2026-11-29 `Row` in Row<i32, f64, u8> was Row<i32, [f64, u8]>, another type
+        // printed alike: `std::isSame<Row, Row<T, Ts...>>` and `std::isSame<This, Row<T, Ts...>>` were false, silently,
+        // `const Row* self = &this;` did not convert, and Unreal's TVariant's `const_cast<TVariant*>(&this)->TryGet<U>()`
+        // reached a storage whose sizes were no constants.
         args.clear();
+        bool packPerArgument = false;
+        for (size_t i = 0; i + 1 < params.size(); ++i)
+          packPerArgument = packPerArgument || static_cast<TemplateParamDecl*>(params[i])->isPack;
         for (Decl* p : params)
-          args.push_back(own && own->find(p) ? own->find(p) : types.param(p));
+        {
+          const Ty* a = own && own->find(p) ? own->find(p) : types.param(p);
+          if (!packPerArgument && a && a->kind == TyKind::Pack && static_cast<TemplateParamDecl*>(p)->isPack)
+            args.insert(args.end(), a->args.begin(), a->args.end());
+          else
+            args.push_back(a);
+        }
       }
       normalizeValueArgs(params, args, def, depth);
       if (enclosing)
