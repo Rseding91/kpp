@@ -980,6 +980,20 @@ auto GlobalScope::Impl::traitValueUncached(std::string_view name, const std::vec
         if (std::optional<bool> reached = publicBaseOf(f, t, 0); !reached || !*reached)
           return reached;
     }
+    // A class's object to its own class or a base by value: the copy or move construction that declval's value chooses
+    // ([dcl.init.general] 16.6.2), none when that constructor is deleted or private: isConvertible<NotCopyable, NotCopyable>
+    // (its copy constructor deleted, which leaves it no move constructor) held until 2026-11-29, the conversion ranked as the
+    // identity whatever the constructors.
+    if (to->kind == TyKind::Class && !to->isBraceList())
+    {
+      const Ty* f = types.unqualified(types.stripRef(from));
+      const Ty* t = types.unqualified(to);
+      if (f->kind == TyKind::Class && !f->isBraceList() && (f == t || isBaseClass(t, f)))
+      {
+        bool lvalue = from->kind == TyKind::LRef;
+        return constructibleFromSelf(types.qualified(t, types.stripRef(from)->isConst, false), !lvalue, TraitForm::Plain);
+      }
+    }
     return conversionRank(from, to) < NotViable;
   }
   // The traits that need a class's members, answered as C++'s intrinsics answer them; nullopt
