@@ -1360,13 +1360,13 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
         if (names.count(name))
           library.used[header].insert(name);
   };
+  // Each output file's text: its pieces joined, a header's first, and each body defined below its declaration moved to
+  // it. Then what every file's text holds of the not-equal operators of a class defined in another file
+  // (NotEqualsAcross), before each file's are dropped.
+  std::map<std::string, std::string> joinedTexts;
   for (auto& [key, pieces] : outputs)
   {
     std::stable_sort(pieces.begin(), pieces.end(), [](const Piece& a, const Piece& b) { return a.header && !b.header; });
-    std::filesystem::path outPath = outDir / outputKey(key);
-    std::error_code ec;
-    std::filesystem::create_directories(outPath.parent_path(), ec);
-    OverrideFile* ov = overrideFor(key);
     // (no line naming the sources: the file reads as the program's own, kovarex 2026-11-04;
     // CONVERSION.md lists what each file was converted from)
     std::string text;
@@ -1402,9 +1402,20 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
         text += '\n';
       text += '\n';
     }
-    text = resolveInlineBodies(std::move(text), total);
+    joinedTexts[key] = resolveInlineBodies(std::move(text), total);
+  }
+  NotEqualsAcross notEqualsAcross;
+  for (const auto& [key, text] : joinedTexts)
+    noteNotEqualsAcross(text, notEqualsAcross);
+  for (auto& [key, pieces] : outputs)
+  {
+    std::filesystem::path outPath = outDir / outputKey(key);
+    std::error_code ec;
+    std::filesystem::create_directories(outPath.parent_path(), ec);
+    OverrideFile* ov = overrideFor(key);
+    std::string text = std::move(joinedTexts[key]);
     std::vector<std::string> notEqualReview;
-    text = withNotEqualsDropped(text, total, notEqualReview);
+    text = withNotEqualsDropped(text, total, notEqualReview, &notEqualsAcross);
     text = withSuiteHeadersResolved(std::move(text), total);
     // (a conversion the configurations merge gets them in convertMerge, the last step, with the empty
     // lines: here, around an #if group's marks, the texts of two configurations would differ; so do its

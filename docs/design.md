@@ -264,7 +264,11 @@ builds win less unless machine code is cached per function.
   becomes that `==`, its body negated (`x != y || ...` as `x == y && ...`, `!x` as `x`, anything else `!(...)`).
   Kept, each a TODO line in CONVERSION.md: virtual ones (ModSetting and its five settings, whose chain spans
   files), a body of more than one return (asserts, early returns), one with no body in its output file, an `==`
-  written through `!=`. In the game (from C:\Factorio 4c178a5b915): 170 dropped (21 defaulted, 54 negations, 95
+  written through `!=`. A declaration whose definition is in another output file (Unreal's headers and sources, in
+  Public/ and Private/: ConfigCacheIni's FConfigSection and FConfigFile) goes with that definition where it returns
+  `!(C::operator==(p))`, `!operator==(p)`, `!this->operator==(p)` or `!(*this == p)` and the class declares that
+  `==`, the program having one of each (NotEqualsAcross, 2026-11-29); any other such pair is kept, never made the
+  `==` in one file alone. In the game (from C:\Factorio 4c178a5b915): 170 dropped (21 defaulted, 54 negations, 95
   by their terms), 42 made the `==`, 18 kept for review besides SSE's six. Its IR before and after: every function
   only before is an `operator!=` (and one `==` instance now inlined everywhere), every one only after an
   `operator==`, and no call reaches another function than the `==` of a dropped `!=` (24 differ by that `==`
