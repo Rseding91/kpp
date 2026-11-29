@@ -3025,8 +3025,10 @@ name lookup" (kovarex, 2026-11-04).
   far as the walk of the variable's own file had got, so the answer depended on the order of the
   threads: OpenTTD's Squirrel, converted, had `const auto CHAINABLE_OBJ = SQCollectable;` and `class
   SQDelegable : public CHAINABLE_OBJ`, whose base was SQCollectable or none, and whose members' errors
-  changed with the thread count. The declaration's own initializer, which the parser makes of `T x(args)`
-  and which shares its type, keeps the declaration's type (`Lock Lock(&x);`: the name there finds the local,
+  changed with the thread count. The converter writes a macro whose body is a type's name (a name the
+  program declares or names as a type and never as a value) as an alias, `using CHAINABLE_OBJ =
+  SQCollectable;`. The declaration's own initializer, which the parser makes of `T x(args)` and which
+  shares its type, keeps the declaration's type (`Lock Lock(&x);`: the name there finds the local,
   declared before its initializer, [basic.scope.pdecl] 1). Whether a base makes a class polymorphic
   (the struct rule) is read from the bases' scopes, so a struct walked before its base's base clause is
   checked the same.
@@ -3081,7 +3083,8 @@ base_naming_a_variable_is_error, type_naming_a_variable_is_error,
 local_named_like_its_type_direct_initialized, functional_cast_statement_is_expression,
 chained_comparison_is_error, template_arguments_by_the_token_after, most_vexing_parse_by_scope,
 namespace_scope_parentheses_declare_a_function, call_of_a_call_stays_a_call;
-classes/struct_deriving_through_a_base_declared_later_is_error.
+classes/struct_deriving_through_a_base_declared_later_is_error; tests/cppinput
+macro_naming_a_class_is_an_alias.
 
 Default arguments add up over a function's declarations in one file, as in C++ ([dcl.fct.default] 4),
 with a difference that order independence makes: each declaration has them all, so a call before the
