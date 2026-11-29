@@ -246,9 +246,11 @@
   std::optional<bool> conceptHolds(VariableDecl* concept_, const std::vector<const Ty*>& given, int depth);
 
   // The concept a constrained template parameter of owner names (`template<SmallInt T>`,
-  // `template<SameAs<U> T>`), or null (an unconstrained one, or the type of a constant parameter:
-  // `template<Mode::Type M>`).
+  // `template<SameAs<U> T>`, a constant one's placeholder `template<SmallInt auto V>`), or null (an
+  // unconstrained one, or the type of a constant parameter: `template<Mode::Type M>`).
   VariableDecl* typeConstraintOf(const TemplateParamDecl* p, Decl* owner);
+  // The concept's name as written there (the placeholder's for a constant parameter), or null.
+  static NamedType* constraintWritten(const TemplateParamDecl* p);
 
   // Whether p's type-constraint holds for its argument under s ([temp.param] 4: `C<T, X...>` for
   // `template<C<X...> T>`; for a constrained pack, each element's): true for an unconstrained p,

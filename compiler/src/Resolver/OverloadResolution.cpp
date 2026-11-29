@@ -2338,9 +2338,9 @@ auto GlobalScope::Impl::undeclaredNameIn(Expr* e, Decl* f, const LocalStack& own
 
 auto GlobalScope::Impl::typeConstraintOf(const TemplateParamDecl* p, Decl* owner) -> VariableDecl*
 {
-  if (!p || !p->isType || !p->valueType || p->valueType->kind != NodeKind::NamedType || !owner)
+  NamedType* named = p ? constraintWritten(p) : nullptr;
+  if (!named || !owner)
     return nullptr;
-  auto* named = static_cast<NamedType*>(p->valueType);
   Decl* d = named->resolved;
   if (!d)
   {
@@ -2351,6 +2351,14 @@ auto GlobalScope::Impl::typeConstraintOf(const TemplateParamDecl* p, Decl* owner
   return conceptOf(d);
 }
 
+auto GlobalScope::Impl::constraintWritten(const TemplateParamDecl* p) -> NamedType*
+{
+  if (p->isType)
+    return p->valueType && p->valueType->kind == NodeKind::NamedType ? static_cast<NamedType*>(p->valueType) : nullptr;
+  // `template<C auto V>`: C<decltype(V)>, the immediately-declared constraint for the type deduced for V ([temp.param] 4)
+  return p->valueType && p->valueType->kind == NodeKind::AutoType ? static_cast<AutoType*>(p->valueType)->constraint : nullptr;
+}
+
 auto GlobalScope::Impl::typeConstraintHolds(TemplateParamDecl* p, Decl* owner, const Subst& s, int depth) -> std::optional<bool>
 {
   VariableDecl* concept_ = typeConstraintOf(p, owner);
@@ -2359,13 +2367,19 @@ auto GlobalScope::Impl::typeConstraintHolds(TemplateParamDecl* p, Decl* owner, c
   const Ty* t = s.find(p);
   if (!t || !t->isKnown() || types.isDependent(t) || mentionsUnknown(t))
     return std::nullopt;
+  if (!p->isType && !p->isPack)
+  {
+    if (t->kind != TyKind::Value || !t->inner)
+      return std::nullopt;
+    t = t->inner; // (the value's type: decltype(V))
+  }
   // The arguments written after the concept's name (`SameAs<U> T`: U), under s; the parameter's
   // own argument comes first.
   LocalStack own;
   pushEnclosingTemplateParams(owner, own);
   TypeContext ctx{lexicalScopeOf(owner), &own, &s, owner->file ? owner->file->tokens : nullptr, owner->file ? owner->file->text : std::string_view()};
   std::vector<const Ty*> rest;
-  const NamePart& part = static_cast<NamedType*>(p->valueType)->name.last();
+  const NamePart& part = constraintWritten(p)->name.last();
   size_t n = concept_->templateParams.size();
   for (Node* written : part.templateArgs)
   {
@@ -2386,6 +2400,12 @@ auto GlobalScope::Impl::typeConstraintHolds(TemplateParamDecl* p, Decl* owner, c
     elements.push_back(t);
   for (const Ty* e : elements)
   {
+    if (!p->isType && p->isPack)
+    {
+      if (!e || e->kind != TyKind::Value || !e->inner)
+        return std::nullopt;
+      e = e->inner; // (`template<C auto... Vs>`: each value's type)
+    }
     std::vector<const Ty*> given{e};
     given.insert(given.end(), rest.begin(), rest.end());
     std::optional<bool> v = conceptHolds(concept_, given, depth + 1);

@@ -145,8 +145,11 @@ builds win less unless machine code is cached per function.
   Integral` is Integral<decltype((t.size()))>) and a nested requirement (`requires sizeof(T) <= 2;`)
   must evaluate to true (2026-11-06: the first was skipped, the second only type-checked;
   templates/requires_compound_and_nested_requirements). A constrained placeholder parameter
-  (`Integral auto x`) is its invented template parameter's type-constraint; one anywhere else (a
-  variable's, a result's) is an error until it is checked (templates/constrained_auto_parameter,
+  (`Integral auto x`) is its invented template parameter's type-constraint; a constant template
+  parameter's (`template<Small auto V>`, a pack's too) is checked against the type of its argument,
+  `Small<decltype(V)>` ([temp.param] 4), as a type parameter's against its own (2026-11-29, Unreal's
+  UnifiedError; templates/constrained_auto_template_parameter); one anywhere else (a variable's, a
+  result's) is an error until it is checked (templates/constrained_auto_parameter,
   templates/constrained_auto_variable_is_not_supported_yet).
 - Deduction from several arguments (2026-11-05): a template parameter that two arguments deduce
   gets the same type from each, else the template is no candidate ([temp.deduct.type] 2): `f(1,

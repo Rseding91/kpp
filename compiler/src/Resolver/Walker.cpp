@@ -12190,10 +12190,10 @@ auto GlobalScope::Impl::Walker::walkType(Type* t) -> void
   switch (t->kind)
   {
     case NodeKind::AutoType:
-      // A constrained placeholder that no parameter's invented template parameter took (a variable's,
-      // a result's): its constraint is not checked yet, so an error, never an unchecked `auto`.
+      // A constrained placeholder that no parameter's invented template parameter took and that is no constant template
+      // parameter's type (a variable's, a result's): its constraint is not checked yet, so an error, never an unchecked `auto`.
       if (static_cast<AutoType*>(t)->constraint && !probing && file && !file->isImported)
-        reportHere(t->token, "a constrained placeholder (`Concept auto`) is supported for a function's parameters only yet");
+        reportHere(t->token, "a constrained placeholder (`Concept auto`) is supported for a function's parameters and a template's constant parameters only yet");
       break;
     case NodeKind::NamedType:
       walkType(static_cast<NamedType*>(t)->name.typeQualifier); // `decltype(x)::member`: x typed first
@@ -12287,7 +12287,11 @@ auto GlobalScope::Impl::Walker::pushTemplateParams(Span<Decl*> params) -> void
   for (Decl* d : params)
   {
     auto* p = static_cast<TemplateParamDecl*>(d);
-    walkType(p->valueType);
+    // `template<C auto V>`: the placeholder's concept, which typeConstraintHolds checks against V's type
+    if (NamedType* constraint = p->isType ? nullptr : Impl::constraintWritten(p))
+      walkType(constraint);
+    else
+      walkType(p->valueType);
     walkNode(p->defaultArg);
     locals.push(p->name, p);
   }
