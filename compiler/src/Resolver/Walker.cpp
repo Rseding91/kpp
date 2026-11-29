@@ -3981,8 +3981,7 @@ auto GlobalScope::Impl::Walker::memberThroughThis(const Lookup& l, const Ty* t) 
   bool addVolatile = thisType->inner->isVolatile && !t->isVolatile;
   if (!addConst && !addVolatile)
     return t;
-  Scope* self = impl.classScopeOf(types.unqualified(thisType->inner));
-  if (!self || !reachesClassScope(self, l.foundIn, 0))
+  if (!thisReachesClassScope(l.foundIn))
     return t;
   return types.qualified(t, t->isConst || addConst, t->isVolatile || addVolatile);
 }
@@ -4675,6 +4674,27 @@ auto GlobalScope::Impl::Walker::reachesClassScope(Scope* cls, Scope* target, int
     if (reachesClassScope(b, target, depth + 1))
       return true;
   return false;
+}
+
+auto GlobalScope::Impl::Walker::thisReachesClassScope(Scope* target) -> bool
+{
+  if (!target || !thisType || thisType->kind != TyKind::Pointer || !thisType->inner)
+    return false;
+  const Ty* self = types.unqualified(thisType->inner);
+  Scope* cls = impl.classScopeOf(self);
+  if (!cls)
+    return false;
+  if (reachesClassScope(cls, target, 0))
+    return true;
+  if (!impl.hasUnlinkedBase(cls, 0))
+    return false; // (`Math::clamp(x, 0, 1)` in a member function: no base the scopes left unlinked, no walk of the bases' types)
+  // A base the scopes cannot link, a template's parameter or a class named by one, in the class or in a base of it
+  // (`using Super = P;`, Unreal's TDelegate through UserPolicy::FDelegateExtras; `class Concrete : public Pane<Base>`
+  // with `template<typename W> class Pane : public W`): the bases as the instance's arguments make them (until
+  // 2026-11-29 `Super::get()` in a const member function had no object, and a const and a non-const overload were
+  // "ambiguous").
+  const Ty* instance = activeSubst ? impl.substitute(self, *activeSubst) : self;
+  return instance && instance->isKnown() && !types.isDependent(instance) && impl.instantiationOfBase(instance, cls, target, 0);
 }
 
 auto GlobalScope::Impl::Walker::reportAmbiguousCall(CallExpr* c, const NamePart& name, const std::vector<const Ty*>& argTypes, const std::vector<FunctionDecl*>& tied, const Subst* classSubst) -> void
@@ -9041,9 +9061,8 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
       // member of the class or of one derived from it): *this, whose const-ness chooses between
       // a const and a non-const overload as an explicit object's does.
       const Ty* implicitObject = nullptr;
-      if (thisType && thisType->kind == TyKind::Pointer && thisType->inner && l.foundIn && l.foundIn->kind == ScopeKind::Class)
-        if (Scope* self = impl.classScopeOf(types.unqualified(thisType->inner)); self && reachesClassScope(self, l.foundIn, 0))
-          implicitObject = thisType->inner;
+      if (l.foundIn && l.foundIn->kind == ScopeKind::Class && thisReachesClassScope(l.foundIn))
+        implicitObject = thisType->inner;
       // (*this is an lvalue: a member qualified && is no candidate, `f() &` is.)
       // A call no candidate takes by position may take its arguments by type (design.md 32): arranged in the parameters'
       // order, as a call by position; one this walk may not rewrite is left unchecked here (the instance's walk does it).

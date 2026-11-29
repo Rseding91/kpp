@@ -610,6 +610,9 @@
 
     // Whether target is cls or one of its bases, directly or not.
     bool reachesClassScope(Scope* cls, Scope* target, int depth);
+    // Whether target is the class of `this` or one of its bases: as the scopes link them, or, for a base the
+    // template's arguments give (`template<typename P> class Top : public P`), as the instance walked has it.
+    bool thisReachesClassScope(Scope* target);
 
     // Picks a function among overloads by argument count and conversion ranking.
     // An ambiguous call (tied: one of each function no other beats), a checker error when the
