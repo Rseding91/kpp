@@ -2115,6 +2115,10 @@ auto GlobalScope::Impl::constBindTemplate(FunctionDecl* f, const std::vector<con
     {
       Expr* a = !expansions && i < c->args.size() ? c->args[i] : nullptr;
       const Ty* argTy = a && !boundWithoutDecl(a) ? typeOfSignatureExpression(a, actx) : nullptr;
+      // (A brace list as the walk deduces from it, each element's type: `count({'a', 'b'})` of a `const C (&)[N]` is C char,
+      // N 2, [temp.deduct.call] 1; until 2026-11-29 it deduced nothing here, so the call was no constant.)
+      if (a && a->kind == NodeKind::BraceInitExpr)
+        argTy = braceListType(a, initializerListDecl(), types);
       if ((!argTy || !argTy->isKnown() || types.isDependent(argTy)) && values[i].type && !values[i].type->isBraceList())
         argTy = values[i].type;
       // A lambda written as the argument: its closure's type, as the walk typed it (typing it again
@@ -5315,6 +5319,15 @@ auto GlobalScope::Impl::constConstruct(const Ty* t, const std::vector<ConstValue
     if (Expr* a = (*written)[i]; a && a->ty && a->ty->isKnown() && !types.isDependent(a->ty) && !mentionsUnknown(a->ty) && !constIsExpansion(a) &&
                                  byCategory(types.unqualified(types.stripRef(a->ty))))
       typed[i] = argumentType(a, a->ty, types);
+    else if (a && a->kind == NodeKind::BraceInitExpr)
+    {
+      // A brace list as codegen presents it, each element's type (braceListType): the value's type is its first element's
+      // alone, which overload resolution takes for elements it cannot rank yet, so `Set({'a', 'b'})` chose Set(InitData),
+      // InitData an aggregate of two u64, over `template<typename C, i32 N> Set(const C (&chars)[N])` at compile time only
+      // (until 2026-11-29: a silent wrong answer, Unreal's FAsciiSet).
+      if (const Ty* list = braceListType(a, initializerListDecl(), types))
+        typed[i] = list;
+    }
   // (Else by the categories constArguments gave: `new (node) E(forward<Args>(args)...)`, Map's node.)
   if (!typedWritten && categories && categories->size() == args.size())
     for (size_t i = 0; i < typed.size(); ++i)
