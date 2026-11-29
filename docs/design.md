@@ -23,8 +23,10 @@ that differ from C++, for a reader who knows it, are in
   A class that is declared but never defined in the program (a C interface's handle type, a
   converted forward declaration) is an opaque class: a pointer to it is passed, stored, compared
   and cast like any pointer (a cast between it and another class pointer reinterprets, never
-  adjusts), and only a use that needs its layout (an object of it, its size, arithmetic on such a
-  pointer) is an error (2026-10-31; spec classes/pointer_to_declared_only_class_is_opaque).
+  adjusts), and only a use that needs its definition (an object of it, its size, arithmetic on such
+  a pointer, a member of it) is an error (2026-10-31; spec classes/pointer_to_declared_only_class_is_opaque;
+  a member, which was taken without one until 2026-11-29: spec
+  classes/member_of_declared_only_class_is_an_error).
 - **Order-independent.** Declaration order does not matter (except runtime static
   initialization order within a file). Circular dependencies that cannot be resolved
   (e.g. type A contains B by value and B contains A) are reported as errors.

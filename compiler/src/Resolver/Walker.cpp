@@ -553,6 +553,17 @@ auto GlobalScope::Impl::Walker::reportUndeclared(const QualifiedName& name, uint
         return;
       }
     }
+    // A qualifier that is a class only declared, which no file defines (design.md 2): it has no member to name, as C++'s
+    // incomplete type (until 2026-11-29 nothing was said of `Handle::open()` beside `struct Handle;`: Unreal's Core names
+    // `ITargetPlatformManagerModule::Get()`, a class of another module).
+    if (q.found != Found::No && q.decl && q.decl->kind == NodeKind::ClassDecl && !static_cast<ClassDecl*>(q.decl)->isDefinition &&
+        q.decl->templateParams.empty() && !q.ambiguousWith && !(inGenericTemplate() && !activeSubst) && !replayingRequirements)
+      if (Entry e{q.decl, nullptr}; !impl.scopeOfEntry(e, 0))
+      {
+        reportCheck(token, types.toString(types.classType(q.decl, {}), &impl.symbols) + " is only declared (no definition in the program): it has no member '" +
+                               std::string(symbols.name(name.parts[name.parts.size() - 1].symbol)) + "'");
+        return;
+      }
     // A qualifier that is an enumeration declared here: its enumerators are all its names (no base, no specialization),
     // so one it does not have is not declared (2026-11-25: `case SignalIDBase::Type::VirtualSignal:` after the
     // enumerator's rename said nothing until codegen's "a case label that is not a constant").
@@ -4272,6 +4283,16 @@ auto GlobalScope::Impl::Walker::memberOf(const Ty* objectTy, uint32_t symbol, co
     cls = impl.scopeOfEntry(e, 0);
     if (!cls)
     {
+      // A class only declared, which no file defines (design.md 2): it has no member to name, as C++'s incomplete type
+      // (until 2026-11-29 nothing was said here, codegen's "is no data member" only of a data member, where it emitted the
+      // code: Unreal's Core calls members of ITargetPlatform, a class of another module).
+      if (countMissing && !probing && t->kind == TyKind::Class && t->decl && t->decl->kind == NodeKind::ClassDecl && !types.isDependent(t))
+      {
+        bool afterOperator = token + 1 < tokens.size() && (tokens[token].is(P::Dot) || tokens[token].is(P::Arrow)); // (the error marks the name)
+        reportCheck(afterOperator ? token + 1 : token, types.toString(types.unqualified(t), &impl.symbols) +
+                                                         " is only declared (no definition in the program): it has no member '" +
+                                                         std::string(symbols.name(symbol)) + "'");
+      }
       r.why = Why::Base;
       return r;
     }
