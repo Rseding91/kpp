@@ -5991,6 +5991,11 @@ auto GlobalScope::Impl::Walker::missingDefaultConstructor(const Ty* t) -> std::s
     const Ty* mt = impl.declaredTypeOf(m, s.pairs.empty() ? nullptr : &s, 0);
     if (!mt || !mt->isKnown() || types.isDependent(mt))
       return {};
+    // (a flexible array member, `std::Atomic<Bucket*> buckets[];`: its elements are past the class, made by whoever puts
+    // them there, and its constructor makes none, as clang has it in C++; until 2026-11-29 "its member 'buckets'
+    // (std::Atomic<Bucket*>[]) has none", Unreal's ParkingLot.cpp)
+    if (mt->kind == TyKind::Array && mt->count == 0)
+      continue;
     std::string name = "'" + std::string(symbols.name(static_cast<VariableDecl*>(m)->name.last().symbol)) + "'";
     if (mt->isReference())
       return "its member " + name + ", a reference, has no initializer";

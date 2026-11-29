@@ -1,0 +1,45 @@
+// spec: a struct whose flexible array member holds a class type (`std::Atomic<Bucket*> buckets[];`, `Counted items[];`) is default-constructed without the array's elements: they are past the struct, made by whoever puts them there, as clang has it in C++, never "has no default constructor: its member 'buckets' (std::Atomic<Bucket*>[]) has none"
+// found by thread UE (2026-11-29): Unreal's ParkingLot.cpp, `FTable& Table = *new(Memory) FTable;` with `std::atomic<FBucket*> Buckets[0];` last in FTable (the conversion's source edit writes `Buckets[]`)
+extern "C" import "stdlib.h";
+
+struct Bucket
+{
+  int id = 0;
+};
+
+struct Counted
+{
+  Counted() { ++This::made; }
+
+  static int made = 0;
+  int value = 7;
+};
+
+struct Table
+{
+  unsigned count = 0;
+  std::Atomic<Bucket*> buckets[];
+};
+
+struct Items
+{
+  unsigned count = 3;
+  Counted items[];
+};
+
+int main()
+{
+  void* memory = malloc(sizeof(Table) + 4 * sizeof(std::Atomic<Bucket*>));
+  Table& table = *new (memory) Table;
+  Bucket bucket(9);
+  table.count = 4;
+  for (unsigned i = 0; i < table.count; ++i)
+    table.buckets[i].store(i == 2 ? &bucket : nullptr);
+  std::println(table.count, " ", table.buckets[2].load()->id, " ", table.buckets[1].load() == nullptr);
+  free(memory);
+  void* more = malloc(sizeof(Items) + 2 * sizeof(Counted));
+  Items& items = *new (more) Items;
+  std::println(items.count, " ", Counted::made);
+  free(more);
+  return 0;
+}

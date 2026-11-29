@@ -399,9 +399,12 @@ builds win less unless machine code is cached per function.
     alignment), offsetof gives its start, and the elements are past the struct, indexed through a
     pointer or a reference. Errors (C's and clang's): one before another data member, alone, in a
     union, in a base, or held by value in another class; `sizeof` of the member, a range-for over it
-    and a value for it in an aggregate's braces (it has no length). Specs
-    language/flexible_array_member, flexible_array_member_placement_is_error and
-    flexible_array_member_without_length_is_error.
+    and a value for it in an aggregate's braces (it has no length). The struct's default constructor
+    makes none of its elements, of a class type too (`std::Atomic<Bucket*> buckets[];`), as clang has
+    it in C++: they are made by whoever puts them there (2026-11-29; until then "has no default
+    constructor", Unreal's ParkingLot.cpp). Specs language/flexible_array_member,
+    flexible_array_member_placement_is_error, flexible_array_member_without_length_is_error and
+    flexible_array_member_of_a_class_type_default_constructed.
   - **alloca.** `alloca` (imported with malloc.h) and `_alloca` allocate stack memory, aligned to 16,
     that lasts until the calling function returns, in a loop or an ended block too. A compile-time
     evaluation that reaches either is no constant. Spec language/alloca.
