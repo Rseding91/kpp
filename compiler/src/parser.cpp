@@ -3629,10 +3629,14 @@ namespace
         f->isTemplate = true;
       }
       const NamePart& last = d.name.last();
-      if (last.special == 1) f->flags |= DF_Destructor;
+      // A friend declaration of another class's constructor, destructor or conversion function (`friend
+      // Minimal::Minimal(const Name&);`) names that class's member and declares none of the class it is in (until
+      // 2026-11-29 it was taken for one: Unreal's FName had FMinimalName's constructor for its copy constructor).
+      const bool member = !(f->flags & DF_Friend);
+      if (last.special == 1) f->flags |= member ? DF_Destructor : 0;
       else if (last.special == 2) f->flags |= DF_Operator;
-      else if (last.special == 3) f->flags |= DF_Conversion;
-      else if (!returnType) f->flags |= DF_Constructor;
+      else if (last.special == 3) f->flags |= member ? DF_Conversion : 0;
+      else if (!returnType && member) f->flags |= DF_Constructor;
       (void)scope;
       bool functionTry = accept(Kw::try_);
       // Constructor initializers.

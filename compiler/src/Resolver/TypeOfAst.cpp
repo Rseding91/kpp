@@ -1347,7 +1347,8 @@ auto GlobalScope::Impl::specialMembersOf(ClassDecl* def, const Ty* of) -> Specia
   Subst args = of && of->kind == TyKind::Class && !of->args.empty() ? substFor(types.unqualified(of)) : Subst{};
   for (Decl* m : membersRead(def))
   {
-    if (m->kind != NodeKind::FunctionDecl || !m->templateParams.empty())
+    // (a friend declaration, `friend Minimal& Minimal::operator=(const Name&);`, declares no member)
+    if (m->kind != NodeKind::FunctionDecl || !m->templateParams.empty() || (m->flags & DF_Friend))
       continue;
     auto* f = static_cast<FunctionDecl*>(m);
     // (until 2026-11-22 the last one declared of each kind, whatever its constraint: TOptional<FText>'s deleted
