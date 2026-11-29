@@ -2848,7 +2848,13 @@ auto GlobalScope::Impl::homeScope(FunctionDecl* f) -> Scope*
     if (Lookup l = lookupQualified(qualifier, lexicalScopeOf(f), nullptr, 0); l.scope)
       return l.scope;
   }
-  return lexicalScopeOf(f);
+  // A file with private names sees the global scope through its own (lexicalScopeOf), where a declaration not private
+  // itself is the global scope's: one function with another file's declaration of it (until 2026-11-29 two, whose
+  // calls were "ambiguous": Unreal's ReportCrash, declared in ExceptionHandling.h and defined beside private helpers).
+  Scope* lexical = lexicalScopeOf(f);
+  if (lexical && lexical->privateTo && !f->filePrivate && lexical->parent)
+    return lexical->parent;
+  return lexical;
 }
 
 auto GlobalScope::Impl::checkCFunctionTypes() -> void
