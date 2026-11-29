@@ -1386,10 +1386,12 @@ namespace
       {
         bool typename_ = accept(Kw::typename_);
         bool elaborated = false;
+        Kw key = Kw::class_;
         if (at(Kw::class_) || at(Kw::struct_) || at(Kw::union_) || at(Kw::enum_))
         {
           // Elaborated type specifier `struct X`.
           elaborated = !at(Kw::enum_);
+          key = at(Kw::struct_) ? Kw::struct_ : at(Kw::union_) ? Kw::union_ : Kw::class_;
           advance();
           accept(Kw::class_); // enum class
           accept(Kw::struct_);
@@ -1411,6 +1413,10 @@ namespace
           return nullptr;
         }
         type = n;
+        // (the class it declares where none is found, outside a function body: GlobalScope::finishIndex)
+        if (elaborated && !isC() && !insideFunction() && n->name.parts.size() == 1 && !n->name.global && !n->name.typeQualifier &&
+            !n->name.parts[0].hasTemplateArgs)
+          out.elaboratedNames.push_back({n, currentParent, key});
         if (!typename_ && !elaborated && at(Kw::auto_))
         {
           // `Integral auto`, `SameAs<int> auto` (C++20's constrained placeholder): the concept on the

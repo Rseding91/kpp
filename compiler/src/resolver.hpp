@@ -464,6 +464,9 @@ public:
   // Whether every declaration of a name in a namespace (its scope's entries; container null: the global namespace) is one of
   // those given: a class added or removed whole whose name nothing else there declares (a forward declaration, a clash).
   bool declaredOnlyBy(const Decl* container, uint32_t symbol, const std::unordered_set<const Decl*>& decls);
+  // Whether an elaborated type specifier outside a function body names the symbol (`class Cache* getCache();`), which may
+  // declare the class (finishIndex): a class of the name taken out is a change a build from scratch decides.
+  bool namedByElaborated(uint32_t symbol) const;
   // What read a name (by symbol) or a declaration's declared type: the files of the walks that did
   // (to walk again), the declarations whose declared types did (forgotten here, with what they
   // cached, and followed: what read those types is found too); false when an instance, a class

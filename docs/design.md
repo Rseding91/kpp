@@ -27,6 +27,13 @@ that differ from C++, for a reader who knows it, are in
   a pointer, a member of it) is an error (2026-10-31; spec classes/pointer_to_declared_only_class_is_opaque;
   a member, which was taken without one until 2026-11-29: spec
   classes/member_of_declared_only_class_is_an_error).
+  An elaborated type specifier (`class Cache*`) names the class its lookup finds; where it finds
+  none, it declares the class in the namespace around the declaration, as C++ does
+  ([basic.scope.pdecl] 7), a declaration of the program like any other: `class Cache* getCache();`
+  in one file and `Cache* getCache() { ... }` in another are one function, and Cache is opaque
+  unless a file defines it. Its lookup sees the whole program, so a class declared after it or in
+  another file is the one it names; in a function body it is the walk's, as before (2026-11-29;
+  spec classes/elaborated_type_specifier_declares_the_class).
 - **Order-independent.** Declaration order does not matter (except runtime static
   initialization order within a file). Circular dependencies that cannot be resolved
   (e.g. type A contains B by value and B contains A) are reported as errors.

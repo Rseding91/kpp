@@ -2067,8 +2067,15 @@ auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) 
               target = target->parent;
             // `StrongTypedef<double, class ScaleTag, PositiveDoubleValidator>`: the elaborated
             // type specifier declares the class ScaleTag in the namespace, as C++ has it.
+            // (a file's private names' scope is no namespace of its own to it: the one the index declares such a class in, with
+            // the program's other declarations of the name, declareElaborated)
             if (n->elaborated && n->name.parts.size() == 1 && !first.hasTemplateArgs)
-              return types.classType(getOrCreateTag(target, sym), {});
+            {
+              Scope* in = target;
+              while (in->parent && in->privateTo)
+                in = in->parent;
+              return types.classType(getOrCreateTag(in, sym), {});
+            }
             ClassDecl* draft = getOrCreateDraft(target, sym);
             // The arguments live until the type is interned: a span into a vector destroyed
             // earlier read freed memory, which other threads' allocations overwrote (the
