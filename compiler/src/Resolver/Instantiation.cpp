@@ -3861,6 +3861,7 @@ auto GlobalScope::Impl::fillDefaultTemplateArgs(FunctionDecl* f, Subst& s) -> bo
   LocalStack own;
   for (Decl* p : f->templateParams)
     own.push(static_cast<TemplateParamDecl*>(p)->name, p);
+  std::vector<Decl*> defaulted; // (the parameters this call gives their defaults)
   for (Decl* d : f->templateParams)
   {
     auto* p = static_cast<TemplateParamDecl*>(d);
@@ -3873,6 +3874,7 @@ auto GlobalScope::Impl::fillDefaultTemplateArgs(FunctionDecl* f, Subst& s) -> bo
     if (!t || !t->isKnown() || namesMissingMember(t))
       return false;
     s.pairs.push_back({d, t});
+    defaulted.push_back(d);
   }
   // A constant parameter's type under the arguments, a defaulted one's too, must form ([temp.deduct] 7, 8):
   // `EnableIfT<(sizeof(T) > 2), int> = 0` (or `typename EnableIf<...>::type = 0`) names no type for a char, so
@@ -3884,21 +3886,35 @@ auto GlobalScope::Impl::fillDefaultTemplateArgs(FunctionDecl* f, Subst& s) -> bo
     if (q.param && q.param->kind == NodeKind::TemplateParamDecl && static_cast<TemplateParamDecl*>(q.param)->isType)
       concrete = concrete && q.type && q.type->isKnown() && !types.isDependent(q.type) && !mentionsUnknown(q.type);
   if (concrete)
-    for (Decl* d : f->templateParams)
+    for (size_t i = 0; i < f->templateParams.size(); ++i)
     {
+      Decl* d = f->templateParams[i];
       auto* p = static_cast<TemplateParamDecl*>(d);
       if (p->isType || !p->valueType || !p->innerParams.empty() || !s.find(d))
         continue;
-      TypeContext ctx{lexicalScopeOf(f), &own, &s, f->file ? f->file->tokens : nullptr, f->file ? f->file->text : std::string_view()};
+      // Under the arguments of the parameters before it, as C++ scopes a parameter's type, never under its own value or a
+      // later constant's: a default the loop above made has its parameter's generic type, and a decltype in the type is typed
+      // anew only under arguments all known. Where that generic type was dependent (the type a walk left on the decltype),
+      // `decltype(std::declval<H>().pimpl)*` stayed the generic walk's and formed for any H: until 2026-11-29 a template was a
+      // candidate for an argument without the member (Unreal's FTaskBase::AddPrerequisites "ambiguous" for a TArray of events,
+      // and a derived class's call took it over the base's non-template overload, a silent wrong answer).
+      Subst before;
+      for (const Subst::Pair& q : s.pairs)
+        if ((q.param && q.param->kind == NodeKind::TemplateParamDecl && static_cast<TemplateParamDecl*>(q.param)->isType) ||
+            std::find(f->templateParams.begin() + i, f->templateParams.end(), q.param) == f->templateParams.end())
+          before.pairs.push_back(q);
+      TypeContext ctx{lexicalScopeOf(f), &own, &before, f->file ? f->file->tokens : nullptr, f->file ? f->file->text : std::string_view()};
       const Ty* t = convertType(p->valueType, ctx, 0);
       if (!t || !t->isKnown() || mentionsUnknown(t) || namesMissingMember(t))
         return false;
       // (a default made before its parameter's type was known, `std::EnableIf<...>* = nullptr`: its value of the type the
       // arguments give, which names the instance; until 2026-11-22 of the parameter's generic type, unknown, and the
-      // call's instance was "the function template f without its argument")
+      // call's instance was "the function template f without its argument". A default made here always takes it: the
+      // generic type its value was made with is the one a walk left on a decltype, which the threads' order decides.)
+      bool madeHere = std::find(defaulted.begin(), defaulted.end(), d) != defaulted.end();
       for (Subst::Pair& q : s.pairs)
         if (q.param == d && q.type && q.type->kind == TyKind::Value && !q.type->decl && !q.type->isObjectValue() &&
-            (!q.type->inner || !q.type->inner->isKnown() || types.isDependent(q.type->inner) || mentionsUnknown(q.type->inner)) &&
+            (madeHere || !q.type->inner || !q.type->inner->isKnown() || types.isDependent(q.type->inner) || mentionsUnknown(q.type->inner)) &&
             types.stripRef(t)->kind != TyKind::Float && !types.isDependent(t))
           q.type = types.valueType(t, q.type->value);
     }
