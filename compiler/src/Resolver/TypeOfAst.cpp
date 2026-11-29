@@ -901,6 +901,43 @@ auto GlobalScope::Impl::traitValueUncached(std::string_view name, const std::vec
   }
   if (name == "isDefaultConstructible")
     return one() ? traitValue("isConstructible", {one()}) : std::nullopt;
+  // std::is_aggregate_v ([dcl.init.aggr] 1, C++20): an array, or a class or union with no constructor declared or inherited
+  // (`using Base::Base;`), no private or protected data member, no virtual function of its own or of a base and no private
+  // or protected base (kpp has no virtual one); cv-qualifiers aside. A closure and a typed union are none. A struct with
+  // constructors is none, though it keeps its member-wise construction (design.md 30): C++'s answer, which converted code asks
+  // (Unreal Engine's TIsImplicitlyConstructible, `!std::is_aggregate_v<T> || sizeof...(ArgTypes) == 0`).
+  if (name == "isAggregate")
+  {
+    const Ty* t = one();
+    if (!t || !t->isKnown() || types.isDependent(t))
+      return std::nullopt;
+    const Ty* u = types.unqualified(t);
+    if (u->kind == TyKind::Array)
+      return true;
+    if (u->kind != TyKind::Class)
+      return false;
+    ClassDecl* def = classDefinition(u);
+    if (!def)
+      return std::nullopt;
+    if (def->isTypedUnion || def->isClosure)
+      return false;
+    auto hidden = [&](Access access) { return access == Access::Private || access == Access::Protected || (access == Access::Default && def->keyword == Kw::class_); };
+    for (Decl* m : membersRead(def))
+    {
+      if ((m->kind == NodeKind::FunctionDecl && (m->flags & DF_Constructor)) ||
+          (m->kind == NodeKind::UsingNameDecl && inheritsConstructors(static_cast<UsingNameDecl*>(m), def)))
+        return false;
+      bool data = (m->kind == NodeKind::VariableDecl && !(m->flags & (DF_Static | DF_Typedef | DF_Friend))) ||
+                  (m->kind == NodeKind::ClassDecl && static_cast<ClassDecl*>(m)->name.parts.empty() && static_cast<ClassDecl*>(m)->isDefinition);
+      if (data && hidden(m->access))
+        return false;
+    }
+    for (const ClassDecl::Base& b : def->bases)
+      if (b.isVirtual || hidden(b.access))
+        return false;
+    std::optional<bool> polymorphic = polymorphicClass(u);
+    return polymorphic ? std::optional<bool>(!*polymorphic) : std::nullopt;
+  }
   if (name == "isTriviallyDestructible") return one() ? triviallyDestructible(one()) : std::nullopt;
   if (name == "destructorMayThrow") return one() ? destructorMayThrowUncached(one()) : std::nullopt; // (no trait of the language: destructorMayThrow's cache)
   // (These three define a variable, which is also destroyed: a destructor of its own is no trivial
@@ -1045,7 +1082,7 @@ auto GlobalScope::Impl::isBoolTraitName(uint32_t symbol) -> bool
          n == "isTriviallyMoveConstructible" || n == "isMoveAssignable" || n == "isCopyAssignable" || n == "isNothrowMoveAssignable" ||
          n == "isTriviallyMoveAssignable" || n == "isMemberPointer" || n == "isMemberFunctionPointer" || n == "isMemberObjectPointer" ||
          n == "isInvocable" || n == "isInvocableR" || n == "isLvalueReference" || n == "isRvalueReference" || n == "isVolatile" ||
-         n == "isObject" || n == "isScalar" || n == "isEmpty" || n == "isDefaultConstructible";
+         n == "isObject" || n == "isScalar" || n == "isEmpty" || n == "isDefaultConstructible" || n == "isAggregate";
 }
 
 auto GlobalScope::Impl::classDefinition(const Ty* t) -> ClassDecl*

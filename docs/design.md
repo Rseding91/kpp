@@ -3895,6 +3895,10 @@ Found with it: a braced functional cast's designators were dropped at compile ti
 was 4, run time 0, for any aggregate), spec expressions/designated_functional_cast_in_constant. Braced construction of a
 class with constructors that none takes (`Loaded b{3, 4};`) is still codegen's error, not the checker's, as before.
 
+std::isAggregate (std::is_aggregate_v, 2026-11-29) keeps C++'s answer: a struct with constructors is no aggregate, though
+it keeps its member-wise construction, since the code that asks is converted C++, which means C++'s aggregate (Unreal
+Engine's TIsImplicitlyConstructible, `!std::is_aggregate_v<T> || sizeof...(ArgTypes) == 0`). Spec library/is_aggregate.
+
 ### 31. A struct has an implicit `==` (decided 2026-11-21, built)
 kovarex, 2026-11-21, after the study "Default == and <=> for kpp structs" (Claude Doc): "do only == implicit and not with
 references or pointers". A struct (the keyword, as design.md 30: no typed union, closure or imported C struct) that
