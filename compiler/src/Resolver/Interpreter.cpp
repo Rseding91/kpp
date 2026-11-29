@@ -3052,7 +3052,7 @@ auto GlobalScope::Impl::constFreeFunction(uint32_t symbol, const std::vector<con
       Lookup look;
       if (!lookupInScope(s, symbol, look, 0))
         continue;
-      add(look);
+      add(withNamespaceUsings(look, 0)); // (a namespace's `using ::operator==;`: the functions it names)
       break;
     }
   if (friends.decl)

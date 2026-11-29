@@ -9771,6 +9771,10 @@ auto GlobalScope::Impl::Walker::operatorFunction(P op, const Ty* lhs, const Ty* 
         Lookup look;
         if (!impl.lookupInScope(s, symbol, look, 0))
           continue;
+        // (a namespace's `using ::operator==;`: the functions it names, Unreal's UEOps; until 2026-11-29 none, and the
+        // declaration hid the global ones, so another namespace's viable operator was called: language/
+        // using_declaration_of_global_functions_in_a_namespace)
+        look = impl.withNamespaceUsings(look, 0);
         if (look.decl && look.decl->kind == NodeKind::FunctionDecl)
           add(look);
         break;
@@ -11411,6 +11415,7 @@ auto GlobalScope::Impl::Walker::freeRangeFunction(const Ty* range, uint32_t symb
       Lookup look;
       if (!impl.lookupInScope(s, symbol, look, 0))
         continue;
+      look = impl.withNamespaceUsings(look, 0); // (`using ::begin;`: the functions it names)
       if (look.decl && look.decl->kind == NodeKind::FunctionDecl)
       {
         bool ambiguous = false;
