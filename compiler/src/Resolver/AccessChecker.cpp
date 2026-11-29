@@ -737,10 +737,17 @@ auto GlobalScope::Impl::constValueOfDecl(Decl* d, const TypeContext& ctx, int de
       // object of a class defined at namespace scope without an initializer is zero-initialized and
       // default-initialized, as the program's static storage is: its members from their default member
       // initializers, its default constructor run (constEmpty). Not one declared extern or by a C import, whose
-      // definition is elsewhere, a class's static member or a function's local.
-      const Ty* u = t ? types.unqualified(t) : nullptr;
-      if (!u || u->kind != TyKind::Class || member || (v->flags & (DF_Extern | DF_ExternC)) || (v->file && v->file->isImported) ||
-          (v->parent && v->parent->kind == NodeKind::FunctionDecl))
+      // definition is elsewhere, nor a class's static member. A function's local only when it is constexpr, as kpp
+      // makes a local (zero, then its constructor), its type under the context's arguments: `constexpr FCbFieldView
+      // DefaultField;` in Unreal's CompactBinaryTest, which static assertions read (until 2026-11-29 "a condition the
+      // compiler cannot evaluate yet").
+      bool local = v->parent && v->parent->kind == NodeKind::FunctionDecl;
+      if (local && (!(v->flags & DF_Constexpr) || v->name.parts.size() != 1))
+        return std::nullopt;
+      const Ty* u = local ? convertType(v->type, ctx, depth + 1) : t;
+      u = u ? types.unqualified(u) : nullptr;
+      if (!u || u->kind != TyKind::Class || types.isDependent(u) || member || (v->flags & (DF_Extern | DF_ExternC)) ||
+          (v->file && v->file->isImported))
         return std::nullopt;
       return constEmpty(u, true, depth + 1);
     }
