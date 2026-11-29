@@ -84,12 +84,20 @@ auto codegen::Emitter::argTypesOf(Span<Expr*> args) -> std::vector<const Ty*>
           out.push_back(argumentType(a, element, types));
         continue;
       }
-      // `values[I]...` over a template parameter pack: the pattern's type, once per element.
+      // `values[I]...`, `get<Is>(tuple)...` over a template parameter pack: each element's own type, as the walk typed the
+      // expansion for this instantiation, else as the pattern is typed for each element (forEachPackElement, as a call's
+      // arguments are). Until 2026-11-29 the pattern's type once per element, which is the type of the walk's last element:
+      // `Mixed(std::get<Is>(t)...)` of a Tuple<i32, f64> took Mixed(f64, f64) over Mixed(i32, f64) (a silent wrong answer:
+      // 2 where C++ has 1), and of `"abc", 2` String(ContainerSize, char), which the code generator then refused.
       if (Decl* valuePack = !param && currentArgs ? typePackIn(pattern) : nullptr)
         if (const Ty* bound = boundPack(valuePack); bound && bound->kind == TyKind::Pack)
         {
-          for (size_t i = 0; i < bound->args.size(); ++i)
-            out.push_back(argumentType(pattern, pattern->ty, types));
+          if (a->ty && a->ty->kind == TyKind::Pack && a->ty->args.size() == bound->args.size() &&
+              std::all_of(a->ty->args.begin(), a->ty->args.end(), [&](const Ty* e) { return e && e->isKnown() && !types.isDependent(e); }))
+            for (const Ty* element : a->ty->args)
+              out.push_back(argumentType(pattern, element, types));
+          else
+            forEachPackElement(pattern, a, [&](size_t) { out.push_back(pattern->ty ? argumentType(pattern, pattern->ty, types) : nullptr); });
           continue;
         }
     }
