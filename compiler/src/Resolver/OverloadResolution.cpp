@@ -2865,7 +2865,9 @@ auto GlobalScope::Impl::deducedClassFits(const Ty* written, const Ty* substitute
     return true;
   if (a->kind != TyKind::Class || !a->decl || p->kind != TyKind::Class)
     return false;
-  return a->decl == p->decl || isBaseScope(classScopeOf(p), classScopeOf(a));
+  // (a base the scopes do not link, an instance's that a template parameter names: `Iter<Field>` of `template<class T> class
+  // Iter : public T` given to `Buffer<T>` derives from Buffer<View> through Field; until 2026-11-29 no candidate)
+  return a->decl == p->decl || isBaseScope(classScopeOf(p), classScopeOf(a)) || isBaseClass(p, a);
 }
 
 auto GlobalScope::Impl::homeScope(FunctionDecl* f) -> Scope*
