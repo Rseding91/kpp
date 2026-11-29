@@ -617,6 +617,8 @@ auto GlobalScope::Impl::templateArgument(Node* arg, Decl* param, const TypeConte
     }
     // `Array<char, bufferSize>`: a bare name is a type to the parser; it may be a constant.
     Lookup l = lookupQualified(an, ctx.scope, ctx.locals, depth + 1, ctx.subst, ctx.elementPacks, ctx.elementIndex);
+    if (ownMemberOfItsType(l, static_cast<NamedType*>(arg))) // (`Box<Value> Value;`: the Value around the class, lookupTypeName)
+      l = lookupQualified(an, l.decl->parent->ownScope->parent, ctx.locals, depth + 1, ctx.subst, ctx.elementPacks, ctx.elementIndex);
     if (!l.decl && an.parts.size() == 1)
       if (Decl* r = static_cast<NamedType*>(arg)->resolved; r && r->kind == NodeKind::VariableDecl && r->parent && r->parent->kind == NodeKind::FunctionDecl)
         l.decl = r; // `Flag<sign>` with a local constant, where the context has no locals: what the walk found
