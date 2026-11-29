@@ -841,6 +841,18 @@ auto GlobalScope::Impl::constNamedReturns() -> std::unordered_map<const Stmt*, V
   return candidates;
 }
 
+auto GlobalScope::Impl::constClassSizes() -> std::unordered_map<const Ty*, int64_t>&
+{
+  static thread_local std::unordered_map<const Ty*, int64_t> sizes;
+  return sizes;
+}
+
+auto GlobalScope::Impl::constClassAligns() -> std::unordered_map<const Ty*, int64_t>&
+{
+  static thread_local std::unordered_map<const Ty*, int64_t> aligns;
+  return aligns;
+}
+
 auto GlobalScope::Impl::constValueIn(Expr* e, const TypeContext& ctx, int depth) -> std::optional<ConstValue>
 {
   if (!e || depth > 512)

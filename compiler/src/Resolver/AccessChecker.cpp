@@ -1155,6 +1155,10 @@ auto GlobalScope::Impl::constSizeOf(const Ty* t, int depth) -> std::optional<int
     }
     case TyKind::Class:
     {
+      bool keep = constEvaluating() > 0; // (the evaluation's record: constClassSizes)
+      if (keep)
+        if (auto known = constClassSizes().find(t); known != constClassSizes().end())
+          return known->second;
       Decl* def = t->decl;
       if (def && !def->ownScope)
       {
@@ -1240,6 +1244,8 @@ auto GlobalScope::Impl::constSizeOf(const Ty* t, int depth) -> std::optional<int
       if (!declared) return std::nullopt;
       align = std::max(align, *declared);
       size = (size + align - 1) / align * align;
+      if (keep)
+        constClassSizes().emplace(t, std::max<int64_t>(size, 1));
       return std::max<int64_t>(size, 1);
     }
     case TyKind::Vector:
@@ -1268,6 +1274,10 @@ auto GlobalScope::Impl::constAlignOf(const Ty* t, int depth) -> std::optional<in
   }
   if (t->kind == TyKind::Class)
   {
+    bool keep = constEvaluating() > 0; // (the evaluation's record: constClassAligns)
+    if (keep)
+      if (auto known = constClassAligns().find(t); known != constClassAligns().end())
+        return known->second;
     Decl* def = t->decl;
     if (def && !def->ownScope)
     {
@@ -1326,6 +1336,8 @@ auto GlobalScope::Impl::constAlignOf(const Ty* t, int depth) -> std::optional<in
     }
     auto declared = constDeclaredAlign(cls, cls->alignment, sp, depth);
     if (!declared) return std::nullopt;
+    if (keep)
+      constClassAligns().emplace(t, std::max(align, *declared));
     return std::max(align, *declared);
   }
   auto s = constSizeOf(t, depth);
