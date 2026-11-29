@@ -662,9 +662,20 @@ auto GlobalScope::Impl::listInitRank(const Ty* list, const Ty* p, int depth) -> 
   std::vector<const Ty*> members;
   if (!directBases(p, def, members))
     return 2;
+  size_t bases = members.size();
+  std::vector<VariableDecl*> fields; // (beside members, from its bases' count on)
   for (Decl* m : membersRead(def))
     if (m->kind == NodeKind::VariableDecl && !(m->flags & (DF_Static | DF_Typedef)))
+    {
       members.push_back(declaredTypeOf(m, s.pairs.empty() ? nullptr : &s, 0));
+      fields.push_back(static_cast<VariableDecl*>(m));
+    }
+  // A member no element reaches (a brace elision takes more elements, never fewer) is initialized by its initializer, else
+  // from `{}` ([dcl.init.aggr] 5.2), which initializes no reference: `{}` for a `struct { void*& p; }` is none (until
+  // 2026-11-29 it was, and `requires { take<T>({}); }` held).
+  for (size_t i = std::max(elems.size(), bases); i < members.size(); ++i)
+    if (members[i] && members[i]->isReference() && !fields[i - bases]->init)
+      return NotViable;
   auto elisionMayFill = [&](const Ty* member)
   {
     member = member ? types.unqualified(types.stripRef(member)) : nullptr;
