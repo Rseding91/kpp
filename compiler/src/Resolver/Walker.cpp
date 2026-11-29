@@ -2958,6 +2958,13 @@ auto GlobalScope::Impl::Walker::checkClassConstraints(NamedType* t, const Lookup
       continue;
     if (!holds && (!arg || !arg->isKnown() || types.isDependent(arg) || Impl::mentionsUnknown(arg)))
       continue;
+    // In a requirement's probe the name does not form, so the requirement is not satisfied ([temp.names] 8, [expr.prim.req]
+    // 2: `requires { Box<T>{}; }` is false for a T that Box's constraint refuses); until 2026-11-29 an error there too.
+    if (probing)
+    {
+      ++probeErrors;
+      return;
+    }
     std::string param(symbols.name(tp->name));
     std::string named = types.toString(shown, &symbols);
     std::string concept_name = concept_->name.empty() ? std::string("its concept") : impl.debugName(concept_->name.last().symbol);
@@ -2977,6 +2984,11 @@ auto GlobalScope::Impl::Walker::checkClassConstraints(NamedType* t, const Lookup
   for (const auto& pair : s.pairs)
     if (!holds && (!pair.type || !pair.type->isKnown() || types.isDependent(pair.type) || Impl::mentionsUnknown(pair.type)))
       return;
+  if (probing)
+  {
+    ++probeErrors; // (a requirement naming it is not satisfied, as above)
+    return;
+  }
   std::string named = types.toString(shown, &symbols);
   impl.reportCheckerError(file, t->token, holds ? named + ": the requires clause of " + impl.debugName(klass->name.last().symbol) + " is not satisfied"
                                                 : named + ": the requires clause of " + impl.debugName(klass->name.last().symbol) + " cannot be evaluated");
