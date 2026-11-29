@@ -795,12 +795,21 @@ auto GlobalScope::Impl::traitValueUncached(std::string_view name, const std::vec
             AllowArgumentsByType byType(true);
             own = chooseAmong(ctors, args, s.pairs.empty() ? nullptr : &s, nullptr, ambiguousOwn);
           }
-          // (a constructor of its own that takes the derived object as itself, a template's say, takes it however derived)
-          if (own && !(own->templateParams.empty() && own->params.size() >= 1 && selfParameter(own->params[0], static_cast<ClassDecl*>(def))))
+          // (a constructor of its own that takes the derived object as itself, a template's say, takes it however derived;
+          // one that takes it by a user-defined conversion loses to the copy or move constructor, whose derived-to-base
+          // binding is a standard conversion ([over.ics.rank] 2.1), so the base must be public: until 2026-11-29 Unreal's
+          // FCbFieldView, whose `FCbFieldView(const FCbValue&)` takes an FCbValue made from a `const FCbFieldView&`, was
+          // constructible from an FCbObjectView, its derived class through a protected base)
+          bool selfOwn = own && own->templateParams.empty() && own->params.size() >= 1 && selfParameter(own->params[0], static_cast<ClassDecl*>(def));
+          bool byUserConversion = false;
+          if (own && !selfOwn && own->templateParams.empty() && !own->params.empty())
+            if (const Ty* p = declaredTypeOf(own->params[0], s.pairs.empty() ? nullptr : &s, 0); p && p->isKnown() && !types.isDependent(p))
+              byUserConversion = conversionRank(args[0], p) >= 4;
+          if (own && !selfOwn && !byUserConversion)
             return true;
           if (!*reached)
             return false;
-          if (own)
+          if (own && !byUserConversion)
             return true;
           return constructibleFromSelf(t, args[0]->kind != TyKind::LRef && !types.stripRef(args[0])->isConst, TraitForm::Plain);
         }

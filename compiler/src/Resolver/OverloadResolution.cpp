@@ -295,6 +295,32 @@ auto GlobalScope::Impl::chooseConstructor(const Ty* classType, const std::vector
     chosen = nullptr;
     ambiguous = false;
   }
+  // A value of a class derived from it, the class declaring no copy or move constructor: the implicit one takes the value
+  // by a derived-to-base conversion, a standard conversion, better than the user-defined conversion a declared constructor
+  // takes it by ([over.ics.rank] 2.1), so null, the copy or move, which constructInto makes of the value's base part. Until
+  // 2026-11-29 the declared one: `FieldView copied(publicView)` ran FieldView(const Value&) through Value's `implicit
+  // Value(const FieldView&)`, at run time and compile time (107 where C++ prints 7, a silent wrong answer; Unreal's
+  // FCbFieldView(const FCbValue&) and FCbValue's FCbValue(const FCbFieldView&)). The class's own type is constructInto's
+  // copy already.
+  if ((chosen || ambiguous) && argTypes.size() == 1 && argTypes[0])
+    if (const Ty* a = types.unqualified(types.stripRef(argTypes[0]));
+        a != p && a->kind == TyKind::Class && !types.isDependent(a) && isBaseClass(p, a))
+    {
+      SpecialMembers declared = specialMembersOf(def, p);
+      auto byUserConversion = [&](FunctionDecl* f)
+      {
+        if (!f->templateParams.empty() || f->params.empty())
+          return false;
+        const Ty* param = declaredTypeOf(f->params[0], all.empty() ? nullptr : &all, 0);
+        return param && param->isKnown() && !types.isDependent(param) && conversionRank(argTypes[0], param) >= 4;
+      };
+      if (!declared.copyCtor && !declared.copyCtorNonConst && !declared.moveCtor &&
+          (ambiguous ? !tied.empty() && std::all_of(tied.begin(), tied.end(), byUserConversion) : byUserConversion(chosen)))
+      {
+        chosen = nullptr;
+        ambiguous = false;
+      }
+    }
   if (ambiguousOut)
     *ambiguousOut = ambiguous;
   if (chosen && inheritedFrom)

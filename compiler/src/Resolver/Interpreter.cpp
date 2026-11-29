@@ -5362,6 +5362,12 @@ auto GlobalScope::Impl::constConstruct(const Ty* t, const std::vector<ConstValue
     ctor = chooseConstructor(t, all, nullptr, &inheritedFrom, implicitOnly, &ambiguous);
     chosenTypes = all;
   }
+  // A value of a class derived from t that no constructor t declares takes as well as its implicit copy or move
+  // constructor does (chooseConstructor's null): its t part, a copy (slicing), as codegen copies it (until 2026-11-29 no
+  // constant where a class declares constructors).
+  if (!ctor && !ambiguous && !inheritedFrom && args.size() == 1 && args[0].isObject() && args[0].type && !args[0].type->isBraceList())
+    if (std::optional<std::vector<size_t>> base = constBasePath(args[0].type, t, depth + 1); base && !base->empty())
+      return constPart(args[0], *base);
   if (!ctor && !ambiguous && !inheritedFrom && memberwiseBesideConstructors(layout->decl) && !args.empty() &&
       memberwiseTakes(t, layout->decl, chosenTypes))
     return memberwise(); // a struct's members take what no constructor it declares does (design.md 30)
