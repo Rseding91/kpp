@@ -5029,6 +5029,23 @@ literal or an array binds a reference to an array (`const char (&)[4]`, `const i
 int[3], a forwarding `T&&`), so `Map<int, String>::emplace(2, "two")` is a constant (spec
 language/consteval_string_literal_binds_array_reference).
 
+*SSE vectors (decided by kovarex, 2026-11-29).* An SSE vector value (`__m128`, `__m128d`, `__m128i`) is a
+constant: an object of the vector type holding its lanes, made from a brace list or a functional cast
+(`__m128{x, y, z, w}`, `__m128d{}`, `return {x, y};` in a function returning one), the list's values in
+order converted to the lane's type and the rest zero, as at run time ("Smaller rules of C++"); a vector of
+the type given alone is that vector. Constexpr functions and constructors pass, return and hold one, and a
+`constexpr` global of one is constant data (`<4 x float> <float 1.0, ...>`), which a global built at startup
+before it in its file reads, as C++'s constant initialization has it (spec interop/sse_vector_constants). No
+`_mm_` operation runs at compile time: the code generator builds them by their names, and MSVC's and clang
+19's intrinsics are not constexpr either; a constant that needs one is "no constant: a call to _mm_set1_ps,
+an SSE operation, which has no body to run at compile time" (spec
+interop/sse_operation_in_a_constant_is_error). Unreal Engine's Core has 84 such constants
+(UnrealMathVectorConstants.h's GlobalVectorConstants and 3 in VectorRegister.h, made by
+MakeVectorRegisterFloatConstant and its kin), which were "the constexpr variable FloatOne is no constant".
+kovarex chose this over the other two ways: building them at startup as `const` globals, which a global
+built earlier in another file would have read as zeros, and arithmetic on the lanes at compile time as well
+(`+ - * / & | ^`, `v[i]`, which clang allows), which waits until a program needs it.
+
 The three questions were answered with the proposals on 2026-10-29 (the go-ahead came while
 kovarex was away; his to revise): any function with a body may run at compile time, `constexpr`
 optional; signed overflow at compile time is an error, as in C++ (spec
