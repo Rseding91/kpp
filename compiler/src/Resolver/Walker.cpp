@@ -9213,7 +9213,7 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
         if (const Ty* asType = typeOf(&written); asType && asType->isKnown())
           t = asType;
       }
-      if (impl.isUndeducedClassTemplate(t))
+      if (impl.isUndeducedClassTemplate(t) && Impl::deducesClassArgs(l, n->name.last()))
         if (const Ty* deduced = impl.deduceClassArgs(t, argTypesOf(c->args)))
         {
           record(n, deduced);
@@ -12955,7 +12955,8 @@ auto GlobalScope::Impl::Walker::walkDecl(Decl* d) -> void
       // be the class's own, which means the instance.)
       bool defaultInitialized = !v->init && !(v->flags & (DF_Extern | DF_Typedef)) && !inGenericTemplate() &&
                                 !(v->parent && v->parent->kind == NodeKind::ClassDecl && !(v->flags & DF_Static));
-      if ((v->init || defaultInitialized) && !probesSharedNodes() && impl.isUndeducedClassTemplate(declared))
+      if ((v->init || defaultInitialized) && !probesSharedNodes() && impl.isUndeducedClassTemplate(declared) &&
+          impl.deducesClassArgs(v->type, scope, &locals, activeSubst, 0))
       {
         // `ScopedSetter guard(x, true)`: the class's arguments from a constructor (CTAD);
         // `Array names = {a, b}`: from an aggregate's members; `Duration budget =
@@ -14466,7 +14467,7 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
       const Ty* wholeArray = array ? t : nullptr;
       if (array)
         t = t->inner;
-      else if (impl.isUndeducedClassTemplate(t))
+      else if (impl.isUndeducedClassTemplate(t) && impl.deducesClassArgs(n->type, scope, &locals, activeSubst, 0))
       {
         // `new DeleteHelper(old.release())`: the class's arguments from a constructor (CTAD); `new Pair{a, b}`:
         // from what the braces hold, or an aggregate's members.
@@ -14743,7 +14744,7 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
         t = types.decay(operand); // auto(x)
       if (c->args.size() == 1 && !c->braced)
         t = probedCast(t, operand); // `bool(instance)` in a requirement
-      if (impl.isUndeducedClassTemplate(t))
+      if (impl.isUndeducedClassTemplate(t) && impl.deducesClassArgs(c->type, scope, &locals, activeSubst, 0))
       {
         // `Pair(a, b)`, `Span(p, n)`, `Pair{a, b}` in an expression: the class's arguments from a
         // constructor, or from an aggregate's members (CTAD).
