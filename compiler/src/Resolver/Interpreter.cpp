@@ -1810,6 +1810,7 @@ auto GlobalScope::Impl::constExpand(Expr* pattern, const TypeContext& ctx, int d
           q.type = bound->args[k];
     TypeContext ectx = ctx;
     ectx.subst = one.empty() ? nullptr : &one;
+    ectx.wholePacks = ctx.wholePacks ? ctx.wholePacks : ctx.subst; // (the class's own name in the pattern: its packs whole)
     size_t mark = ctx.env ? ctx.env->size() : 0;
     const Ty* elementType = nullptr;
     for (size_t i : valuePacks)

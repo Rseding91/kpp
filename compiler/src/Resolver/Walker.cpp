@@ -2351,6 +2351,7 @@ auto GlobalScope::Impl::Walker::ctx() const -> TypeContext
   TypeContext c{scope, &locals, activeSubst, &tokens, text};
   c.elementPacks = elementPacks;
   c.elementIndex = elementIndex;
+  c.wholePacks = expansionWhole; // (one element of an expansion typed: the packs whole, for the class's own name and sizeof...)
   return c;
 }
 
@@ -11018,13 +11019,26 @@ auto GlobalScope::Impl::Walker::typeOfExpansion(UnaryExpr* u) -> const Ty*
     return types.pack({});
   }
   const Subst* outer = activeSubst;
+  // The packs the pattern expands, each bound to its element in a walk of it, every other pack whole: the packs it names
+  // outside an expansion inside it, a function parameter pack's the packs its type names ([temp.variadic] 5), as the code
+  // generator binds them (typePacksIn). Until 2026-11-29 every pack of the expansion's length took its element, so
+  // `sum(pick(Tup<Ts...>{}, Is)...)` typed `Tup<Ts...>` as one element's Tup<i32> and chose pick and sum for that, which
+  // the code generator then called with the whole pack's Tup<i32, f32> (a silent wrong answer: 1 where C++ has
+  // 2000000000001).
+  std::vector<Decl*> expanded = templatePacks;
+  if (pd && expanded.empty())
+  {
+    impl.packsNamedIn(u->operand, *outer, expanded, 0, &locals);
+    if (pd->kind == NodeKind::ParamDecl)
+      impl.packsNamedIn(static_cast<ParamDecl*>(pd)->type, *outer, expanded, 0, &locals);
+  }
   std::vector<const Ty*> elements;
   for (size_t i = 0; i < n; ++i)
   {
     Subst one;
     for (const Subst::Pair& p : outer->pairs)
     {
-      bool pack = p.param && p.param->kind == NodeKind::TemplateParamDecl && static_cast<TemplateParamDecl*>(p.param)->isPack;
+      bool pack = std::find(expanded.begin(), expanded.end(), p.param) != expanded.end();
       one.pairs.push_back({p.param, pack && p.type && p.type->kind == TyKind::Pack && p.type->args.size() == n ? p.type->args[i] : p.type});
     }
     activeSubst = &one;

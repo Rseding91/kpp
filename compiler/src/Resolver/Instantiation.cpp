@@ -1629,6 +1629,22 @@ auto GlobalScope::Impl::typeOfTypeDecl(Decl* d, const Lookup& l, const NamePart&
       }
       std::vector<const Ty*> args;
       Span<Decl*> params = noPrimary ? Span<Decl*>{} : effectiveParams(def);
+      // The arguments of the class around the code, which its own name (its injected name, `This`, a base's found in it)
+      // and a class nested in it take: in a pack expansion's pattern its packs whole (ctx.wholePacks), as C++'s injected
+      // class name has them expanded already, never the element of an expansion around it. Until 2026-11-29
+      // `static_cast<const Holder&>(this).get<Is>()...` in `template<u32... Is, typename... Ts> struct Holder<Seq<Is...>,
+      // Ts...>` named Holder<0, i32>, a class of one element (Unreal's UE::Zip: its elements' types were unknown).
+      Subst wholeOwn;
+      const Subst* own = ctx.subst;
+      if (ctx.subst && ctx.wholePacks && ctx.wholePacks != ctx.subst)
+      {
+        wholeOwn = *ctx.subst;
+        for (Subst::Pair& q : wholeOwn.pairs)
+          if (q.param && q.param->kind == NodeKind::TemplateParamDecl && static_cast<TemplateParamDecl*>(q.param)->isPack)
+            if (const Ty* whole = ctx.wholePacks->find(q.param))
+              q.type = whole;
+        own = &wholeOwn;
+      }
       if (!lastPart.hasTemplateArgs && !params.empty() && l.found == Found::Member && l.foundIn && l.foundIn == def->ownScope &&
           depth < 32)
       {
@@ -1640,8 +1656,8 @@ auto GlobalScope::Impl::typeOfTypeDecl(Decl* d, const Lookup& l, const NamePart&
         if (cls && cls != l.foundIn && cls->owner)
         {
           const Ty* self = selfType(cls->owner);
-          if (self && ctx.subst)
-            self = substitute(self, *ctx.subst);
+          if (self && own)
+            self = substitute(self, *own);
           if (const Ty* base = self ? instantiationOfBase(self, cls, l.foundIn, depth + 1) : nullptr; base && base != self)
             return base;
         }
@@ -1652,7 +1668,7 @@ auto GlobalScope::Impl::typeOfTypeDecl(Decl* d, const Lookup& l, const NamePart&
       // binds none: a mention in the template), then the ones written, its own.
       size_t enclosing = noPrimary ? 0 : enclosingParamCount(def);
       for (size_t i = 0; i < enclosing; ++i)
-        args.push_back(ctx.subst && ctx.subst->find(params[i]) ? ctx.subst->find(params[i]) : types.param(params[i]));
+        args.push_back(own && own->find(params[i]) ? own->find(params[i]) : types.param(params[i]));
       if (lastPart.templateArgs.size() == 1 && lastPart.symbol == functionSymbolId())
       {
         // The library's `Function<R(Args...)>`: the compiler takes the signature apart, the
@@ -1721,12 +1737,12 @@ auto GlobalScope::Impl::typeOfTypeDecl(Decl* d, const Lookup& l, const NamePart&
                 static_cast<ClassDecl*>(s->owner)->name.last().symbol == lastPart.symbol && lexicalScopeOf(s->owner) == lexicalScopeOf(def))
             {
               const Ty* self = selfType(s->owner);
-              return self && ctx.subst ? substitute(self, *ctx.subst) : self;
+              return self && own ? substitute(self, *own) : self;
             }
         // Injected class name inside its own template, or a dependent mention: keep parameters.
         args.clear();
         for (Decl* p : params)
-          args.push_back(ctx.subst && ctx.subst->find(p) ? ctx.subst->find(p) : types.param(p));
+          args.push_back(own && own->find(p) ? own->find(p) : types.param(p));
       }
       normalizeValueArgs(params, args, def, depth);
       if (enclosing)
