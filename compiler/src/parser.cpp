@@ -7821,6 +7821,12 @@ namespace
               {
                 advance();
                 s->type = t;
+                // (a name here, or under subscripts, `sizeof(nums[1])`, may be a variable's: NamedType::sizeofOperand)
+                Type* named = t;
+                while (named->kind == NodeKind::ArrayType && static_cast<ArrayType*>(named)->element)
+                  named = static_cast<ArrayType*>(named)->element;
+                if (named->kind == NodeKind::NamedType)
+                  static_cast<NamedType*>(named)->sizeofOperand = true;
                 return s;
               }
               restore(save);

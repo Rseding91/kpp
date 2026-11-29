@@ -376,18 +376,19 @@ auto GlobalScope::Impl::declaresVirtual(ClassDecl* c, bool record) -> bool
 
 auto GlobalScope::Impl::polymorphicBaseOf(ClassDecl* c, int depth, bool record) -> ClassDecl*
 {
-  if (depth > maxNestedLevels)
+  if (depth > maxNestedLevels || !c->ownScope)
     return nullptr;
-  for (const ClassDecl::Base& b : c->bases)
+  // The bases as lookups link them (`Leaf<A>...`: Leaf), never what the walk of a base's own class wrote on its names
+  // (`resolved`), which runs before or after this question on another thread: a struct deriving from a polymorphic class
+  // through a class defined further on was an error or none by the walks' order (until 2026-11-29).
+  ensureBases(c->ownScope, 0);
+  for (Scope* s : c->ownScope->baseScopes)
   {
-    Type* named = b.type && b.type->kind == NodeKind::PackType ? static_cast<PackType*>(b.type)->pattern : b.type; // (`Leaf<A>...`: Leaf)
-    Decl* d = named && named->kind == NodeKind::NamedType ? static_cast<NamedType*>(named)->resolved : nullptr;
-    if (!d || d->kind != NodeKind::ClassDecl)
+    if (!s->owner || s->owner->kind != NodeKind::ClassDecl)
       continue;
-    if (Scope* s = scopeOfEntry(Entry{d, nullptr}, 0); s && s->owner && s->owner->kind == NodeKind::ClassDecl)
-      d = s->owner;
-    if (declaresVirtual(static_cast<ClassDecl*>(d), record) || polymorphicBaseOf(static_cast<ClassDecl*>(d), depth + 1, record))
-      return static_cast<ClassDecl*>(d);
+    auto* d = static_cast<ClassDecl*>(s->owner);
+    if (declaresVirtual(d, record) || polymorphicBaseOf(d, depth + 1, record))
+      return d;
   }
   return nullptr;
 }

@@ -34,6 +34,7 @@
     std::vector<const Ty*> walkedArgTypes;
     const Ty* deducedLocal = nullptr;  // the `auto` type walkDecl just deduced, for walkLocalDecl
     Decl* declaredBeforeInit = nullptr; // a local walkDecl declares after its type, before its initializer (walkLocalDecl)
+    Type* initTypeWalked = nullptr;     // `T x(args)`: the type its initializer, the parser's `T(args)`, shares, walked as the declaration's
     size_t blockLocals = 0;            // where the innermost block's locals start (a `when` clash: whenHolds)
     std::vector<size_t> blockStarts;   // where each enclosing block's locals start, the innermost last (whenUse)
     int undecidedBranches = 0;         // inside an instance's `if constexpr` branch this walk could not decide
@@ -1329,8 +1330,9 @@
 
     // A declaration's type that names a variable (`a * b;`, `a b;`, a parameter `Box box(four)` at
     // namespace scope): an error (design.md 22), never the variable's type, which is the reading only
-    // sizeof's operand has (`sizeof(prefixes)`).
-    void checkTypeNamesNoVariable(Node* base, uint32_t token);
+    // sizeof's operand has (`sizeof(prefixes)`). why: what the message says of the place, a base's, an
+    // alias's or a function's result (null: a declaration's, how `a * b;` reads).
+    void checkTypeNamesNoVariable(Node* base, uint32_t token, const char* why = nullptr);
 
     void walkParam(ParamDecl* p);
 

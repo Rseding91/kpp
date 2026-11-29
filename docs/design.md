@@ -3016,6 +3016,20 @@ name lookup" (kovarex, 2026-11-04).
   first. With `a` a variable it is an error ("'a' is a variable, not a type"), never a product whose
   value is dropped; `a b;` the same (before this a variable's name used as a type silently meant
   its type, the reading that only sizeof's operand has).
+- **A variable's name is no type anywhere** (2026-11-29). Where a type is written, a name that finds a
+  variable or a parameter is an error naming the place: a class's base ("a class's base is a class"),
+  an alias or a typedef, a function's result, a cast's target, a new-expression's type, as a
+  declaration's above. Only sizeof's and alignof's operand reads it as the variable (`sizeof(prefixes)`,
+  `sizeof(nums[1])`): the parser marks that operand (NamedType::sizeofOperand), and nothing else turns a
+  variable into its type. Before, every type naming a variable silently meant the variable's type, as
+  far as the walk of the variable's own file had got, so the answer depended on the order of the
+  threads: OpenTTD's Squirrel, converted, had `const auto CHAINABLE_OBJ = SQCollectable;` and `class
+  SQDelegable : public CHAINABLE_OBJ`, whose base was SQCollectable or none, and whose members' errors
+  changed with the thread count. The declaration's own initializer, which the parser makes of `T x(args)`
+  and which shares its type, keeps the declaration's type (`Lock Lock(&x);`: the name there finds the local,
+  declared before its initializer, [basic.scope.pdecl] 1). Whether a base makes a class polymorphic
+  (the struct rule) is read from the bases' scopes, so a struct walked before its base's base clause is
+  checked the same.
 - **`T(x);` is an expression**, a temporary T made from x (C++ declares x there). Parentheses in a
   declarator only group: `int (*twice)(int)`, `int (&row)[4]`; `int (x);` is the expression
   `int(x)`.
@@ -3063,9 +3077,11 @@ name lookup" (kovarex, 2026-11-04).
   or a template name's: `f(*(p))(x);`, `row(*p)[0] = v;` are calls.
 
 Specs: language/statement_type_star_name_is_declaration, statement_variable_star_name_is_error,
-functional_cast_statement_is_expression, chained_comparison_is_error,
-template_arguments_by_the_token_after, most_vexing_parse_by_scope,
-namespace_scope_parentheses_declare_a_function, call_of_a_call_stays_a_call.
+base_naming_a_variable_is_error, type_naming_a_variable_is_error,
+local_named_like_its_type_direct_initialized, functional_cast_statement_is_expression,
+chained_comparison_is_error, template_arguments_by_the_token_after, most_vexing_parse_by_scope,
+namespace_scope_parentheses_declare_a_function, call_of_a_call_stays_a_call;
+classes/struct_deriving_through_a_base_declared_later_is_error.
 
 Default arguments add up over a function's declarations in one file, as in C++ ([dcl.fct.default] 4),
 with a difference that order independence makes: each declaration has them all, so a call before the

@@ -12170,7 +12170,7 @@ auto GlobalScope::Impl::Walker::walkType(Type* t) -> void
   }
 }
 
-auto GlobalScope::Impl::Walker::checkTypeNamesNoVariable(Node* base, uint32_t token) -> void
+auto GlobalScope::Impl::Walker::checkTypeNamesNoVariable(Node* base, uint32_t token, const char* why) -> void
 {
   for (;;)
     if (base && base->kind == NodeKind::PointerType)
@@ -12181,13 +12181,15 @@ auto GlobalScope::Impl::Walker::checkTypeNamesNoVariable(Node* base, uint32_t to
       base = static_cast<RRefType*>(base)->referenced;
     else if (base && base->kind == NodeKind::ConstType)
       base = static_cast<ConstType*>(base)->inner;
+    else if (base && base->kind == NodeKind::PackType)
+      base = static_cast<PackType*>(base)->pattern;
     else
       break;
   Decl* named = base && base->kind == NodeKind::NamedType ? static_cast<NamedType*>(base)->resolved : nullptr;
   if (named && (named->kind == NodeKind::ParamDecl || (named->kind == NodeKind::VariableDecl && !(named->flags & DF_Typedef))) && file &&
       !file->isImported)
-    impl.reportCheckerError(file, token, "'" + std::string(symbols.name(static_cast<NamedType*>(base)->name.last().symbol)) +
-                                             "' is a variable, not a type: `a * b;` and `a b;` declare b, `T f(a)` at namespace scope a function (design.md 22)");
+    impl.reportCheckerError(file, token, "'" + std::string(symbols.name(static_cast<NamedType*>(base)->name.last().symbol)) + "' is a variable, not a type: " +
+                                             (why ? why : "`a * b;` and `a b;` declare b, `T f(a)` at namespace scope a function") + " (design.md 22)");
 }
 
 auto GlobalScope::Impl::Walker::walkParam(ParamDecl* p) -> void
@@ -12447,6 +12449,9 @@ auto GlobalScope::Impl::Walker::walkDecl(Decl* d) -> void
       for (const ClassDecl::Base& b : c->bases)
       {
         walkType(b.type);
+        // (`class SQDelegable : public CHAINABLE_OBJ` with `const auto CHAINABLE_OBJ = SQCollectable;`: no base, and an error)
+        if (b.type)
+          checkTypeNamesNoVariable(b.type, b.type->token, "a class's base is a class");
         // A virtual base would be laid out as an ordinary one (a diamond's shared base twice,
         // silently): an error until it is supported.
         if (b.isVirtual && b.type && !activeSubst && !probing && file && !file->isImported)
@@ -12564,6 +12569,8 @@ auto GlobalScope::Impl::Walker::walkDecl(Decl* d) -> void
       ++declaredTypes;
       walkType(f->returnType);
       --declaredTypes;
+      if (f->returnType)
+        checkTypeNamesNoVariable(f->returnType, f->returnType->token, "a function's result is a type");
       // A friend naming a namespace's function (`friend Ref Private::makeRef<T, M>(T* p, Counter<M>* c);`) declares that
       // function, but its declarator's names are the granting class's, as C++ looks them up ([basic.lookup.unqual] 10):
       // its class template parameters and members, a static member `M` getting its `This::M` (design.md 23c). Until
@@ -12599,6 +12606,8 @@ auto GlobalScope::Impl::Walker::walkDecl(Decl* d) -> void
         checkTypeNamesNoVariable(static_cast<ParamDecl*>(p)->type, p->token); // (a function's own: not a function type's, `gcd(P1::num, P2::num)`, which may be a call)
       }
       walkType(f->trailingReturn);
+      if (f->trailingReturn)
+        checkTypeNamesNoVariable(f->trailingReturn, f->trailingReturn->token, "a function's result is a type");
       walkExpr(f->requiresClause);
       walkExpr(f->condition);
       checkDefinedOnce(f);
@@ -12748,7 +12757,7 @@ auto GlobalScope::Impl::Walker::walkDecl(Decl* d) -> void
       declaredTypes += member;
       walkType(v->type);
       declaredTypes -= member;
-      checkTypeNamesNoVariable(v->type, v->token);
+      checkTypeNamesNoVariable(v->type, v->token, (v->flags & DF_Typedef) ? "an alias names a type" : nullptr);
       checkArrayBounds(v);
       walkExpr(v->bitfield);
       walkExpr(v->alignment); // (`alignas(T)`: its name resolved, a type's or a constant's, for codegen's alignmentValue)
@@ -12757,7 +12766,13 @@ auto GlobalScope::Impl::Walker::walkDecl(Decl* d) -> void
         declaredBeforeInit = nullptr;
         declareLocal(v); // (for its initializer: walkLocalDecl declares it again for what follows)
       }
+      // `Lock Lock(&x);`: the initializer the parser makes, `Lock(&x)`, shares the type walked above. Walked again, with
+      // the local declared, its name would be the local's ([basic.scope.pdecl] 1: the type names what is around); until
+      // 2026-11-29 a variable's name read as a type gave the variable's type, so that it came out the same.
+      if (v->init && v->init->kind == NodeKind::FunctionalCastExpr && static_cast<FunctionalCastExpr*>(v->init)->type == v->type)
+        initTypeWalked = v->type;
       const Ty* initTy = walkExpr(v->init);
+      initTypeWalked = nullptr;
       scope = saved;
       locals.writtenIn = savedWrittenIn;
       if (member && v->init && !bodyOf)
@@ -12967,9 +12982,14 @@ auto GlobalScope::Impl::Walker::walkDecl(Decl* d) -> void
     }
     case NodeKind::ParamDecl: walkParam(static_cast<ParamDecl*>(d)); break;
     case NodeKind::UsingAliasDecl:
-      checkNotLibrary(static_cast<UsingAliasDecl*>(d)->type, d->token);
-      walkType(static_cast<UsingAliasDecl*>(d)->type);
+    {
+      Type* aliased = static_cast<UsingAliasDecl*>(d)->type;
+      checkNotLibrary(aliased, d->token);
+      walkType(aliased);
+      if (aliased && !(d->flags & DF_Implicit)) // (super's, the base's: its own error)
+        checkTypeNamesNoVariable(aliased, aliased->token, "an alias names a type");
       break;
+    }
     case NodeKind::UsingNameDecl:
     {
       auto* u = static_cast<UsingNameDecl*>(d);
@@ -14290,6 +14310,8 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
     {
       auto* c = static_cast<CastExpr*>(e);
       walkType(c->type);
+      if (c->type && !probing)
+        checkTypeNamesNoVariable(c->type, c->type->token, "a cast's target is a type");
       const Ty* operand = walkExpr(c->operand);
       const Ty* t = typeOf(c->type);
       objectThisWherePointer(c->operand, t); // `(void*)this`
@@ -14303,6 +14325,8 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
     {
       auto* c = static_cast<NamedCastExpr*>(e);
       walkType(c->type);
+      if (c->type && !probing)
+        checkTypeNamesNoVariable(c->type, c->type->token, "a cast's target is a type");
       const Ty* operand = walkExpr(c->operand);
       const Ty* t = typeOf(c->type);
       objectThisWherePointer(c->operand, t); // `static_cast<Base*>(this)`
@@ -14344,6 +14368,8 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
                                                       ", which is declared const: a const object is never replaced (design.md 21)");
         }
       walkType(n->type);
+      if (n->type && !probing)
+        checkTypeNamesNoVariable(n->type, n->type->token, "new makes an object of a type");
       walkExprs(n->args);
       const Ty* t = typeOf(n->type);
       bool array = t->kind == TyKind::Array;
@@ -14613,7 +14639,8 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
     case NodeKind::FunctionalCastExpr:
     {
       auto* c = static_cast<FunctionalCastExpr*>(e);
-      walkType(c->type);
+      if (c->type != std::exchange(initTypeWalked, nullptr)) // (a declaration's `T x(args)`: walked as its type, walkDecl)
+        walkType(c->type);
       const Ty* operand = nullptr;
       for (Expr* a : c->args)
       {

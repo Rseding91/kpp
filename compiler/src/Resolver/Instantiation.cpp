@@ -1954,8 +1954,12 @@ auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) 
         return convertType(static_cast<UsingAliasDecl*>(n->resolved)->type, ctx, depth + 1);
       // `sizeof(prefixes)` with prefixes a local array: the parser read a type, the walk found a
       // variable, so this is the variable's type (C++ reads `sizeof(name)` by what the name is;
-      // template arguments that name constants never get here).
-      if (n->resolved && (n->resolved->kind == NodeKind::ParamDecl || (n->resolved->kind == NodeKind::VariableDecl && !(n->resolved->flags & DF_Typedef))))
+      // template arguments that name constants never get here). Only there: anywhere else a variable's
+      // name is no type (the walk's error), and `resolved` is what the walk of the name's own declaration
+      // wrote, which another thread asks for before or after it (a base clause's `CHAINABLE_OBJ`, a `const
+      // auto` of a class: until 2026-11-29 the class or no base, OpenTTD's Squirrel by the thread count).
+      if (n->sizeofOperand && n->resolved &&
+          (n->resolved->kind == NodeKind::ParamDecl || (n->resolved->kind == NodeKind::VariableDecl && !(n->resolved->flags & DF_Typedef))))
         if (const Ty* vt = declaredTypeOf(n->resolved, ctx.subst, depth + 1); vt && vt->isKnown() && !containsAuto(vt))
           return vt;
       if (const NamePart* part = typeTraitPart(n->name, ctx.scope, ctx.locals, depth))
@@ -1964,6 +1968,11 @@ auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) 
       // Under an instantiation the qualifier's arguments are known: `Pick<1, A, B>::Type` with
       // A = int finds the member in the specialisation those arguments pick.
       Lookup l = lookupTypeName(n, ctx.scope, ctx.locals, depth + 1, ctx.subst, ctx.elementPacks, ctx.elementIndex);
+      // `Lock Lock(&x);`: the initializer the parser makes, `Lock(&x)`, shares the declaration's type, and from there the
+      // name finds the local, declared before its initializer ([basic.scope.pdecl] 1): the type is the declaration's
+      // (until 2026-11-29 a variable's name read as its type, which came out the same).
+      if (l.found == Found::Local && l.decl && l.decl->kind == NodeKind::VariableDecl && static_cast<VariableDecl*>(l.decl)->type == t)
+        return declaredTypeOf(l.decl, ctx.subst, depth + 1);
       // `using ThrowOnError = NamedBool<class ThrowOnError>;` (SpriteBank): an elaborated `class X`
       // names a class, never a type alias of the name (C++ looks it up before the alias is declared,
       // and an alias it found would be ill-formed). Found, the alias was its own argument: an endless
@@ -2217,7 +2226,8 @@ auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) 
         Type* inner = a;
         for (; inner && inner->kind == NodeKind::ArrayType && levels < 8; ++levels)
           inner = static_cast<ArrayType*>(inner)->element;
-        Decl* r = inner && inner->kind == NodeKind::NamedType ? static_cast<NamedType*>(inner)->resolved : nullptr;
+        auto* named = inner && inner->kind == NodeKind::NamedType ? static_cast<NamedType*>(inner) : nullptr;
+        Decl* r = named && named->sizeofOperand ? named->resolved : nullptr; // (as above: an operand of sizeof alone)
         if (r && (r->kind == NodeKind::ParamDecl || (r->kind == NodeKind::VariableDecl && !(r->flags & DF_Typedef))))
         {
           const Ty* e = declaredTypeOf(r, ctx.subst, depth + 1);
