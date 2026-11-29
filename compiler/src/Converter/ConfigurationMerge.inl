@@ -2008,7 +2008,7 @@ int convertMergeFlag(const std::filesystem::path& offDir, const std::filesystem:
 // `this` is a reference (design.md 23d; kpp --convert-this-reference DIR...): C++'s spellings of the object written
 // kpp's, in a converted file's text, by its tokens (never a comment or a string), as the option's meaning takes
 // them: `this->x` as `this.x`, `this->*p` as `this.*p`; `*this` as `this` (C++'s never calls a class's operator*),
-// `(*this).x` as `this.x`, `*this` as a condition as `bool(this)` (a class's conversion to bool); any other `this` is C++'s pointer, written `&this` (passed, returned, stored, compared,
+// `(*this).x` as `this.x`, `*this` as a condition (an if's, a while's, an assert's, an operand of `&&`, `||` or `?`) as `bool(this)` (a class's conversion to bool); any other `this` is C++'s pointer, written `&this` (passed, returned, stored, compared,
 // deleted, `[this]`). `this.x` and `&this`, which required `this.`'s fixes and hand-written text may have, stay.
 static std::string withThisAsReference(const std::string& text, size_t counts[3])
 {
@@ -2055,7 +2055,9 @@ static std::string withThisAsReference(const std::string& text, size_t counts[3]
       auto oneOf = [](std::string_view x, std::initializer_list<std::string_view> list) { return std::find(list.begin(), list.end(), x) != list.end(); };
       bool condition = (oneOf(next, {"?", "&&", "||"}) && !oneOf(before, {"==", "!=", "<", ">", "<=", ">=", "<=>", "+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>", "!", "~"})) ||
                        (oneOf(before, {"&&", "||"}) && oneOf(next, {")", ";", ","})) ||
-                       (before == "(" && next == ")" && (spell(t - 3) == "if" || spell(t - 3) == "while"));
+                       (before == "(" && next == ")" && (spell(t - 3) == "if" || spell(t - 3) == "while")) ||
+                       // (an assert's: `assert(*this, "...")`, Unreal's checkf(*this, ...) in Utf8Iterator.cpp)
+                       (before == "(" && oneOf(next, {")", ","}) && oneOf(spell(t - 3), {"assert", "release_assert"}));
       if (condition)
         edits.push_back({toks[size_t(t - 1)].offset, toks[size_t(t)].offset + toks[size_t(t)].length - toks[size_t(t - 1)].offset, "bool(this)"});
       else if (parenthesized)

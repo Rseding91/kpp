@@ -1,5 +1,6 @@
 // `this` as a reference (design.md 23d): each C++ spelling of the object, converted, built with --this-reference and
 // run, prints what its C++ build prints (tests\convert_this.expected).
+#include <cassert>
 #include <cmath>
 #include <cstdio>
 #include <functional>
@@ -55,7 +56,13 @@ struct WithOperators
   int operator*() const { return 7; }
   int star() const { return (*this).data + **this; }
   explicit operator bool() const { return data == 5; }
-  int asCondition() const { if (*this) return *this ? 1 : 2; return 3; }
+  int asCondition() const
+  {
+    assert(*this);
+    if (*this)
+      return *this ? 1 : 2;
+    return 3;
+  }
   int (WithOperators::*action)() const = &WithOperators::star;
   int throughAction() const { return (*this.*action)(); }
 };
