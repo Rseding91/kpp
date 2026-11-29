@@ -651,12 +651,18 @@
         all.push_back(e.decl);
     else
       all.push_back(l.decl);
+    // A usual one: `operator delete(void*)`, or `operator delete(void*, size_t)` when sized, never a placement form of two
+    // parameters (until 2026-11-29 the first of those was called with the size: Unreal's `operator delete(void*, const
+    // FSparseArrayAllocationInfo&)`; library/usual_operator_delete_is_never_a_placement_form)
     for (Decl* d : all)
     {
       if (!d || d->kind != NodeKind::FunctionDecl || replacedAllocation(static_cast<FunctionDecl*>(d)))
         continue;
       auto* f = static_cast<FunctionDecl*>(d);
-      if (f->params.size() == (sized ? 2u : 1u) && f->templateParams.empty())
+      if (f->params.size() != (sized ? 2u : 1u) || !f->templateParams.empty())
+        continue;
+      const Ty* second = sized ? declaredTypeOf(f->params[1], nullptr, 0) : nullptr;
+      if (!sized || (second && types.unqualified(types.stripRef(second)) == types.sizeType()))
         return f;
     }
     return nullptr;

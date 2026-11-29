@@ -1580,6 +1580,13 @@ auto codegen::Emitter::classDeallocation(const Ty* cls, const Ty*& owner, bool& 
   FunctionDecl* unsized = nullptr;
   FunctionDecl* withSize = nullptr;
   bool declared = false;
+  // (whether f's second parameter is the size: `operator delete(void*, size_t)`, the usual sized form)
+  auto takesSize = [&](FunctionDecl* f, const Ty* in)
+  {
+    const Ty* fnTy = global.typeOfDeclIn(f, global.classArgsOf(in));
+    return fnTy && fnTy->kind == TyKind::Function && fnTy->args.size() == 2 && fnTy->args[1] &&
+           types.unqualified(types.stripRef(fnTy->args[1])) == types.sizeType();
+  };
   for (Decl* m : c->members)
   {
     if (m->kind != NodeKind::FunctionDecl)
@@ -1604,10 +1611,12 @@ auto codegen::Emitter::classDeallocation(const Ty* cls, const Ty*& owner, bool& 
         unsupported(at, "the delete of " + types.toString(key, &symbols) + " through its virtual destructor, by its operator delete taking std::align_val_t");
       continue;
     }
+    if (!f->templateParams.empty())
+      continue; // (a template is no usual deallocation function, [basic.stc.dynamic.deallocation] 3)
     if (f->params.size() == 1 && !unsized)
       unsized = f;
-    else if (f->params.size() == 2 && !withSize)
-      withSize = f;
+    else if (f->params.size() == 2 && !withSize && takesSize(f, key))
+      withSize = f; // (never a placement form of two parameters: library/usual_operator_delete_is_never_a_placement_form)
   }
   if (declared)
   {
