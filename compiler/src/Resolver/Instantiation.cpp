@@ -1280,6 +1280,10 @@ auto GlobalScope::Impl::deduceFromGuides(ClassDecl* cls, const std::vector<const
       continue;
     Subst d;
     deduceCall(g, ft, argTypes, d);
+    // What deduction leaves takes its default (`template<typename T, typename U = f64> G(T) -> G<T, U>;`): until
+    // 2026-11-29 such a guide was no candidate, and `G g(1)` took the constructor's G<i32, i32>.
+    if (!fillDefaultTemplateArgs(g, d))
+      continue;
     bool all = true;
     for (Decl* p : g->templateParams)
       all = all && d.find(p);
@@ -1469,6 +1473,10 @@ auto GlobalScope::Impl::deduceClassArgs(const Ty* primary, const std::vector<con
       continue;
     std::vector<const Ty*> args;
     if (!argumentsFrom(d, args))
+      continue;
+    // The constructor's own parameters deduction leaves take their defaults, which its constraint may name (until
+    // 2026-11-29 it was checked without them and held: `Wrap w(2.5, 7)` took a constructor that takes no double).
+    if (!fillDefaultTemplateArgs(ctor, d))
       continue;
     // `Box b = 5;`: an explicit constructor's guide is no candidate of a copy-initialization ([over.match.class.deduct]
     // 3; an unmarked one's too, design.md "Explicit by default", rule 5). (After the

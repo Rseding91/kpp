@@ -701,9 +701,10 @@ auto GlobalScope::Impl::constructorTakes(FunctionDecl* f, const std::vector<cons
       if (!d.find(param) && !param->defaultArg && (!param->isPack || i + 1 < f->templateParams.size()))
         return false;
     }
-    // Its constraint too: Vector's `template<InputIt> Vector(InputIt, InputIt) requires
-    // (!isIntegral<InputIt>)` takes no `{1, 2}`.
-    if (!constraintsHold(f, d))
+    // Its constraint too, with the defaults of the parameters left (until 2026-11-29 without them: one that names
+    // a default held): Vector's `template<InputIt> Vector(InputIt, InputIt) requires (!isIntegral<InputIt>)` takes
+    // no `{1, 2}`.
+    if (!fillDefaultTemplateArgs(f, d) || !constraintsHold(f, d))
       return false;
     ft = substitute(ft, d);
   }
@@ -1065,6 +1066,11 @@ auto GlobalScope::Impl::conversionRank(const Ty* arg, const Ty* param, int depth
               undeduced = undeduced || (!d.find(tp) && !param->defaultArg && !param->isPack);
             }
             if (undeduced)
+              continue;
+            // The ones it leaves take their defaults, which the constraint may name (`template<typename R, typename U =
+            // RemoveCv<RemoveReference<R>>> requires(Fits<U>)`, Unreal's TArrayView from a range): until 2026-11-29 it was
+            // checked without them, held, and every argument converted.
+            if (!fillDefaultTemplateArgs(f, d))
               continue;
           }
           if (explicitWhenDeduced && isExplicit(f, &d))
