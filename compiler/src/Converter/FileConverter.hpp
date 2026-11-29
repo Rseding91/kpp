@@ -1751,6 +1751,9 @@
     // The object-like macros of this file and the headers it reaches whose body is a value (`#define UE_INV_SQRT_2
     // (0.7071f)`, a constant in the conversion): a declaration given one in parentheses is an object.
     std::set<std::string> valueMacros;
+    // The functions this source file defines at the global namespace's scope beside a private one of the same name, which
+    // no other file names (convertToKpp's privateOverloads): written private too, overloading it as in C++.
+    std::set<std::string> privateOverloads;
     // Where this file's own #define of a name holds: from the #define to its #undef (a header's,
     // seen through an include, holds everywhere).
     std::map<std::string, std::pair<uint32_t, uint32_t>> ownMacroRanges;

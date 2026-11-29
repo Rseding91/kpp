@@ -476,6 +476,57 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   for (const ConvertInput& input : inputs)
     if (input.parsed)
       collectFunctionNames(collectFunctionNames, input.parsed->decls);
+  // C++: the functions a source file defines at the global namespace's scope beside one of the same name that it keeps
+  // to itself (FileConverter::privateOverloads). That one, a `static` function there or one of an anonymous namespace
+  // there, is written `private`, which hides a global name of its spelling in its file (design.md 15), where C++
+  // overloads the two in one scope. Where no other input spells the name, nothing else can call them: they are the
+  // file's own too, written private beside it, and the file's calls see them all again. (Unreal's UnrealNames.cpp:
+  // `template<class CharType> uint64 GenerateLowerCaseHash(const CharType* Str, uint32 Len)` beside `static uint64
+  // GenerateLowerCaseHash(FNameStringView Name)`, which calls it.) A name another input spells stays global.
+  std::map<const ConvertInput*, std::set<std::string>> privateOverloads;
+  {
+    std::map<std::string, std::vector<const ConvertInput*>, std::less<>> overloaded;
+    for (const ConvertInput& in : inputs)
+    {
+      std::string ext = in.path.extension().string();
+      if (in.c || !in.parsed || in.parsed->isImported || (ext != ".cpp" && ext != ".cc"))
+        continue;
+      std::set<std::string> own, global, externC;
+      auto collect = [&](Span<Decl*> decls, bool anonymous)
+      {
+        for (Decl* d : decls)
+        {
+          auto* f = static_cast<FunctionDecl*>(d);
+          if (d->kind != NodeKind::FunctionDecl || !f->body || f->name.parts.size() != 1 || f->name.last().symbol == UINT32_MAX ||
+              f->name.last().special != 0)
+            continue;
+          std::string name(symbols.name(f->name.last().symbol));
+          (anonymous || (d->flags & DF_Static) ? own : (d->flags & DF_ExternC) ? externC : global).insert(name);
+        }
+      };
+      collect(in.parsed->decls, false);
+      for (Decl* d : in.parsed->decls)
+        if (auto* n = static_cast<NamespaceDecl*>(d);
+            d->kind == NodeKind::NamespaceDecl && n->name == UINT32_MAX && n->nested.empty() && !n->isInline)
+          collect(n->decls, true);
+      for (const std::string& name : global)
+        if (own.count(name) && !externC.count(name))
+          overloaded[name].push_back(&in);
+    }
+    if (!overloaded.empty())
+    {
+      std::map<std::string, std::set<const ConvertInput*>, std::less<>> spelledBy;
+      for (const ConvertInput& in : inputs)
+        if (in.tokens)
+          for (const Token& t : *in.tokens)
+            if (t.getKind() == TokenKind::Identifier)
+              if (auto o = overloaded.find(in.text.substr(t.offset, t.length)); o != overloaded.end())
+                spelledBy[o->first].insert(&in);
+      for (const auto& [name, files] : overloaded)
+        if (files.size() == 1 && spelledBy[name].size() == 1)
+          privateOverloads[files[0]].insert(name);
+    }
+  }
   // C: every macro constant of a C library is written out at its uses, in the files that see it,
   // as the preprocessor does. A C macro holds in one translation unit, a kpp constant is a name of
   // the whole program: gzguts.h's `#define COPY 1` met inflate.h's enumerator COPY, inftrees.h's
@@ -1140,6 +1191,8 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     fc.libraryTypes = &libraryTypes;
     fc.opaqueKept = &opaqueKept;
     fc.programNames = &programNames;
+    if (auto overloads = privateOverloads.find(&in); overloads != privateOverloads.end())
+      fc.privateOverloads = overloads->second;
     fc.macroClasses = &macroClasses;
     fc.bitfieldMacro = &bitfieldMacro;
     fc.braceableClasses = &braceableClasses;

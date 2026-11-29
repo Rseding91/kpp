@@ -2601,7 +2601,13 @@ As converted (thread C, 2026-11-02; the C libraries' harnesses byte-identical):
   and its anonymous namespaces at that scope, unwrapped, their declarations each `private` (Atlas.cpp's
   helpers, AppManager.cpp's ConfirmationBoxConnectToServer): 93 declarations, the 7 anonymous
   namespaces. Not in a named namespace (private is no kpp there) nor in a header (other files
-  include it; a header's `static` goes, as before).
+  include it; a header's `static` goes, as before). A function the file defines at that scope
+  beside a private one of the same name, which C++ overloads with it in one scope, is private
+  too where no other file spells the name, so the file's calls see both (Unreal's UnrealNames.cpp:
+  the templates GenerateLowerCaseHash and BatchLoadNameWithHash beside their static overloads,
+  2026-11-29).
+- Not yet: such a function that another file names (a header declares it), which stays global, so
+  its file's calls of it find the private overload alone, an error.
 - Not yet: declarations the converter's parse does not read (zstd_compress.c's
   ZSTD_encodeSequences family, after a parse error at `FSE_CTable const*`), which keep their
   `static`.

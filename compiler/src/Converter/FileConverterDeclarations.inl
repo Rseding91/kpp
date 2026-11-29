@@ -130,6 +130,14 @@
             (d->kind == NodeKind::VariableDecl || d->kind == NodeKind::FunctionDecl) && cDeclName(d).size() &&
             !(d->kind == NodeKind::FunctionDecl && static_cast<FunctionDecl*>(d)->name.parts.size() > 1))
           writePrivate(d, &decls, index);
+        // (and a function beside it of the same name that no other file names, which C++ overloads with it, privateOverloads)
+        else if (!in.c && namespaceScope && !isHeader() && prefix.empty() && d->kind == NodeKind::FunctionDecl &&
+                 static_cast<FunctionDecl*>(d)->body && static_cast<FunctionDecl*>(d)->name.parts.size() == 1 &&
+                 privateOverloads.count(cDeclName(d)))
+        {
+          writePrivate(d, &decls, index);
+          counts.add("C++ functions overloading a private one of their file written private");
+        }
         if (!in.c && namespaceScope && !isHeader() && prefix == "::" &&
             (d->kind == NodeKind::FunctionDecl || d->kind == NodeKind::VariableDecl || d->kind == NodeKind::ClassDecl ||
              d->kind == NodeKind::EnumDecl || d->kind == NodeKind::UsingAliasDecl) &&
