@@ -704,7 +704,10 @@ auto GlobalScope::Impl::constructorTakes(FunctionDecl* f, const std::vector<cons
     // Its constraint too, with the defaults of the parameters left (until 2026-11-29 without them: one that names
     // a default held): Vector's `template<InputIt> Vector(InputIt, InputIt) requires (!isIntegral<InputIt>)` takes
     // no `{1, 2}`.
-    if (!fillDefaultTemplateArgs(f, d) || !constraintsHold(f, d))
+    if (!fillDefaultTemplateArgs(f, d))
+      return false;
+    bindUndeducedPacksEmpty(f, d);
+    if (!constraintsHold(f, d))
       return false;
     ft = substitute(ft, d);
   }
@@ -713,12 +716,26 @@ auto GlobalScope::Impl::constructorTakes(FunctionDecl* f, const std::vector<cons
   for (size_t i = 0; i < argTypes.size() && i < ft->args.size(); ++i)
   {
     const Ty* pt = ft->args[i];
+    if (pt && pt->kind != TyKind::Pack && !f->templateParams.empty() && dependsOn(pt, f->templateParams))
+      return false; // (`Tup(Tup<Others...>&&)` given `{"abc"}`: a parameter deduction did not make takes nothing)
     if (!pt || !pt->isKnown() || types.isDependent(pt) || pt->kind == TyKind::Pack)
       continue;
     if (conversionRank(argTypes[i], pt, depth + 1) >= NotViable)
       return false;
   }
   return true;
+}
+
+auto GlobalScope::Impl::bindUndeducedPacksEmpty(FunctionDecl* f, Subst& s) -> void
+{
+  // A pack the arguments do not deduce is empty ([temp.arg.explicit] 4): `template<typename... Others> implicit
+  // Tup(Tup<Others...>&& other)` given a `const char*` deduces none, and its parameter is Tup<>&&, which a `const char*`
+  // does not convert to. Until 2026-11-29 the parameter stayed Tup<Others...>&&, whose rank is "not known", so every
+  // argument converted to every Tup (Unreal's TTuple from another tuple: TMap<FString, V>::Add(L"key") was ambiguous
+  // between Add(FString&&) and Add(TTuple<FString, V>&&), and isConvertible of anything to a TTuple was true).
+  for (Decl* p : f->templateParams)
+    if (static_cast<TemplateParamDecl*>(p)->isPack && !s.find(p))
+      s.pairs.push_back({p, types.pack({})});
 }
 
 auto GlobalScope::Impl::isConstObject(const Ty* t) -> bool
@@ -1072,6 +1089,7 @@ auto GlobalScope::Impl::conversionRank(const Ty* arg, const Ty* param, int depth
             // checked without them, held, and every argument converted.
             if (!fillDefaultTemplateArgs(f, d))
               continue;
+            bindUndeducedPacksEmpty(f, d);
           }
           if (explicitWhenDeduced && isExplicit(f, &d))
             continue;
@@ -1087,6 +1105,8 @@ auto GlobalScope::Impl::conversionRank(const Ty* arg, const Ty* param, int depth
               continue;
             pt = pt->args[0];
           }
+          if (!f->templateParams.empty() && pt && dependsOn(pt, f->templateParams))
+            continue; // (a parameter deduction did not make: no conversion, never "unknown, so it converts")
           if (pt && types.stripRef(pt)->kind == TyKind::Class && types.unqualified(types.stripRef(pt)) == types.unqualified(ownerTy))
             continue; // The copy constructor is not a conversion (ReverseIterator<const T> from ReverseIterator<T> is).
           // (its argument by a standard conversion only: no second user-defined one, [over.best.ics] 4)

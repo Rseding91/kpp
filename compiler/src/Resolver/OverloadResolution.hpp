@@ -78,6 +78,9 @@
   // its template's deduction, and each converts to its parameter (one not known is taken as
   // converting).
   bool constructorTakes(FunctionDecl* f, const std::vector<const Ty*>& argTypes, const Subst& s, int depth);
+  // Binds each of f's own template parameter packs s does not have to an empty pack, as C++ deduces one the arguments
+  // leave ([temp.arg.explicit] 4).
+  void bindUndeducedPacksEmpty(FunctionDecl* f, Subst& s);
 
   // Rank of converting an argument of type `arg` to a parameter of type `param`: 0 exact,
   // 1 qualification, 2 promotion, 3 standard conversion, 4 user-defined, NotViable.

@@ -1478,6 +1478,7 @@ auto GlobalScope::Impl::deduceClassArgs(const Ty* primary, const std::vector<con
     // 2026-11-29 it was checked without them and held: `Wrap w(2.5, 7)` took a constructor that takes no double).
     if (!fillDefaultTemplateArgs(ctor, d))
       continue;
+    bindUndeducedPacksEmpty(ctor, d); // (`template<typename... Others> Tup(Tup<Others...>&&)` given a `const char*`: Tup<>&&)
     // `Box b = 5;`: an explicit constructor's guide is no candidate of a copy-initialization ([over.match.class.deduct]
     // 3; an unmarked one's too, design.md "Explicit by default", rule 5). (After the
     // class's defaults are in d: an explicit(cond) may read them.)
