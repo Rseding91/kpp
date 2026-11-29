@@ -316,6 +316,18 @@ int main()
 - **Why:** without knowing what `a` is, either reading is a guess. This one silently broke a mipmap loop.
 - **See:** [design 22][d22]; spec `language/less_than_then_shift_needs_parentheses`.
 
+### `(T)(x)` before `.`, `->`, `[`, `(`, `++` or `--` is an error (built)
+
+- **C++:** with `T` a type's name, `(T)(x).m`, `(T)(x)->m`, `(T)(x)[i]`, `(T)(x)(y)` and `(T)(x)++` cast
+  the whole postfix expression: `(T)((x).m)`.
+- **kpp:** an error that asks for `T(x)` or `(T)((x)...)`. Without a postfix operator `(T)(x)` is the
+  cast `T(x)`; casts one after another, `(u64)(u32)(x)`, and a cast to a type written with a keyword, a
+  `*` or a number type's name (`(i32)(box).value`) read as in C++.
+- **Why:** without name lookup the parser cannot tell `(T)` from a parenthesised function, so it reads a
+  call that the postfix applies to. Until 2026-11-29 `(Counter)(count)++` silently incremented a copy.
+- **See:** [design 22][d22]; specs `language/parenthesised_type_before_a_postfix_expression_is_error`,
+  `language/chained_casts_of_parenthesised_type_names`.
+
 ### Template arguments by the token after `>` (built)
 
 - **C++:** `name<` opens template arguments when `name` is a template.

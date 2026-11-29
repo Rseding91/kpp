@@ -7636,8 +7636,8 @@ auto GlobalScope::Impl::Walker::parenthesisedTypeName(Expr* inner) -> NameExpr*
 auto GlobalScope::Impl::Walker::checkPostfixAfterParenthesisedType(Expr* base, uint32_t token) -> void
 {
   if (file && parenthesisedTypeCallee(base))
-    impl.reportCheckerError(file, token, "`(T)(x)` followed by `.`, `->`, `[` or `(` is a cast of the whole postfix expression in C++; "
-                                         "write `T(x)` or `(T)((x)...)` to say which");
+    impl.reportCheckerError(file, token, "`(T)(x)` followed by `.`, `->`, `[`, `(`, `++` or `--` is a cast of the whole postfix "
+                                         "expression in C++; write `T(x)` or `(T)((x)...)` to say which");
 }
 
 auto GlobalScope::Impl::Walker::ownsNodes() const -> bool
@@ -11303,6 +11303,9 @@ auto GlobalScope::Impl::Walker::typeOfUnaryOperator(UnaryExpr* u, OperatorCall& 
       return t;
     }
   }
+  // (`(Counter)(count)++` is `(Counter)((count)++)` in C++: until 2026-11-29 kpp incremented a Counter made of count)
+  if (!u->isKeyword && u->postfix && (P(u->op) == P::PlusPlus || P(u->op) == P::MinusMinus))
+    checkPostfixAfterParenthesisedType(u->operand, u->token);
   const Ty* t = walkExpr(u->operand);
   const Ty* s = types.stripRef(t);
   if (u->isKeyword)

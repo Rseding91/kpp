@@ -965,8 +965,8 @@
     // The name of a type an expression is, as the parser read it (`u32` of `(u32)`), or null.
     NameExpr* parenthesisedTypeName(Expr* inner);
 
-    // `(T)(x).m`, `(T)(x)[i]`, `(T)(x)(y)`: C++ casts the whole postfix expression, the parser read
-    // the cast as a call the postfix applies to; said, not compiled as the other one.
+    // `(T)(x).m`, `(T)(x)[i]`, `(T)(x)(y)`, `(T)(x)++`: C++ casts the whole postfix expression, the
+    // parser read the cast as a call the postfix applies to; said, not compiled as the other one.
     void checkPostfixAfterParenthesisedType(Expr* base, uint32_t token);
 
     // Whether this walk owns the nodes it types, so that it may rewrite them: an instance's copy, a

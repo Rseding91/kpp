@@ -3111,12 +3111,21 @@ name lookup" (kovarex, 2026-11-04).
   (a grammar without lookup cannot tell them). Nested parentheses (`(*(*name))(...)`) and a
   following `[` or `=` declare only after a type no expression starts with, a keyword's, a qualified
   or a template name's: `f(*(p))(x);`, `row(*p)[0] = v;` are calls.
+- **`(T)(x)` before a postfix operator.** A parenthesised name before a parenthesised operand is a call
+  to the parser, which the resolver makes the cast `T(x)` when the name is a type's. Followed by `.`,
+  `->`, `[`, `(`, `++` or `--` it is an error that asks for `T(x)` or `(T)((x)...)`: C++ casts the
+  whole postfix expression there, `(T)((x).m)`, the parser applied the postfix to the cast. Casts one
+  after another, `(u64)(u32)(x)`, read as in C++, and so does a cast to a type written with a keyword,
+  a `*` or a number type's name (`(i32)(box).value`). `++` and `--` were read the parser's way until
+  2026-11-29, silently where T is a class with a postfix operator: `(Counter)(count)++` incremented a
+  Counter made of count, C++ count itself.
 
 Specs: language/statement_type_star_name_is_declaration, statement_variable_star_name_is_error,
 base_naming_a_variable_is_error, type_naming_a_variable_is_error,
 local_named_like_its_type_direct_initialized, functional_cast_statement_is_expression,
 chained_comparison_is_error, template_arguments_by_the_token_after, most_vexing_parse_by_scope,
-namespace_scope_parentheses_declare_a_function, call_of_a_call_stays_a_call;
+namespace_scope_parentheses_declare_a_function, call_of_a_call_stays_a_call,
+parenthesised_type_before_a_postfix_expression_is_error, chained_casts_of_parenthesised_type_names;
 classes/struct_deriving_through_a_base_declared_later_is_error; tests/cppinput
 macro_naming_a_class_is_an_alias.
 
