@@ -349,21 +349,35 @@ auto GlobalScope::Impl::checkAccessIn(Decl* d, const Ty* self) -> void
   FunctionDecl* fn = d->kind == NodeKind::FunctionDecl ? static_cast<FunctionDecl*>(d) : nullptr;
   std::vector<Scope*> context;
   accessContext(d, context);
-  std::unordered_set<const Node*> local; // the nodes of local classes: their members are checked as theirs
-  forEachNode(d, [&](Node* n)
+  // Not looked into: a local class (its members are checked as its own), and the branch of an if constexpr that the walk
+  // did not take, which is not checked, as in C++ ([stmt.if] 2: an instance's discarded statement is not instantiated).
+  // An instance's copy keeps the names its template's walk resolved there, but none of its expressions has a type, so
+  // `this.elements.num()` had no naming class: TSet<..., true>'s (a multimap's) `if constexpr (!bAllowDuplicateKeys)`
+  // branch was "TSparseArrayBase::Num is protected, named in TSet::TryReplaceExisting" until 2026-11-29 (Unreal Engine).
+  std::unordered_set<const Node*> discarded;
+  auto skipped = [&](Node* n)
   {
-    if (local.count(n))
+    return discarded.count(n) || (n != d && n->kind == NodeKind::ClassDecl && !static_cast<ClassDecl*>(n)->isClosure);
+  };
+  forEachNodeExcept(d, [&](Node* n)
+  {
+    if (skipped(n))
       return;
-    if (n != d && n->kind == NodeKind::ClassDecl && !static_cast<ClassDecl*>(n)->isClosure)
-    {
-      forEachNode(n, [&](Node* inner) { local.insert(inner); });
-      return;
-    }
+    if (n->kind == NodeKind::IfStmt)
+      if (auto* i = static_cast<IfStmt*>(n); i->isConstexpr && i->constexprKnown >= 0)
+      {
+        // (every branch a `for constexpr` element took, which constexprSeen gathers; constexprKnown is the last one's)
+        uint8_t taken = i->constexprSeen ? i->constexprSeen : uint8_t(i->constexprKnown ? 1 : 2);
+        if (!(taken & 1) && i->then)
+          discarded.insert(i->then);
+        if (!(taken & 2) && i->else_)
+          discarded.insert(i->else_);
+      }
     Scope* naming;
     if (Decl* used = usedAt(n, naming, self))
       if (std::string denied = checkAccessUse(used, n, d, fn, context, naming, self); !denied.empty() && accessErrors)
         reportCheckerError(d->file, n->token, denied); // (the walk's unit's: a walk again takes it back)
-  });
+  }, skipped);
 }
 
 auto GlobalScope::Impl::declaresVirtual(ClassDecl* c, bool record) -> bool
