@@ -1006,6 +1006,12 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
       }
       if (t->kind == TyKind::Array) // (arrayTemporary makes one for a reference to an array, an aggregate's reference member and a pointer parameter: isArrayBraces)
         unsupported(e, "a temporary array (`" + types.toString(t, &symbols) + "{...}`) other than for a reference to an array or a pointer parameter");
+      if (t->kind == TyKind::Vector && c->braced)
+      {
+        // `__m128{x, y, z, w}`, `__m128{}`: the lanes (vectorFromList), as a brace list gives them.
+        Span<Expr*> values = c->args.size() == 1 && c->args[0]->kind == NodeKind::BraceInitExpr ? static_cast<BraceInitExpr*>(c->args[0])->args : c->args;
+        return vectorFromList(values, t, e);
+      }
       // A kpp enum's constructor (kovarex, 2026-11-11): `Dir()`, `Dir{}`, `Dir(1, 2)`, `Dir d(input);`; `Dir(2)` stays its conversion.
       if (Span<Expr*> values = c->braced && c->args.size() == 1 && c->args[0]->kind == NodeKind::BraceInitExpr ? static_cast<BraceInitExpr*>(c->args[0])->args : c->args;
           enumConstructs(t, values))

@@ -6678,6 +6678,26 @@ auto GlobalScope::Impl::Walker::checkListNarrowing(Span<Expr*> elements, const T
       element(e, t->inner);
     return;
   }
+  if (t->kind == TyKind::Vector && t->inner)
+  {
+    // An SSE vector's lanes in order, the rest zero (clang's vector literal; the code generator's vectorFromList):
+    // each value narrowed to the lane's type is refused as an element's, and more values than lanes are an error,
+    // as clang's "excess elements in vector initializer" (MSVC's `__m128i{16 chars}` fills its union's bytes:
+    // kpp's __m128i has 4 lanes of int32). One value of a vector or a class (converting to one) is that vector.
+    if (elements.size() == 1 && elements[0] && elements[0]->kind != NodeKind::BraceInitExpr && elements[0]->ty && elements[0]->ty->isKnown())
+      if (const Ty* given = types.unqualified(types.stripRef(elements[0]->ty)); given->kind == TyKind::Vector || given->kind == TyKind::Class)
+        return;
+    if (elements.size() > t->count)
+    {
+      if (Expr* excess = elements[t->count])
+        reportCheck(excess->token, "a brace list of " + std::to_string(elements.size()) + " values for " + types.toString(t, &impl.symbols) +
+                                       ", which has " + std::to_string(t->count) + " lanes of " + types.toString(t->inner, &impl.symbols));
+      return;
+    }
+    for (Expr* e : elements)
+      element(e, t->inner);
+    return;
+  }
   if (t->kind != TyKind::Class || t->isBraceList() || Impl::lambdaOf(t))
     return;
   if (impl.isInitializerList(t))

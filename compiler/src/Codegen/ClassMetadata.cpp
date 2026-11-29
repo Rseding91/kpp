@@ -1266,6 +1266,8 @@ auto codegen::Emitter::initializeMembers(const std::string& addr, const Ty* t, S
         storeZero(ft, fieldAddr, at); // (what the values leave out)
         initializeArrayElements(fieldAddr, ft, init->args, at);
       }
+      else if (ft->kind == TyKind::Vector && init->braced)
+        store(vectorFromList(init->args, ft, at), fieldAddr, ft, at); // `v{x}`: the lanes, the rest zero
       else if (values == 1)
         forEachExpanded(init->args, at, [&](Expr* one)
         {
@@ -3544,6 +3546,12 @@ auto codegen::Emitter::initializeFrom(const std::string& addr, const Ty* t, Expr
   // A direct-list-initialization's (`float x{object};`, not a copy-initialization) takes an explicit conversion
   // function to t too, as a direct-initialization does ([over.match.conv] 1.1; until 2026-11-08 only the implicit ones).
   bool directList = false;
+  if (init && init->kind == NodeKind::BraceInitExpr && t->kind == TyKind::Vector && static_cast<BraceInitExpr*>(init)->designators.empty())
+  {
+    // `__m128 v = {x};`, `__m128 v{x, y};`: the lanes (vectorFromList), not one value as the vector.
+    store(vectorFromList(static_cast<BraceInitExpr*>(init)->args, t, at), addr, t, at);
+    return;
+  }
   if (init && init->kind == NodeKind::BraceInitExpr && !isClass(t) && t->kind != TyKind::Array)
     if (auto* list = static_cast<BraceInitExpr*>(init); list->args.size() == 1 && list->designators.empty() &&
                                                         list->args[0]->kind != NodeKind::BraceInitExpr)

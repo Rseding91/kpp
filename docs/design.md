@@ -1801,7 +1801,15 @@ each arguments, linkonce, from a constant initializer; one built at startup is a
 walk swaps `2[a]` into `a[2]`, IndexExpr::indexFirst keeps the left operand first
 (expressions/subscript_takes_the_pointer_on_either_side). A character literal of two to four characters
 is an int (language/multicharacter_literals). `_mm_srli_si128` and `_mm_slli_si128` take the
-instruction's byte as their count, zero from 16 on (interop/sse_byte_shift_past_the_register).
+instruction's byte as their count, zero from 16 on (interop/sse_byte_shift_past_the_register). A brace
+list of an SSE vector gives its lanes in order and zeroes the rest, as clang's vector literal and MSVC's
+union do: `__m128 v = {x};` is (x, 0, 0, 0), in a local, a functional cast, a return, a member
+initializer, an assignment and a global; one value of a vector, or of a class converting to one, is
+that vector (2026-11-29: a list of one value was a splat, (x, x, x, x), a silent wrong answer, and one
+of more was unsupported; interop/sse_brace_list_fills_lanes_in_order). More values than lanes are an
+error, as clang's "excess elements in vector initializer": kpp's `__m128i` has 4 lanes of int32, where
+MSVC's union takes 16 chars and clang's vector 2 int64; a lane's value narrowed is refused as an
+element's is (interop/sse_brace_list_with_more_values_than_lanes_is_error).
 
 ### 12. The build description: build.kpp (decided 2026-10-31)
 A project's builds are described in `build.kpp` at its root: kpp, run by the compile-time
