@@ -617,6 +617,36 @@
     return false;
   }
 
+  // Whether the program declares a global operator new or new[] whose parameter at position (1 for the first placement
+  // argument) is a reference, which `new (this) T` gives the object to: C++'s `new (*this) T` (Unreal's TChunkedArray's
+  // `operator new(size_t, TChunkedArray&)`, MemStack's `operator new(size_t, FMemStackBase&, int32)`).
+  bool allocationTakesAnObject(size_t position)
+  {
+    auto takes = [&](const Decl* d)
+    {
+      if (!d || d->kind != NodeKind::FunctionDecl || !d->file || d->file->isLibrary || d->file->isImported)
+        return false;
+      const auto* f = static_cast<const FunctionDecl*>(d);
+      const Type* t = position < f->params.size() ? static_cast<const ParamDecl*>(f->params[position])->type : nullptr;
+      return t && (t->kind == NodeKind::LRefType || t->kind == NodeKind::RRefType);
+    };
+    for (uint32_t s : {symOperatorNew, symOperatorNewArray})
+    {
+      Lookup l;
+      if (!lookupInScope(&root, s, l, 0))
+        continue;
+      if (l.overloads)
+      {
+        for (const Entry& e : *l.overloads)
+          if (takes(e.decl))
+            return true;
+      }
+      else if (takes(l.decl))
+        return true;
+    }
+    return false;
+  }
+
   bool replacedAllocation(const FunctionDecl* f)
   {
     if (!f || !f->file || !f->file->isLibrary || f->name.parts.size() != 1 || f->name.last().special != 0 || (f->parent && f->parent->kind != NodeKind::NamespaceDecl))
