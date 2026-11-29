@@ -4409,6 +4409,21 @@ the notes of the uses friends allow and the counts. A conversion's resolve of th
 (its friends, and the quirks of reading C++ above). Specs classes/access_violation_is_error and
 constructor_access_warnings (now errors); the access test of run_tests prints them as errors.
 
+**Bases that are not public, in requirements (2026-11-29, Unreal's CompactBinaryTest).** A requirement
+(a requires-expression, so a concept and std::isAssignable, and an expression a template's signature
+tests in a decltype) converts an object, reference or pointer of a derived class to its base, and names a
+member of a base through the derived class, only where that base is accessible ([class.access.base] 4
+to 6), else it is invalid and the requirement false, as C++ answers: through a protected base,
+`std::isAssignable<FCbFieldView, const FCbObjectView&>`, `take(derived)` of a `const Base&` and
+`derived.x` of Base's public x were true until then (silent wrong answers of traits the code branches
+on). Accessible: through a public path (publicBaseOf); from a member or friend of the derived class, of
+a class between it and the base or of a class deriving from one of them, taken as accessible without
+following the accesses along the path; a member the derived class makes public by a using-declaration.
+A class's assignment that a requirement's probe did not record is its class's own operator= where every
+one it declares takes its class alone (an implicit one too). Plain code still accepts such a conversion
+or member use (accepting what C++ refuses, as before): checking it there is a front-end change over the
+whole game, left for a thread that can convert it. Spec classes/requirement_reaches_a_base_only_where_it_is_accessible.
+
 ## Instantiations own their typed bodies (decided 2026-10-28: a copy per instantiation)
 
 **Today.** A template's body exists once, in the parsed tree. Whatever types it for a set of

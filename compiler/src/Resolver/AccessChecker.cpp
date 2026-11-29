@@ -337,11 +337,215 @@ auto GlobalScope::Impl::namesOnlyAccessible(Node* n, FunctionDecl* fn, const std
   bool accessible = true;
   forEachNode(n, [&](Node* node)
   {
+    if (!accessible)
+      return;
     Scope* naming;
-    if (Decl* used = accessible ? usedAt(node, naming, self) : nullptr)
+    if (Decl* used = usedAt(node, naming, self))
       accessible = accessOf(used, fn, context, naming, self).allowed;
+    if (accessible)
+      accessible = convertsOnlyToAccessibleBases(node, fn, context);
   });
   return accessible;
+}
+
+auto GlobalScope::Impl::baseAccessibleAt(const Ty* derived, const Ty* base, FunctionDecl* fn, const std::vector<Scope*>& context) -> bool
+{
+  std::optional<bool> reached = publicBaseOf(derived, base, 0);
+  if (!reached || *reached)
+    return true;
+  base = types.unqualified(types.stripRef(base));
+  std::vector<const Ty*> pending{types.unqualified(types.stripRef(derived))};
+  std::set<const Ty*> seen;
+  while (!pending.empty())
+  {
+    const Ty* c = pending.back();
+    pending.pop_back();
+    if (!c || c == base || !seen.insert(c).second)
+      continue;
+    ClassDecl* def = c->kind == TyKind::Class && !types.isDependent(c) ? classDefinition(c) : nullptr;
+    if (!def || !def->ownScope || seen.size() > 64)
+      return true;
+    for (Scope* s : context)
+      if (s == def->ownScope || isBaseScope(def->ownScope, s) ||
+          (s->owner && s->owner->kind == NodeKind::ClassDecl && s->owner->templateParams.empty() && isBaseClass(c, types.classType(s->owner, {}))))
+        return true;
+    if (grantingFriend(def, fn, context))
+      return true;
+    std::vector<const Ty*> bases;
+    if (!directBases(c, def, bases))
+      return true;
+    for (const Ty* b : bases)
+      if (const Ty* u = b ? types.unqualified(b) : nullptr; u && (u == base || (u->kind == TyKind::Class && isBaseClass(base, u))))
+        pending.push_back(u);
+  }
+  return false;
+}
+
+auto GlobalScope::Impl::baseOfClass(const Ty* t, Decl* cls, int depth) -> const Ty*
+{
+  t = t ? types.unqualified(types.stripRef(t)) : nullptr;
+  if (!t || t->kind != TyKind::Class || !cls || depth > maxNestedLevels)
+    return nullptr;
+  if (t->decl == cls)
+    return t;
+  ClassDecl* def = types.isDependent(t) ? nullptr : classDefinition(t);
+  std::vector<const Ty*> bases;
+  if (!def || !directBases(t, def, bases))
+    return nullptr;
+  for (const Ty* b : bases)
+    if (const Ty* found = baseOfClass(b, cls, depth + 1))
+      return found;
+  return nullptr;
+}
+
+auto GlobalScope::Impl::convertsOnlyToAccessibleBases(Node* node, FunctionDecl* fn, const std::vector<Scope*>& context) -> bool
+{
+  auto classOf = [&](const Expr* e, bool throughPointer) -> const Ty*
+  {
+    const Ty* t = e && e->ty && e->ty->isKnown() ? types.unqualified(types.stripRef(e->ty)) : nullptr;
+    if (t && throughPointer && t->kind == TyKind::Pointer)
+      t = t->inner ? types.unqualified(t->inner) : nullptr;
+    return t && t->kind == TyKind::Class && !types.isDependent(t) ? t : nullptr;
+  };
+  // A derived object, or a pointer to one, for a base (an argument's parameter, an operator's or member's class): through an
+  // accessible base. (A user conversion is not told apart: C++ checks the base's access after choosing the derived-to-base
+  // conversion, which is better than any conversion function.)
+  auto toBase = [&](const Ty* from, const Ty* to) -> bool
+  {
+    if (!from || !to || !from->isKnown() || !to->isKnown())
+      return true;
+    const Ty* a = types.unqualified(types.stripRef(from));
+    const Ty* p = types.unqualified(types.stripRef(to));
+    if (a->kind == TyKind::Pointer && p->kind == TyKind::Pointer && a->inner && p->inner)
+      a = types.unqualified(a->inner), p = types.unqualified(p->inner);
+    if (a->kind != TyKind::Class || p->kind != TyKind::Class || a == p || types.isDependent(a) || types.isDependent(p) || !isBaseClass(p, a))
+      return true;
+    return baseAccessibleAt(a, p, fn, context);
+  };
+  // The object a member of a base is used through, as that base's class.
+  auto objectToOwner = [&](const Ty* object, Decl* member) -> bool
+  {
+    Decl* owner = member ? owningClassOf(member) : nullptr;
+    if (!object || !owner || owner->kind != NodeKind::ClassDecl || object->decl == owner)
+      return true;
+    const Ty* base = baseOfClass(object, owner);
+    return !base || toBase(object, base);
+  };
+  // The parameters of f as a call of it has them: a member of a class template's instance under the object's arguments,
+  // a function template's under the call's deduced ones. Null when not known.
+  auto parameters = [&](FunctionDecl* f, const Ty* object, const CallExpr* c) -> const Ty*
+  {
+    Subst s;
+    if (object && f->parent && f->parent->kind == NodeKind::ClassDecl && f->parent->ownScope)
+      s = memberSubst(object, f->parent->ownScope, 0);
+    if (!f->templateParams.empty())
+    {
+      if (!c || c->templateArgCount != f->templateParams.size())
+        return nullptr;
+      for (size_t i = 0; i < c->templateArgCount; ++i)
+        s.pairs.push_back({f->templateParams[i], c->templateArgs[i]});
+    }
+    const Ty* ft = declaredTypeOf(f, s.pairs.empty() ? nullptr : &s, 0);
+    return ft && ft->kind == TyKind::Function && !types.isDependent(ft) ? ft : nullptr;
+  };
+  auto packAt = [](FunctionDecl* f, size_t i)
+  {
+    return i >= f->params.size() || (f->params[i]->kind == NodeKind::ParamDecl && static_cast<ParamDecl*>(f->params[i])->isPack);
+  };
+  switch (node->kind)
+  {
+    case NodeKind::MemberExpr:
+    {
+      // `u.x` with x a member of a base: named in u's class, as public there only through public bases ([class.access.base]
+      // 5, 6), unless that class makes it public with a using-declaration. (Its own access accessOf decides.)
+      auto* m = static_cast<MemberExpr*>(node);
+      if (!m->resolved || m->dynamicMember || !m->base || m->resolved->access == Access::Private)
+        return true;
+      const Ty* object = m->base->ty && m->base->ty->isKnown() ? types.stripRef(m->base->ty) : nullptr;
+      if (object && m->op == P::Arrow)
+        object = arrowObject(object);
+      object = object ? types.unqualified(types.stripRef(object)) : nullptr;
+      if (!object || object->kind != TyKind::Class || types.isDependent(object) || m->member.empty())
+        return true;
+      if (ClassDecl* def = classDefinition(object))
+        for (Decl* d : membersRead(def))
+          if (d && d->kind == NodeKind::UsingNameDecl && !static_cast<UsingNameDecl*>(d)->isEnum && d->access == Access::Public &&
+              !static_cast<UsingNameDecl*>(d)->name.empty() && static_cast<UsingNameDecl*>(d)->name.last().symbol == m->member.last().symbol)
+            return true;
+      return objectToOwner(object, m->resolved);
+    }
+    case NodeKind::CallExpr:
+    {
+      auto* c = static_cast<CallExpr*>(node);
+      Expr* callee = c->callee;
+      while (callee && callee->kind == NodeKind::ParenExpr)
+        callee = static_cast<ParenExpr*>(callee)->inner;
+      auto* member = callee && callee->kind == NodeKind::MemberExpr ? static_cast<MemberExpr*>(callee) : nullptr;
+      Decl* g = member ? member->resolved : callee && callee->kind == NodeKind::NameExpr ? static_cast<NameExpr*>(callee)->resolved : nullptr;
+      if (!g || g->kind != NodeKind::FunctionDecl)
+        return true;
+      auto* f = static_cast<FunctionDecl*>(g);
+      const Ty* ft = parameters(f, member ? classOf(member->base, member->op == P::Arrow) : nullptr, c);
+      for (size_t i = 0; ft && i < c->args.size() && i < ft->args.size() && !packAt(f, i); ++i)
+        if (!toBase(c->args[i] ? c->args[i]->ty : nullptr, ft->args[i]))
+          return false;
+      return true;
+    }
+    case NodeKind::BinaryExpr:
+    {
+      auto* b = static_cast<BinaryExpr*>(node);
+      if (b->call == OperatorCall::Function && b->callee)
+      {
+        const Ty* object = b->calleeMember ? classOf(b->lhs, false) : nullptr;
+        if (b->calleeMember && !objectToOwner(object, b->callee))
+          return false;
+        const Ty* ft = parameters(b->callee, object, nullptr);
+        Expr* operands[2] = {b->lhs, b->rhs};
+        for (size_t i = b->calleeMember ? 1 : 0, p = 0; ft && i < 2 && p < ft->args.size(); ++i, ++p)
+          if (!toBase(operands[i] ? operands[i]->ty : nullptr, ft->args[p]))
+            return false;
+        return true;
+      }
+      // A class's implicit copy or move assignment takes a const reference to (or an rvalue of) its class. One the walk did
+      // not record (a requirement's probe records no operator's call) takes it too where every operator= the class declares
+      // takes its own class alone (`std::isAssignable<FCbFieldView, const FCbObjectView&>`, FCbFieldView declaring none).
+      if (P(b->op) != P::Assign || (b->call != OperatorCall::Builtin && b->call != OperatorCall::Undecided))
+        return true;
+      const Ty* l = classOf(b->lhs, false);
+      ClassDecl* def = l ? classDefinition(l) : nullptr;
+      if (!def)
+        return true;
+      if (b->call == OperatorCall::Undecided)
+      {
+        Subst s = substFor(l);
+        for (Decl* m : membersRead(def))
+        {
+          if (m && m->kind == NodeKind::UsingNameDecl && !static_cast<UsingNameDecl*>(m)->name.empty() &&
+              static_cast<UsingNameDecl*>(m)->name.last().special == 2 && P(static_cast<UsingNameDecl*>(m)->name.last().opToken) == P::Assign)
+            return true; // (a base's operator=, which may take anything)
+          auto* f = m && m->kind == NodeKind::FunctionDecl ? static_cast<FunctionDecl*>(m) : nullptr;
+          if (!f || f->name.empty() || f->name.last().special != 2 || P(f->name.last().opToken) != P::Assign)
+            continue;
+          const Ty* p = f->templateParams.empty() && f->params.size() == 1 ? declaredTypeOf(f->params[0], s.pairs.empty() ? nullptr : &s, 0) : nullptr;
+          if (!p || !p->isKnown() || types.unqualified(types.stripRef(p)) != l)
+            return true;
+        }
+      }
+      return toBase(b->rhs ? b->rhs->ty : nullptr, l);
+    }
+    case NodeKind::UnaryExpr:
+    {
+      auto* u = static_cast<UnaryExpr*>(node);
+      if (u->call == OperatorCall::Function && u->callee && u->calleeMember)
+        return objectToOwner(classOf(u->operand, false), u->callee);
+      if (u->call == OperatorCall::Function && u->callee)
+        if (const Ty* ft = parameters(u->callee, nullptr, nullptr); ft && !ft->args.empty())
+          return toBase(u->operand ? u->operand->ty : nullptr, ft->args[0]);
+      return true;
+    }
+    default:
+      return true;
+  }
 }
 
 auto GlobalScope::Impl::checkAccessIn(Decl* d, const Ty* self) -> void
