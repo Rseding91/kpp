@@ -1754,6 +1754,8 @@
     // The functions this source file defines at the global namespace's scope beside a private one of the same name, which
     // no other file names (convertToKpp's privateOverloads): written private too, overloading it as in C++.
     std::set<std::string> privateOverloads;
+    // The casts `(T)(x)` whose postfix chain parenthesizeCastOperand wrote in parentheses (once, at its outermost node).
+    std::set<Expr*> castOperandsParenthesized;
     // Where this file's own #define of a name holds: from the #define to its #undef (a header's,
     // seen through an include, holds everywhere).
     std::map<std::string, std::pair<uint32_t, uint32_t>> ownMacroRanges;

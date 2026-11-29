@@ -862,6 +862,99 @@
           return e->token;
       }
     }
+
+    // The last token of a postfix node: a call's `)`, an index's `]`, a member's name, the `++` or `--`; UINT32_MAX for
+    // a member whose name is no plain one (an operator's, a destructor's, a template's with its arguments, kpp's `.[m]`).
+    uint32_t lastTokenOfPostfix(Expr* e) const
+    {
+      if (e->kind == NodeKind::UnaryExpr)
+        return e->token;
+      if (e->kind == NodeKind::CallExpr)
+        return closingParenToken(e->token);
+      if (e->kind == NodeKind::IndexExpr)
+      {
+        int depth = 0;
+        for (uint32_t k = e->token; k < toks.size() && toks[k].getKind() != TokenKind::End; ++k)
+          if (toks[k].is(P::LBracket))
+            ++depth;
+          else if (toks[k].is(P::RBracket) && --depth == 0)
+            return k;
+        return UINT32_MAX;
+      }
+      auto* m = static_cast<MemberExpr*>(e);
+      if (m->dynamicMember || m->member.global || m->member.empty())
+        return UINT32_MAX;
+      uint32_t k = m->token + 1;
+      for (size_t p = 0; p < m->member.parts.size(); ++p)
+      {
+        const NamePart& part = m->member.parts[p];
+        if (part.special || part.hasTemplateArgs || part.symbol == UINT32_MAX)
+          return UINT32_MAX;
+        if (p > 0 && (k >= toks.size() || !toks[k++].is(P::ColonColon)))
+          return UINT32_MAX;
+        if (k >= toks.size() || toks[k].getKind() != TokenKind::Identifier)
+          return UINT32_MAX;
+        ++k;
+      }
+      return k - 1;
+    }
+
+    // Whether e is a name the front end found a type's declaration for. (C's own, `(size_t)(x).m`, the parse
+    // reads as casts of the whole postfix expression, as C++ does.)
+    static bool resolvesToType(Expr* e)
+    {
+      Decl* d = e && e->kind == NodeKind::NameExpr ? static_cast<NameExpr*>(e)->resolved : nullptr;
+      return d && (d->kind == NodeKind::ClassDecl || d->kind == NodeKind::EnumDecl || d->kind == NodeKind::UsingAliasDecl ||
+                   (d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef)) ||
+                   (d->kind == NodeKind::TemplateParamDecl && static_cast<TemplateParamDecl*>(d)->isType));
+    }
+
+    // C's `(T)(x)` with T a type's name, as the parse has it: a call of the parenthesized name with one argument (the
+    // walk of the front end may have made the name itself the callee, the functional cast `T(x)`), the argument no
+    // type's name (`(u64)(u32)(x)`, casts one after another, kpp reads as C++ does).
+    bool isCastOfParenthesized(Expr* e) const
+    {
+      if (e->kind != NodeKind::CallExpr)
+        return false;
+      auto* call = static_cast<CallExpr*>(e);
+      Expr* callee = call->callee;
+      if (callee && callee->kind == NodeKind::ParenExpr)
+        callee = static_cast<ParenExpr*>(callee)->inner;
+      if (call->args.size() != 1 || !callee || callee->kind != NodeKind::NameExpr || !resolvesToType(callee) || resolvesToType(call->args[0]))
+        return false;
+      uint32_t name = callee->token;
+      return name > 0 && toks[name - 1].is(P::LParen) && call->token > 0 && closingParenToken(name - 1) == call->token - 1;
+    }
+
+    // C++'s `(T)(x)->m`, `(T)(x).m`, `(T)(x)[i]`, `(T)(x)(y)` and `(T)(x)++`, with T a type's name, cast the whole
+    // postfix expression, which kpp has written out: `(T)((x)->m)` (the error "`(T)(x)` followed by `.`, `->`, `[`, `(`,
+    // `++` or `--` is a cast of the whole postfix expression in C++"; Unreal's TraceLog Codec.cpp, from lz4: `(char *)
+    // (uptrval)((LZ4_stream_t*)state)->internal_donotuse.dictionary`). e is a postfix node; the outermost of a chain,
+    // which the walk meets first, writes the parentheses around the whole chain.
+    void parenthesizeCastOperand(Expr* e)
+    {
+      for (Expr* inner = e;;)
+      {
+        inner = inner->kind == NodeKind::MemberExpr ? static_cast<MemberExpr*>(inner)->base
+              : inner->kind == NodeKind::IndexExpr  ? static_cast<IndexExpr*>(inner)->base
+              : inner->kind == NodeKind::CallExpr   ? static_cast<CallExpr*>(inner)->callee
+              : inner->kind == NodeKind::UnaryExpr && static_cast<UnaryExpr*>(inner)->postfix &&
+                  (P(static_cast<UnaryExpr*>(inner)->op) == P::PlusPlus || P(static_cast<UnaryExpr*>(inner)->op) == P::MinusMinus)
+                ? static_cast<UnaryExpr*>(inner)->operand
+                : nullptr;
+        if (!inner)
+          return;
+        if (!isCastOfParenthesized(inner))
+          continue;
+        uint32_t last = lastTokenOfPostfix(e);
+        if (last == UINT32_MAX || !castOperandsParenthesized.insert(inner).second)
+          return;
+        insert(toks[inner->token].offset, "(");
+        insert(endOffset(last), ")");
+        counts.add("C casts of a postfix expression parenthesized, (T)((x)->m)");
+        return;
+      }
+    }
     void walkExprs(Span<Expr*> es, Decl* owner)
     {
       for (Expr* e : es)
@@ -903,6 +996,7 @@
         case NodeKind::CallExpr:
         {
           auto* call = static_cast<CallExpr*>(e);
+          parenthesizeCastOperand(call);
           if (variants && call->callee->kind == NodeKind::NameExpr && !call->args.empty())
           {
             // std::get<T>(x), std::visit(f, x)...: which variant x is declared as, for the rewrite in run().
@@ -960,11 +1054,19 @@
           break;
         }
         case NodeKind::IndexExpr:
+          parenthesizeCastOperand(e);
           walkExpr(static_cast<IndexExpr*>(e)->base, owner);
           walkExprs(static_cast<IndexExpr*>(e)->args, owner);
           break;
-        case NodeKind::MemberExpr: walkExpr(static_cast<MemberExpr*>(e)->base, owner); break;
-        case NodeKind::UnaryExpr: walkExpr(static_cast<UnaryExpr*>(e)->operand, owner); break;
+        case NodeKind::MemberExpr:
+          parenthesizeCastOperand(e);
+          walkExpr(static_cast<MemberExpr*>(e)->base, owner);
+          break;
+        case NodeKind::UnaryExpr:
+          if (static_cast<UnaryExpr*>(e)->postfix)
+            parenthesizeCastOperand(e);
+          walkExpr(static_cast<UnaryExpr*>(e)->operand, owner);
+          break;
         case NodeKind::BinaryExpr:
         {
           auto* binary = static_cast<BinaryExpr*>(e);
