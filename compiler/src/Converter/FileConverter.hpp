@@ -1763,6 +1763,17 @@
     // Where this file's own #define of a name holds: from the #define to its #undef (a header's,
     // seen through an include, holds everywhere).
     std::map<std::string, std::pair<uint32_t, uint32_t>> ownMacroRanges;
+    // Each of this file's own #defines of a name, in order: where it holds (to its #undef, or to the next #define of the
+    // name) and its body (empty for a function-like one). A name defined more than once (OpenTTD's engines.h: `#define S
+    // LandscapeType::Tropic`, `#undef S`, later `#define S EngineClass::Steam`) is written at a use with the body of the
+    // definition that holds there (objectMacroAt), where ownMacroRanges knows only the last.
+    struct OwnMacroDefinition
+    {
+      uint32_t from = 0, to = UINT32_MAX;
+      std::string body;
+      bool functionLike = false;
+    };
+    std::map<std::string, std::vector<OwnMacroDefinition>> ownMacroDefinitions;
     // Which lines the configuration keeps (null: the file's own lines decide, without its includes).
     const Preprocessed* preprocessed = nullptr;
     // `#pragma pack(push, 1)` to its `#pragma pack(pop)`: the classes defined there are [[packed]]
