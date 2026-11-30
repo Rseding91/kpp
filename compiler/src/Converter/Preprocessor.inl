@@ -679,7 +679,7 @@
     {"enable_shared_from_this", "std::EnableSharedFromThis"}, {"bad_weak_ptr", "std::BadWeakPtr"},
     {"bad_optional_access", "std::BadOptionalAccess"}, {"bad_function_call", "std::BadFunctionCall"},
     // variant helpers
-    {"holds_alternative", "std::holdsAlternative"}, {"get_if", "std::getIf"},
+    {"holds_alternative", "std::holdsAlternative"}, {"get_if", "std::getIf"}, {"monostate", "std::Monostate"},
     {"in_place_index", "std::inPlaceIndex"}, {"in_place_type_t", "std::InPlaceType"},
     {"variant_alternative_t", "std::VariantAlternative"}, {"variant_size_v", "std::variantSize"},
     // tuple helpers
