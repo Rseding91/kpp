@@ -844,6 +844,25 @@ auto GlobalScope::Impl::losesNoexcept(const Ty* from, const Ty* to) -> bool
   return from && to && from->isNoexcept() && !to->isNoexcept() && types.withNoexcept(from, false) == to;
 }
 
+auto GlobalScope::Impl::sameFunctionSignature(const Ty* closure, const Ty* fn) -> bool
+{
+  auto unknownHere = [&](const Ty* t) { return !t || !t->isKnown() || types.isDependent(t); };
+  if (!closure || !fn || unknownHere(closure->inner) || unknownHere(fn->inner))
+    return true;
+  for (const Ty* t : closure->args)
+    if (unknownHere(t))
+      return true;
+  for (const Ty* t : fn->args)
+    if (unknownHere(t))
+      return true;
+  if (closure->args.size() != fn->args.size() || closure->variadic != fn->variadic || closure->inner != fn->inner)
+    return false;
+  for (size_t i = 0; i < closure->args.size(); ++i)
+    if (closure->args[i] != fn->args[i] && types.unqualified(closure->args[i]) != types.unqualified(fn->args[i]))
+      return false;
+  return true;
+}
+
 auto GlobalScope::Impl::conversionRank(const Ty* arg, const Ty* param, int depth, bool userDefined) -> int
 {
   if (!arg || !param || !arg->isKnown() || !param->isKnown() || types.isDependent(arg) || types.isDependent(param))
@@ -1045,6 +1064,15 @@ auto GlobalScope::Impl::conversionRank(const Ty* arg, const Ty* param, int depth
       }
       if (a->kind == TyKind::Lambda && p->inner->kind == TyKind::Function)
       {
+        // A closure converts to the pointer to its own function only, and only where its lambda has no lambda-capture
+        // ([expr.prim.lambda.closure] 8): the pointer's parameter and result types are its call operator's (a generic
+        // one's instance is chosen by them), and it may drop noexcept. Until 2026-11-30 any closure converted to any
+        // pointer to function, so `take(i32 (*)(i32))` was chosen over `take(...)` for a lambda with captures, a `[=]`
+        // capturing nothing or another signature, and isConvertible was true for them all, silently.
+        if (!hasFunctionPointerConversion(a))
+          return NotViable;
+        if (!isGenericLambda(a) && !sameFunctionSignature(a, types.unqualified(p->inner)))
+          return NotViable;
         // (a closure's call operator noexcept or not: its pointer's type, which converts as one does)
         if (ClosureCall* c = p->inner->isNoexcept() ? closureCall(a) : nullptr; c && isNoexcept(&c->decl, nullptr) != std::optional<bool>(true))
           return NotViable;
@@ -2023,19 +2051,88 @@ auto GlobalScope::Impl::variableTemplateSource(VariableDecl* v, const NamePart& 
   return source;
 }
 
-auto GlobalScope::Impl::variableTemplateValue(VariableDecl* v, const NamePart& part, const TypeContext& ctx, int depth) -> std::optional<ConstValue>
+auto GlobalScope::Impl::variableTemplateValue(VariableDecl* v, const NamePart& part, const TypeContext& ctx, int depth, const Subst* enclosing)
+  -> std::optional<ConstValue>
 {
   Subst sourceSubst;
   VariableDecl* source = variableTemplateSource(v, part, ctx, depth, false, sourceSubst);
   if (!source || !source->init)
     return std::nullopt;
+  // A member variable template of a class template (`template<usize E> static constexpr usize val = E + K;` in Wrapper<K>):
+  // the instance's arguments for the parameters of the classes around it, beside its own, so that they are part of the
+  // value's key too. Until 2026-11-30 K was unbound and `Wrapper<1>::val<2>` no constant (Unreal's TVariant Visit, whose
+  // table of invokers is `{ WrapperType::FuncPtr<EncodedIndices>... }` of TWrapper<InvokeFn, VariantIndices...>).
+  if (enclosing)
+    for (Decl* p = source->parent; p; p = p->parent)
+      for (Decl* tp : p->templateParams)
+        if (const Ty* a = enclosing->find(tp); a && !sourceSubst.find(tp))
+          sourceSubst.pairs.push_back({tp, a});
+  // The value for these arguments is computed once (variableTemplateValues), as if asked from the top: its own level
+  // (CachedEvaluation) and its own signature nesting, whoever asks it from how deep. Until 2026-11-30 each asking computed
+  // it again, and a recursion through it ran on to the signature nesting's bound, its answer alternating with that
+  // bound's parity: Unreal's TModels_V<CInsertable<FArchive&>, T>, asked by the operator<< candidates of each insertion it
+  // checks, took Core's code generation from 2.5 minutes to more than 7.
+  std::vector<const void*> key{source};
+  bool keep = !exactLayoutOnly; // (a static_assert's: as memberConstant's)
+  for (const Subst::Pair& p : sourceSubst.pairs)
+  {
+    keep = keep && p.type && !types.isDependent(p.type);
+    key.push_back(p.param);
+    key.push_back(p.type);
+  }
+  if (keep)
+  {
+    std::lock_guard lock(variableTemplateValuesMutex);
+    if (auto it = variableTemplateValues.find(key); it != variableTemplateValues.end())
+    {
+      replayUses(it->second.uses);
+      if (!cachedNestingFits(it->second.needed))
+        return std::nullopt;
+      return it->second.value;
+    }
+  }
+  for (const ValueInProgress& p : valuesInProgress)
+    if (*p.key == key)
+    {
+      cycleCutAt = std::min(cycleCutAt, p.level);
+      return std::nullopt;
+    }
+  if (!stackRoomLeft()) // (its expressions' depth starts afresh)
+    return evaluationTrip("an evaluation nested deeper than the compiler's stack"), std::nullopt;
+  CollectUses collected;
+  CachedEvaluation evaluation;
+  if (!evaluation.ok)
+    return std::nullopt;
+  struct InProgress
+  {
+    explicit InProgress(const std::vector<const void*>* key) : outerSignatures(signatureNesting())
+    {
+      signatureNesting() = {};
+      valuesInProgress.push_back({key, cachedLevels});
+    }
+    ~InProgress()
+    {
+      valuesInProgress.pop_back();
+      signatureNesting() = outerSignatures;
+    }
+    InProgress(const InProgress&) = delete;
+    InProgress& operator=(const InProgress&) = delete;
+
+    SignatureNesting outerSignatures;
+  } inProgress(&key);
   LocalStack sourceOwn;
   pushEnclosingTemplateParams(source, sourceOwn);
   TypeContext vctx{lexicalScopeOf(source), &sourceOwn, &sourceSubst, source->file ? source->file->tokens : nullptr,
                    source->file ? source->file->text : std::string_view()};
   vctx.variableTemplate = source;
-  const Ty* declared = source->type ? convertType(source->type, vctx, depth + 1) : nullptr;
-  return constAsDeclared(constInitValue(source->init, vctx, depth + 1, declared), declared);
+  const Ty* declared = source->type ? convertType(source->type, vctx, 1) : nullptr;
+  std::optional<ConstValue> value = constAsDeclared(constInitValue(source->init, vctx, 1, declared), declared);
+  if (value && keep && !evaluation.tripped() && !evaluation.cutFromOutside())
+  {
+    std::lock_guard lock(variableTemplateValuesMutex);
+    variableTemplateValues.emplace(std::move(key), MemberConstant{*value, collected.uses, evaluation.needed()});
+  }
+  return value;
 }
 
 auto GlobalScope::Impl::variableTemplateType(VariableDecl* v, const NamePart& part, const TypeContext& ctx, std::string* unsatisfied) -> const Ty*
@@ -2135,16 +2232,23 @@ auto GlobalScope::Impl::requirementsHold(RequiresExpr* r, Decl* owner, const Sub
     if (mentionsUnknown(q.type))
       return std::nullopt;
   // A constraint whose satisfaction depends on itself (ill-formed in C++), or a chain of
-  // probes too deep to follow: not satisfied.
-  struct InProgress { RequiresExpr* r; std::vector<Subst::Pair> pairs; };
+  // probes too deep to follow: not satisfied. Either answer is the way in this asker came: a cached computation inside the
+  // one cut through (the chain's first, for its depth) keeps nothing it computed (cycleCutAt).
+  struct InProgress { RequiresExpr* r; std::vector<Subst::Pair> pairs; int level; };
   static thread_local std::vector<InProgress> inProgress;
   for (const InProgress& p : inProgress)
     if (p.r == r && p.pairs.size() == s.pairs.size() &&
         std::equal(p.pairs.begin(), p.pairs.end(), s.pairs.begin(), [](const Subst::Pair& x, const Subst::Pair& y) { return x.param == y.param && x.type == y.type; }))
+    {
+      cycleCutAt = std::min(cycleCutAt, p.level);
       return false;
+    }
   if (inProgress.size() >= 16)
+  {
+    cycleCutAt = std::min(cycleCutAt, inProgress.front().level);
     return false;
-  inProgress.push_back({r, std::vector<Subst::Pair>(s.pairs.begin(), s.pairs.end())});
+  }
+  inProgress.push_back({r, std::vector<Subst::Pair>(s.pairs.begin(), s.pairs.end()), cachedLevels});
   struct Pop { ~Pop() { inProgress.pop_back(); } } pop;
   ParsedFile* file = owner->file;
   if (!file || !file->tokens)
@@ -2257,16 +2361,28 @@ auto GlobalScope::Impl::requirementsExtraHold(RequiresExpr* r, const std::vector
   return unknownYet ? std::nullopt : std::optional<bool>(true);
 }
 
+auto GlobalScope::Impl::signatureNesting() -> SignatureNesting&
+{
+  static thread_local SignatureNesting nesting;
+  return nesting;
+}
+
 auto GlobalScope::Impl::typeOfSignatureExpression(Expr* e, const TypeContext& ctx, Expr** typed, const ParsedFile* lookupFile, const Ty* objectType, bool substituting) -> const Ty*
 {
-  static thread_local int nesting = 0;
+  SignatureNesting& nesting = signatureNesting();
   FunctionDecl* f = ctx.function;
   const std::vector<Token>* tokens = f && f->file ? f->file->tokens : ctx.tokens ? ctx.tokens : fallbackTokens; // an alias template's: its own
   std::string_view text = f && f->file ? f->file->text : ctx.tokens ? ctx.text : fallbackText;
-  if (!tokens || nesting > 8)
+  if (!tokens)
     return nullptr;
+  if (nesting.depth > 8)
+  {
+    cycleCutAt = std::min(cycleCutAt, nesting.baseLevel);
+    return nullptr;
+  }
   OrdinaryLayout ordinary;
-  ++nesting;
+  if (nesting.depth++ == 0)
+    nesting.baseLevel = cachedLevels;
   InstanceCopier copier(instanceArena());
   Expr* copy = copier.expression(e);
   ResolveStats scratch;
@@ -2298,7 +2414,7 @@ auto GlobalScope::Impl::typeOfSignatureExpression(Expr* e, const TypeContext& ct
     for (Decl* p : f->params)
       probe.locals.push(static_cast<ParamDecl*>(p)->name, p);
   const Ty* t = probe.walkExpr(copy);
-  --nesting;
+  --nesting.depth;
   if (typed)
     *typed = copy;
   return t;
@@ -2423,6 +2539,32 @@ auto GlobalScope::Impl::constrained(const FunctionDecl* f) -> bool
     if (typeConstraintOf(static_cast<TemplateParamDecl*>(tp), const_cast<FunctionDecl*>(f)))
       return true;
   return false;
+}
+
+auto GlobalScope::Impl::nonPositiveArrayBound(FunctionDecl* f, const Subst& deduced) -> std::optional<int64_t>
+{
+  std::vector<Expr*> bounds;
+  auto look = [&](Type* t) {
+    if (t)
+      forEachNode(t, [&](Node* n) {
+        if (Expr* size = n->kind == NodeKind::ArrayType ? static_cast<ArrayType*>(n)->size : nullptr; size && size->kind != NodeKind::LiteralExpr)
+          bounds.push_back(size);
+      });
+  };
+  look(f->returnType);
+  look(f->trailingReturn);
+  for (Decl* p : f->params)
+    if (p && p->kind == NodeKind::ParamDecl)
+      look(static_cast<ParamDecl*>(p)->type);
+  if (bounds.empty())
+    return std::nullopt;
+  DeclContext dc;
+  declContextFor(f, dc);
+  TypeContext ctx{dc.scope, &dc.params, &deduced, f->file ? f->file->tokens : nullptr, f->file ? f->file->text : std::string_view()};
+  for (Expr* size : bounds)
+    if (std::optional<int64_t> n = constEval(size, ctx); n && *n <= 0)
+      return n;
+  return std::nullopt;
 }
 
 auto GlobalScope::Impl::constraintsHold(FunctionDecl* f, const Subst& deduced) -> bool
@@ -2772,7 +2914,7 @@ auto GlobalScope::Impl::requiresHolds(FunctionDecl* f, const Subst& deduced) -> 
     std::string args;
     for (Decl* p = f; p; p = p->parent)
       for (Decl* tp : p->templateParams)
-        args += (args.empty() ? "" : ", ") + std::string(symbols.name(static_cast<TemplateParamDecl*>(tp)->name)) + " = " +
+        args += (args.empty() ? "" : ", ") + debugName(static_cast<TemplateParamDecl*>(tp)->name) + " = " +
                 types.toString(deduced.find(tp), &symbols);
     reportCheckerError(f->file, f->requiresClause->token, "the requires clause of " + name + " cannot be evaluated for " + args);
     return false;
@@ -3240,6 +3382,8 @@ auto GlobalScope::Impl::candidateRejection(FunctionDecl* f, const std::vector<co
     }
     return "with " + with + ", its constraints are not satisfied";
   }
+  if (std::optional<int64_t> bound = nonPositiveArrayBound(f, deduced))
+    return "with " + with + ", an array bound in its type is " + std::to_string(*bound) + ", which no array has";
   if (namesDependentMember(ft) || signatureHasDecltype(f) || signatureNamesTrait(f, [&](uint32_t t) { return t != UINT32_MAX && isTypeTraitName(t); }))
     if (const Ty* typed = declaredTypeOf(f, &deduced, 0); typed && typed->kind == TyKind::Function)
     {
@@ -3560,6 +3704,7 @@ auto GlobalScope::Impl::chooseAmong(const std::vector<FunctionDecl*>& candidates
       }
     }
     bool ok = true;
+    const Ty* retyped = nullptr; // (f's type under the deduced arguments, typed once when a parameter needs it)
     for (size_t i = 0; i < argTypes.size() && ok; ++i)
     {
       const Ty* pt = ft && ft->kind == TyKind::Function && i < ft->args.size() ? ft->args[i] : nullptr;
@@ -3618,6 +3763,20 @@ auto GlobalScope::Impl::chooseAmong(const std::vector<FunctionDecl*>& candidates
           ok = false;
           break;
         }
+        // A parameter the declaration's own typing left without a type, a decltype its template's parameters decide named
+        // through an alias template (`SizeOf<A>& num` of `template<typename A> using SizeOf = decltype(std::declval<A&>()
+        // .capacity())`, a non-deduced context): its type under the deduced arguments, as the instance declares it. Until
+        // 2026-11-30 the unknown type itself, which an argument by value matched with a rank made up and a reference bound
+        // none: no candidate, "a call that did not resolve yet" (Unreal's array growth helpers; spec
+        // templates/decltype_parameter_type_after_deduction).
+        if (argsConcrete && mentionsUnknown(pt))
+        {
+          if (!retyped)
+            retyped = declaredTypeOf(f, &deduced, 0);
+          if (retyped && retyped->kind == TyKind::Function && i < retyped->args.size() && retyped->args[i] &&
+              !mentionsUnknown(retyped->args[i]) && !types.isDependent(retyped->args[i]))
+            pt = retyped->args[i];
+        }
       }
       if (pt->kind == TyKind::Pack)
       {
@@ -3668,7 +3827,11 @@ auto GlobalScope::Impl::chooseAmong(const std::vector<FunctionDecl*>& candidates
     // a type that is no class (`typename T::type` with T = int), or has a decltype whose expression does not form
     // (`-> decltype(t.size())` for an int), or a type trait that gives no type (`std::EnableIf<std::isIntegral<T>, bool>` for a
     // float: until 2026-11-22 a candidate, Unreal's LWCSerializerPrivate::SerializeFromMismatchedTag ambiguous), is no
-    // candidate. Until 2026-11-10 the result's members only.
+    // candidate. Until 2026-11-10 the result's members only. So is one whose array bound computed from them is zero or
+    // negative (nonPositiveArrayBound: `char (*)[B]` with B false, Unreal's Refines for a concept not modelled; until
+    // 2026-11-30 a candidate, an array of unknown bound, silently).
+    if (ok && argsConcrete && !f->templateParams.empty() && nonPositiveArrayBound(f, deduced))
+      ok = false;
     if (ok && argsConcrete && !f->templateParams.empty() && ft && ft->kind == TyKind::Function &&
         (namesDependentMember(ft) || signatureHasDecltype(f) || signatureNamesTrait(f, [&](uint32_t t) { return t != UINT32_MAX && isTypeTraitName(t); })))
     {

@@ -48,8 +48,16 @@
   // through two base subobjects, it is two members.
   static bool isInstanceMember(const Decl* d);
 
-  // Looks a symbol up in one scope: its own entries, template parameters, using-enums, bases.
-  bool lookupInScope(Scope* s, uint32_t symbol, Lookup& out, int depth, bool withUsing = true, bool skipDependentBases = false);
+  // Looks a symbol up in one scope: its own entries, using-enums, bases, then (withTemplateParams) a class template's
+  // parameters, which a member of a base hides ([temp.local] 9).
+  bool lookupInScope(Scope* s, uint32_t symbol, Lookup& out, int depth, bool withUsing = true, bool skipDependentBases = false,
+                     bool withTemplateParams = true);
+  // A member of class s, its bases' too: never the class template's parameters, which are no members (a qualified name,
+  // `Wrapper<i8>::Value`, a member access, a derived class's lookup; [temp.local] 7, [class.member.lookup] 1).
+  bool lookupMember(Scope* s, uint32_t symbol, Lookup& out, int depth)
+  {
+    return lookupInScope(s, symbol, out, depth, true, false, false);
+  }
 
   // The name in namespace s's inline namespaces (Scope::inlineScopes, and theirs), added to out: what
   // out found (found) and they find are one lookup, the functions of the name one overload set
@@ -191,13 +199,18 @@
   // among the patterns (the last one, as C++ requires) takes the rest of the arguments. An
   // argument that is itself a pack parameter (the patterns of another specialisation, when
   // ordering them) matches only a pack expansion. False when c does not match.
-  bool matchPatterns(ClassDecl* c, Decl* primary, const std::vector<const Ty*>& args, std::vector<const Ty*>& deduced, int depth);
+  // (enclosing: a member template's enclosing instance's arguments, bound to its parameters before c's own are deduced)
+  bool matchPatterns(ClassDecl* c, Decl* primary, const std::vector<const Ty*>& args, std::vector<const Ty*>& deduced, int depth,
+                     const Subst* enclosing = nullptr);
 
   // Whether partial specialisation a is at least as specialised as b: b's patterns match a's,
   // a's parameters standing for unique types (`<T, T, R...>` is, `<T, F, R...>` is not, either way).
   bool atLeastAsSpecialized(ClassDecl* a, ClassDecl* b, Decl* primary, int depth);
 
   bool argsDependent(const std::vector<const Ty*>& args);
+  // Arguments of which one is no type or constant the checker could work out (an argument whose constant it could not
+  // evaluate) and none is dependent: of a template with specializations, they name no class, never the primary's.
+  bool argsUndecided(const std::vector<const Ty*>& args);
 
   // Among the entries a class template's name resolved to, the specialisation for `args`: a full
   // one whose arguments are exactly `args` (its own class, without arguments), or else the most

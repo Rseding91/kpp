@@ -71,6 +71,8 @@
     // a scoped enum (design.md 8.4, "An enum indexes an array"), its number, checked against the array's bound in a
     // debug build.
     Value subscriptIndex(IndexExpr* i, Node* at);
+    // MMX's __m64 and a scalar (a conversion's, either way): an error unless it is a 64-bit integer.
+    void oneLaneVectorScalar(const Ty* scalar, const Ty* vector, Node* at);
     // context: a class's conversion to bool, a condition's or a copy's (conversionOperator).
     Value convert(Value v, const Ty* to, Node* at, bool explicitCast = false, ConversionContext context = ConversionContext::Unknown);
 
@@ -78,6 +80,14 @@
     // An explicit cast: what convert does, plus the downcast to a derived class (pointer or
     // reference) that an implicit conversion never makes.
     Value explicitConvert(Value v, const Ty* to, Node* at);
+
+    // What a C cast to a reference is in C++, `(T&)x`, `(const T&)x` or `(T&&)x` ([expr.cast] 4: the first of a const_cast,
+    // a static_cast and a reinterpret_cast it can be): x itself (Same: of T's own type, cv aside; also a cast no rule here
+    // decides, as before), a conversion's result (Converts: a base's or a derived object's part, a conversion operator's
+    // result, or x converted into a temporary that a reference to const or an rvalue reference binds), or x's bytes read as
+    // a T (Reinterprets: `(u32&)f` of a float, its bits; `(Item&)storage` of raw bytes, the Item there).
+    enum class ReferenceCast { Same, Converts, Reinterprets };
+    ReferenceCast referenceCast(const Ty* to, Expr* operand, Node* at);
 
     // A pointer moved to a base or derived subobject: null stays null (C++'s rule for pointer conversions).
     std::string keepNull(const std::string& original, const std::string& adjusted);

@@ -172,9 +172,11 @@ void GlobalScope::finishIndex()
     if (l.scope && l.scope->kind == ScopeKind::Class)
     {
       if (Scope* special = impl->fullSpecializationScope(qualifier, context, &params, v->file, v->token))
-        l.scope = special; // `int Flag<true>::counter = 100;`: the specialisation's member
+        l.scope = impl->specializationMembers[v] = special; // `int Flag<true>::counter = 100;`: the specialisation's member
       else if (Scope* partial = impl->partialSpecializationScope(qualifier, l, context, v->templateParams, v->file))
-        l.scope = partial; // `template<class T> int Box<T*>::made = 20;`: the partial specialisation's, never the primary's
+        l.scope = impl->specializationMembers[v] = partial; // `template<class T> int Box<T*>::made = 20;`: the partial
+                                                            // specialisation's, never the primary's (its initializer
+                                                            // reads that one's members too: declContextFor, the walk)
     }
     // (a kpp enum's static data member too, `const std::Array<Dir, 2> Dir::vertical = {...};`: until 2026-11-11 the definition was
     // another variable, and the member read zeros, silently)
@@ -190,6 +192,8 @@ void GlobalScope::finishIndex()
         const Ty* written = impl->specializedClassOf(v, v->name);
         instanceOnly = written && !written->args.empty();
       }
+      if (l.scope->kind == ScopeKind::Class)
+        impl->noteOutOfLineParams(v, l.scope);
       if (const std::vector<Entry>* entries = l.scope->find(v->name.last().symbol))
         for (const Entry& e : *entries)
           if (e.decl && e.decl->kind == NodeKind::VariableDecl)
@@ -225,6 +229,11 @@ void GlobalScope::finishIndex()
   for (auto& [file, own] : impl->privateScopes)
     impl->sortEntries(own, seen);
   impl->collectTemplateParamNames(&impl->root);
+  // A file's private names are in its own scope, which no entry of the global scope reaches: their templates' parameters
+  // too (until 2026-11-30 `private template<i32 N>` kept N a constrained type parameter, so `times<5>(2)` had no candidate,
+  // "a call that did not resolve": Unreal's UnrealNames.cpp, CompareDifferentIdsAlphabetically<ESearchCase::IgnoreCase>).
+  for (auto& [file, own] : impl->privateScopes)
+    impl->collectTemplateParamNames(own);
   // `using enum E;` in classes and namespaces: resolved here, single-threaded, so that the
   // parallel lookups only read them.
   for (Scope* s : impl->scopesWithUsingEnums)
@@ -694,13 +703,14 @@ void GlobalScope::setCodeGenerated(bool generated)
   impl->codeGenerated = generated;
 }
 
-std::string GlobalScope::checkConstructorAccess(FunctionDecl* ctor, Decl* in, Node* at)
+std::string GlobalScope::checkConstructorAccess(FunctionDecl* ctor, Decl* in, Node* at, const Ty* self)
 {
   if ((!impl->accessWarnings && !impl->accessErrors) || !ctor || !in || !at || !in->file)
     return {};
   std::vector<Scope*> context;
   impl->accessContext(in, context);
-  std::string denied = impl->checkAccessUse(ctor, at, in, in->kind == NodeKind::FunctionDecl ? static_cast<FunctionDecl*>(in) : nullptr, context, nullptr);
+  std::string denied =
+    impl->checkAccessUse(ctor, at, in, in->kind == NodeKind::FunctionDecl ? static_cast<FunctionDecl*>(in) : nullptr, context, nullptr, self);
   return impl->accessErrors ? denied : std::string();
 }
 
@@ -713,6 +723,21 @@ void GlobalScope::setDebug(bool debug) { impl->debug = debug; }
 bool GlobalScope::isDebug() const { return impl->debug; }
 
 void GlobalScope::setMsvcAbi(bool msvc) { impl->msvcAbi = msvc; }
+
+void GlobalScope::setWindowsTarget(bool windows) { impl->windowsTarget = windows; }
+
+GlobalScope::FrontLayouts GlobalScope::takeFrontLayouts()
+{
+  FrontLayouts out;
+  std::lock_guard lock(impl->frontLayoutsMutex);
+  for (const auto& [t, layout] : impl->frontLayouts)
+    out.sizes.emplace_back(t, layout.first, layout.second);
+  for (const auto& [key, offset] : impl->frontOffsets)
+    out.offsets.emplace_back(key.first, key.second, offset);
+  impl->frontLayouts.clear();
+  impl->frontOffsets.clear();
+  return out;
+}
 
 void GlobalScope::setLP64(bool lp64, bool wcharUnsigned)
 {
@@ -1320,6 +1345,7 @@ thread_local uint64_t GlobalScope::Impl::evaluationTrips = 0;
 thread_local GlobalScope::Impl::SubstTypeMemo* GlobalScope::Impl::substTypeMemo = nullptr;
 thread_local std::vector<GlobalScope::Impl::TypeInProgress> GlobalScope::Impl::typesInProgress;
 thread_local int GlobalScope::Impl::cycleCutAt = INT_MAX;
+thread_local std::vector<GlobalScope::Impl::ValueInProgress> GlobalScope::Impl::valuesInProgress;
 thread_local bool GlobalScope::Impl::constCallPlaceRan = false;
 thread_local CallExpr* GlobalScope::Impl::constSiteCall = nullptr;
 thread_local const FunctionDecl* GlobalScope::Impl::constBodyOf = nullptr;
@@ -1766,6 +1792,14 @@ const Ty* GlobalScope::typeInInstanceOf(Decl* d, const Decl* in)
   return s ? impl->declaredTypeOf(d, s, 0) : nullptr;
 }
 
+std::vector<Decl*> GlobalScope::packsNamedIn(Node* written, const TemplateArgs& args)
+{
+  std::vector<Decl*> packs;
+  Subst s = toSubst(args);
+  impl->packsNamedIn(written, s, packs);
+  return packs;
+}
+
 const Ty* GlobalScope::typeOfDeclIn(Decl* d, const TemplateArgs& args)
 {
   if (args.empty())
@@ -1792,7 +1826,12 @@ const Ty* GlobalScope::typeOfDeclIn(Decl* d, const TemplateArgs& args)
     // value of its own: the type the walk deduced from its element.
     bool braced = v->init && v->init->kind == NodeKind::BraceInitExpr;
     if (v->init && v->init->ty && !braced)
-      return impl->deduceVariable(v, t, v->init->ty, v->init);
+    {
+      // (`decltype(auto) r = (x);` is a reference, as the walk deduces it: until 2026-11-30 an instance's such local was
+      // the initializer's type, a copy of x, silently, and of an `int&& r` member's `(o.r)` an int&& given an lvalue)
+      const Ty* init = t == impl->types.decltypeAutoType() ? Impl::decltypeOfExpression(v->init, v->init->ty, impl->types) : v->init->ty;
+      return impl->deduceVariable(v, t, init, v->init);
+    }
     if (const Ty* cached = v->cachedType.load(std::memory_order_acquire); cached && !impl->containsAuto(cached))
       return cached; // a range-for variable: the element type the loop deduced
   }
@@ -2127,7 +2166,7 @@ const Ty* GlobalScope::typeFunctionFor(FunctionDecl* f, FunctionDecl* nodes, con
   // from the definition's own namespace, where the class is visible.
   w.scope = impl.lexicalScopeOf(f);
   if (f->name.parts.size() > 1)
-    w.scope = w.semanticScopeFor(f->name);
+    w.scope = w.semanticScopeFor(f, f->name);
   w.activeSubst = subst.pairs.empty() ? nullptr : &subst; // no arguments: the generic pass again (lambda types keep their identity)
   static bool debugCalls = getenv("KPP_DEBUG_CALLS") != nullptr;
   if (debugCalls)
@@ -2295,7 +2334,7 @@ Expr* GlobalScope::instanceInitializer(VariableDecl* v, const TemplateArgs& args
   pushLoopVariables(w.locals, subst);
   w.scope = impl.lexicalScopeOf(v);
   if (v->name.parts.size() > 1)
-    w.scope = w.semanticScopeFor(v->name);
+    w.scope = w.semanticScopeFor(v, v->name);
   w.activeSubst = &subst;
   if (Decl* cls = Impl::enclosingClassDecl(w.scope))
     w.thisType = impl.thisTypeOf(impl.substitute(impl.selfType(cls), subst));
@@ -2519,6 +2558,12 @@ void GlobalScope::beginRewalk()
   {
     std::lock_guard lock(membersOutsideMutex);
     membersOutsideSink = &impl->membersReadOutside;
+  }
+  {
+    // (what the last build's constants took: a type it named may be gone, and another at its address)
+    std::lock_guard lock(impl->frontLayoutsMutex);
+    impl->frontLayouts.clear();
+    impl->frontOffsets.clear();
   }
   {
     std::lock_guard made(impl->rewalkMadeMutex);
@@ -3358,12 +3403,15 @@ void GlobalScope::makeAliasNames()
 void GlobalScope::unindexFunction(FunctionDecl* f)
 {
   ++impl->indexVersion;
+  impl->specializationMembers.erase(f); // (the walk reads it for any declaration: semanticScopeFor)
   auto attachedTo = impl->outOfLineScope.find(f);
   if (attachedTo != impl->outOfLineScope.end())
   {
     std::vector<FunctionDecl*>& members = attachedTo->second->outOfLineMembers;
     members.erase(std::remove(members.begin(), members.end(), f), members.end());
     impl->outOfLineScope.erase(attachedTo);
+    for (const Decl* p : f->templateParams)
+      impl->outOfLineParamClass.erase(p);
   }
   else if (f->name.parts.size() == 1)
   {
@@ -3387,6 +3435,9 @@ void GlobalScope::unindexFunction(FunctionDecl* f)
 void GlobalScope::unindexMember(VariableDecl* v)
 {
   ++impl->indexVersion;
+  for (const Decl* p : v->templateParams)
+    impl->outOfLineParamClass.erase(p); // (an out-of-line static member's: noteOutOfLineParams)
+  impl->specializationMembers.erase(v);
   if (v->name.parts.size() == 1)
   {
     uint32_t symbol = v->name.parts[0].symbol;

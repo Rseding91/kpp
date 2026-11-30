@@ -210,6 +210,14 @@ builds win less unless machine code is cached per function.
   partial specializations that both match and neither more specialized than the other are
   ambiguous, a compile error where the type is named (templates/ambiguous_partial_specializations_are_error;
   the first declared was taken).
+- An argument the compiler cannot evaluate (2026-11-30): a class template with specializations named
+  with a value argument that is no constant the compiler could evaluate (a C function's result;
+  Unreal's `__is_pod` until kpp had std::isPod) names none of its classes, since which one the argument
+  picks is not known. That is an error naming the argument where the name is written (a type, a
+  qualifier, an alias of the member a class's instance gives) and the code generator's where it needs
+  such a type (templates/argument_no_constant_picks_no_specialization_is_error). Until then the
+  primary template was taken, silently: Unreal's TCallTraits passed a small class that is no POD by
+  value.
 - Class-type template parameters (2026-11-06, C++20 [temp.param] 6): `template<Fixed F>` takes a
   constant of the class, a named constexpr object or a brace list (`scaled<Fixed{3, 14}>()`, which
   the parser reads as an expression there). The argument is the object's value, its parts (bases,
@@ -1677,7 +1685,11 @@ kpp/test_check_char_pointers_is_error.
   and 16: sizes alone, every address differs. On a class that is not empty the attribute changes
   nothing: a member's padding holds nothing of the class around it, the rule for a base's. Anywhere
   but on a non-static data member that is no bit field it is an error, as clang's. Specs
-  classes/no_unique_address_*.
+  classes/no_unique_address_*. `[[msvc::no_unique_address]]`, MSVC's spelling, which MSVC honours and
+  clang and g++ ignore on the other targets, is the same attribute (2026-11-30: Unreal's
+  UE_NO_UNIQUE_ADDRESS converted for Windows; the parser skipped it, and TAtomicRefCount's empty member
+  took a byte and its padding, 8 bytes for MSVC's 4, silently; spec
+  classes/msvc_no_unique_address_is_no_unique_address).
 - On Windows a class with a vtable pointer of its own lays its bases and members out from their
   largest alignment after it, as MSVC does: `class Over { virtual ~Over(); char c; alignas(16)
   double d; }` has c at 16 and d at 32 (48 bytes), where Itanium's layout (the other targets) puts c
@@ -1874,6 +1886,26 @@ of more was unsupported; interop/sse_brace_list_fills_lanes_in_order). More valu
 error, as clang's "excess elements in vector initializer": kpp's `__m128i` has 4 lanes of int32, where
 MSVC's union takes 16 chars and clang's vector 2 int64; a lane's value narrowed is refused as an
 element's is (interop/sse_brace_list_with_more_values_than_lanes_is_error).
+An operator on SSE vectors works lane by lane, as clang's GCC vectors (2026-11-30): a float vector's `+ - * /` of two of
+its type, or of it and a scalar converted to the lane's type and given to every lane, its `-` and `+`; an integer vector's
+`& | ^` of two of its type and `~`; the result is the vector (interop/sse_vector_operators_lane_by_lane). A scalar
+converts where nothing is lost, as clang's "implicit conversion would cause truncation" has it: a float to a double lane,
+an integer of no more bits than the lane's mantissa (24, 53), another only as a constant the lane holds exactly (`v * 2`,
+`v - 0.5`; not `v * 0.1` or a double variable with float lanes, interop/sse_vector_and_a_scalar_it_would_truncate_is_error).
+Until then the usual arithmetic conversions made `v * 2.0f` a float, lane 0 times 2, given to every lane, a silent wrong
+answer. An integer vector's other operators, and any with a scalar, are errors: kpp's `__m128i` has 4 lanes of int32 and
+clang's 2 of int64, so `i + j` and `i & 1` would work on other lanes than clang's, and MSVC has no operators on vectors;
+an intrinsic names its lanes (interop/sse_integer_vector_arithmetic_is_error). So are a comparison (clang's is a vector
+of masks, not built), two vector types (clang reads the right one's bits as the left one's lanes), a float vector's
+`% & | ^ << >> ~`, and `++` and `--` (interop/sse_vector_operator_not_built_is_error). A conditional of an SSE
+vector and a scalar is the vector, the scalar given to every lane as an operator's is
+(interop/sse_vector_conditional_with_a_scalar; it was the then branch's type, so `c ? 2.0f : v` was v's lowest lane in
+every lane, a silent wrong answer), and a scalar beside an integer vector is an error. A vector converts to a vector of
+its size by its bits (clang's lax vector conversion, and its cast), to none of another size, and to or from no scalar,
+implicitly or by a cast, as clang has it: an intrinsic gives the lowest lane (`_mm_cvtss_f32`) or a value in every lane
+(`_mm_set1_ps`), and MMX's `__m64` and a 64-bit integer convert by their bits
+(interop/sse_vector_and_a_scalar_converted_is_error; until 2026-11-30 a vector converted to its lowest lane and a scalar
+to every lane, implicitly too).
 
 ### 12. The build description: build.kpp (decided 2026-10-31)
 A project's builds are described in `build.kpp` at its root: kpp, run by the compile-time
@@ -4713,8 +4745,20 @@ as the emitted code does, and never takes the erroring path.
   The library's containers take the blocks and nodes of such elements the same way (2026-11-30, kovarex's
   `std::Vector<Aligned>` of an alignas(64) Aligned had data() % 64 == 48): allocateBytes(bytes, alignment) and
   allocateArray<T>, given back by freeBytes and freeArray (stdlib/core/Sizes.kpp). Until the layout file
-  exists the checker's sizes (resolver.cpp, constSizeOf and constAlignOf, for template arguments
-  like `AlignedBytes<sizeof(T), alignof(T)>`) mirror these rules.
+  exists the front end ports the code generator's layout for the constants it evaluates (template
+  arguments like `AlignedBytes<sizeof(T), alignof(T)>`, array lengths, `if constexpr`, requires clauses):
+  Resolver/ByteLayout.cpp, rule for rule Codegen/Layout.cpp's buildStruct, alignPadding and fieldsSize
+  (the vtable pointer, polymorphic bases first, empty bases and [[no_unique_address]] members without
+  storage, bit fields by MSVC's or SysV's rules, #pragma pack, alignas, `when` members, MSVC's push back
+  after a vtable pointer) and a closure's fields from its captures in the code generator's order
+  (closureSlots). A static_assert or a constexpr variable that needs a layout stays the code
+  generator's, with its own. The code generator checks every layout a constant took against its own
+  and reports a difference as a compiler bug at the class (Emitter::checkFrontLayouts), so the two
+  copies of these rules never differ silently: a change to one is made in the other. (2026-11-30;
+  until then the checker had a model of its own with no vtable pointer, a byte for every empty base
+  and [[no_unique_address]] member, a bit field's whole type, every `when` member and no closure:
+  `Holder<sizeof(Virtual)>` had 4 bytes for the program's 16, silently. Spec
+  classes/size_of_a_class_in_a_template_argument_is_its_layout.)
 - Constant data: a constexpr global or static member whose value evaluates is emitted as constant
   data (its value lowered to an LLVM constant) instead of by a startup function.
 - A cache of (declaration, arguments) to value, thread-safe like the instantiation records, so
@@ -4979,7 +5023,10 @@ written whoever calls it (language/consteval_lambda_captures); a generic lambda'
 instance of its call operator for the arguments the call deduced, as code generation calls it
 (language/consteval_generic_lambda_call). A reference bound through a cast to a
 reference type, through move() or forward() or a call returning `T&&`, refers to the object too
-(language/consteval_reference_through_cast), and a call whose reference result a reference is bound
+(language/consteval_reference_through_cast); one that reads a value's bytes as another type (`(u32&)f`, a C cast to a
+reference to a non-const T that no static_cast makes, [expr.cast] 4, or `reinterpret_cast<u32&>(f)`) is no constant, as
+in C++ ([expr.const] 5.15), where it was f's value converted, 1 for the bits 1065353216 that code generation reads, until
+2026-11-30 (language/reinterpreting_reference_cast_in_a_constant_is_error). A call whose reference result a reference is bound
 to runs once: a result that refers to a constant (a global's element) is its value, one that refers
 to no object the run holds a place of is no constant, never a second run for a copy
 (language/consteval_reference_call_runs_once). So do `*it` and `*optional` (the class's operator* run on
@@ -5214,7 +5261,13 @@ The smallest language that is still kpp, as the target of the first code generat
   Many : Leaf<A>...` ([temp.variadic] 5), whose `Leaf<A>(a)...` (or `Ts(ts)...`) initializes each
   base from the pattern's element (2026-11-07, templates/pack_expansion_pattern_as_base); a lambda's closure is such a base too,
   its captures its subobject (classes/lambda_closure_as_base), converting to it as to any base
-  (classes/conversion_to_closure_base). A closure's traits and its destructor's exception specification
+  (classes/conversion_to_closure_base). A closure converts to a pointer to function only where its lambda has no
+  lambda-capture (`[=]` taking nothing has one), and only to the pointer to its own function, its call operator's parameter
+  and result types, a generic lambda's instance chosen by the pointer's ([expr.prim.lambda.closure] 8): `+closure`,
+  overload resolution, isConvertible and the code generator alike (2026-11-30; until then the type checker converted
+  every closure to every pointer to function, and the code generator gave a `[=]` taking nothing a pointer and read a
+  reference result as the number: language/lambda_converts_to_a_pointer_to_its_own_function_only,
+  language/lambda_with_a_capture_list_as_a_function_pointer_is_error). A closure's traits and its destructor's exception specification
   come from what it holds by value as the code generator lays it out (GlobalScope::closureValueParts,
   the same capture analysis, which the layout checks against): with a lambda-capture (`[=]` taking
   nothing included) no default constructor and a deleted copy assignment ([expr.prim.lambda.closure]
@@ -5234,19 +5287,20 @@ The smallest language that is still kpp, as the target of the first code generat
   term, and if we can convert it, I would prefer that, writing 0 instead of nullptr is not nice"; it
   replaced C++'s rule, kept from 2026-10-29 until the converter wrote nullptr, C's 6f248ebe). An integer
   0 of kpp's own sources that would become a pointer or member pointer without a cast is an error at
-  the 0 itself: "the literal 0 is no pointer: write nullptr (design.md 4)" (an initializer, an
-  assignment, a comparison either way round, an argument, a return, a template's return; a constant
-  that is 0 too, "an integer 0 is no pointer"). `take(0)` with `take(int)` and `take(Entity*)` is
-  take(int). So of overloads C++ finds alike, one that would take a literal 0 as a pointer is no
-  candidate while another remains (2026-11-06, following from this rule): `take(0)` with take(u64)
-  and take(const char*) is take(u64), where C++ finds the two conversions alike and the call
-  ambiguous (String's `s.replace(0, 0, "<")` beside its iterator overload, constructors alike).
-  One that C++ prefers, its pointer conversion the better (`show(0)` with show(const char*) and
-  show(Big), Big made from a u64), stays the choice, and its 0 is the error above (where the
-  converter writes nullptr), never another overload's call. Imported C keeps C's rule (its 0 and
-  NULL are null pointers). Specs language/literal_zero_null_pointer,
+  the 0 itself: "the literal 0 is no pointer: write nullptr (design.md 4)" (an initializer, a member
+  initializer, a brace list's element, an assignment, a comparison either way round, an argument, a
+  return, a template's return; a constant that is 0 too, "an integer 0 is no pointer"). `take(0)` with
+  `take(int)` and `take(Entity*)` is take(int). So of overloads C++ finds alike, one that would take a
+  literal 0 as a pointer is no candidate while another remains (2026-11-06, following from this rule):
+  `take(0)` with take(u64) and take(const char*) is take(u64), where C++ finds the two conversions
+  alike and the call ambiguous (String's `s.replace(0, 0, "<")` beside its iterator overload,
+  constructors alike). One that C++ prefers, its pointer conversion the better (`show(0)` with
+  show(const char*) and show(Big), Big made from a u64), stays the choice, and its 0 is the error above
+  (where the converter writes nullptr), never another overload's call. Imported C keeps C's rule (its 0
+  and NULL are null pointers). Specs language/literal_zero_null_pointer,
   language/zero_literal_as_pointer_is_error, language/literal_zero_never_chooses_a_pointer_overload,
-  language/literal_zero_for_a_better_pointer_overload_is_error.
+  language/literal_zero_for_a_better_pointer_overload_is_error,
+  language/zero_as_pointer_in_member_initializer_or_brace_list_is_a_check_error.
 - **A pointer converts without a cast only as in C++** (2026-10-31): to the same type with added
   qualifiers (at every level as [conv.qual] allows: `T* const*` to `const T* const*`), to `void*`
   from an object pointer, from a derived class to its base; a function or array to a pointer to it.
@@ -5290,7 +5344,15 @@ The smallest language that is still kpp, as the target of the first code generat
   5. `(f)(x)` is a call. `(T)(U)x` is two casts when `(U)` can only be a type (a builtin, a
      pointer, reference or const type, a template's instance): `(HANDLE)(long long)-1`, since no
      argument list is a bare type (2026-10-29). Imported C headers know their typedef names, so
-     there `(HANDLE)(LONG_PTR)-1` is two casts as well.
+     there `(HANDLE)(LONG_PTR)-1` is two casts as well. `(name) -x` (also `+x`, `*p`, `&x`) is a
+     cast when the resolver finds a type of that name where it is written (finishIndex), else the
+     operation. The names a function's blocks declare are known as the parser reads them, as a
+     template's type parameters are, from the declaration to the end of its block (its case group,
+     its statement): a local `using`, typedef, class or enumeration (or a lambda's or a for
+     constexpr's type parameter) makes `(SizeType)-1` and `(uint32)(Unsigned)*p` casts, and a
+     local variable, structured binding, a lambda's parameter or init-capture or a handler's
+     parameter makes `(count) - 1` a subtraction, whatever names of the program are types: C++'s
+     reading (2026-11-30, Unreal Engine's IndexOf; spec language/parenthesised_local_name_before_an_operator).
   No `typename` or `template` disambiguators (as in the proposal).
 - **Types.** `bool`, `i8/i16/i32/i64`, `u8/u16/u32/u64`, `f32/f64`, `char` (UTF-8 code unit),
   pointers, references, arrays, `const`. The fixed-size names are what kpp code writes; each is

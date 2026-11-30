@@ -146,7 +146,11 @@ auto GlobalScope::Impl::scopeOfType(Type* type, Scope* context, const LocalStack
             const Ty* t = typeOfTypeDecl(l.decl, l, name.last(), TypeContext{context, locals, nullptr}, depth + 1);
             if (t && t->kind == TyKind::Class && t->decl && t->decl->ownScope && !types.isDependent(t))
               return t->decl->ownScope;
-            break;
+            // Arguments that pick no class yet (a template's parameters) or none of its specializations: the primary's scope,
+            // none when the primary is only declared, never the specialization the name's entry took (pick). Until 2026-11-30
+            // `struct Derived<T> : Info<T>`, Info's primary only declared, had the first partial specialization's members:
+            // `Derived<f64 (*)(i32)>::count` was Info<A*>'s, silently, the more specialized Info<R (*)(A)> being the one.
+            return (l.decl->flags & DF_Specialization) ? nullptr : l.scope;
           }
       return l.scope;
     }
@@ -195,7 +199,10 @@ auto GlobalScope::Impl::scopeOfEntry(const Entry& e, int depth) -> Scope*
     if (const std::vector<Entry>* entries = s->find(symbol))
     {
       Entry best = pick(*entries);
-      if (best.scope)
+      // (a class template's declaration names the primary: its definition's scope, never a specialization's, another class;
+      // until 2026-11-30 `Id<f32>::value` with Id's primary only declared was Id<i16>'s, silently, where C++ has Id<f32>
+      // incomplete)
+      if (best.scope && !(d->kind == NodeKind::ClassDecl && !(d->flags & DF_Specialization) && best.decl && (best.decl->flags & DF_Specialization)))
         return best.scope;
     }
   }
@@ -426,7 +433,8 @@ auto GlobalScope::Impl::isInstanceMember(const Decl* d) -> bool
   return d->kind == NodeKind::FunctionDecl || (d->kind == NodeKind::VariableDecl && !(d->flags & DF_Typedef));
 }
 
-auto GlobalScope::Impl::lookupInScope(Scope* s, uint32_t symbol, Lookup& out, int depth, bool withUsing, bool skipDependentBases) -> bool
+auto GlobalScope::Impl::lookupInScope(Scope* s, uint32_t symbol, Lookup& out, int depth, bool withUsing, bool skipDependentBases,
+                                      bool withTemplateParams) -> bool
 {
   if (depth > maxNestedLevels)
     return false;
@@ -450,13 +458,6 @@ auto GlobalScope::Impl::lookupInScope(Scope* s, uint32_t symbol, Lookup& out, in
   }
   if (s->kind == ScopeKind::Class)
   {
-    for (Decl* p : s->templateParams)
-      if (static_cast<TemplateParamDecl*>(p)->name == symbol)
-      {
-        out.decl = p;
-        out.found = Found::Dependent;
-        return true;
-      }
     // The injected class name: in a class, and in the classes derived from it, its own name
     // names it (`ToolTip::defaultLabelStyle` in a member of a class deriving agui::ToolTip).
     if (s->owner && s->owner->kind == NodeKind::ClassDecl && !(s->owner->flags & DF_Specialization))
@@ -493,7 +494,7 @@ auto GlobalScope::Impl::lookupInScope(Scope* s, uint32_t symbol, Lookup& out, in
         if (skipDependentBases && i < s->baseScopeDependent.size() && s->baseScopeDependent[i])
           continue; // (an unqualified name: never a dependent base's member, [temp.dep] 3)
         Lookup r;
-        if (!lookupInScope(b, symbol, r, depth + 1))
+        if (!lookupMember(b, symbol, r, depth + 1)) // (a base's template parameters are no members of it, nor of this class)
         {
           if (r.absent && !absentInBase.absent)
             absentInBase = r;
@@ -523,6 +524,17 @@ auto GlobalScope::Impl::lookupInScope(Scope* s, uint32_t symbol, Lookup& out, in
         return false;
       }
     }
+    // The class template's parameters, after its members and its bases': a member of a base that does not depend on them
+    // hides a parameter of its name ([temp.local] 9: `B b;` in `template<typename B> struct X : A` is A::B, where B was
+    // taken, silently). A lookup of a member (lookupMember) never finds them.
+    if (withTemplateParams)
+      for (Decl* p : s->templateParams)
+        if (static_cast<TemplateParamDecl*>(p)->name == symbol)
+        {
+          out.decl = p;
+          out.found = Found::Dependent;
+          return true;
+        }
   }
   else if (s->kind == ScopeKind::Namespace)
   {
@@ -697,14 +709,117 @@ auto GlobalScope::Impl::lookupUnqualified(uint32_t symbol, Scope* context, const
       }
     return out;
   }
+  // (qualifierOnly) A using-declaration of a scope's name stands for what it names ([namespace.udecl] 1): `using
+  // Low::Priority;`, then `Priority::Normal` is Low::Priority's, through a using-declaration of that one's name too. Its
+  // target is looked up once, where the using-declaration is, so only one that is the same in every instance: a
+  // namespace's member or one of a class that is no template, no specialization and in none (a dependent base's member is
+  // the instance's). Until 2026-11-30 nothing named a scope there: `Priority::Normal` was codegen's "an unresolved
+  // name", the checker silent (Unreal's `using LowLevelTasks::ETaskPriority;` in UE::Tasks).
+  auto sameEverywhere = [](const Scope* home)
+  {
+    if (!home)
+      return false;
+    if (home->kind == ScopeKind::Namespace)
+      return true;
+    for (const Decl* d = home->owner; d; d = d->parent)
+      if (!d->templateParams.empty() || (d->flags & DF_Specialization) ||
+          (d->kind == NodeKind::ClassDecl && !static_cast<const ClassDecl*>(d)->instanceParams.empty()))
+        return false;
+    return true;
+  };
+  auto usingScope = [&](const Decl* d, Lookup& l)
+  {
+    for (int hops = 0; d && d->kind == NodeKind::UsingNameDecl && !static_cast<const UsingNameDecl*>(d)->isEnum && hops < 8; ++hops)
+    {
+      Lookup target = usingTarget(static_cast<const UsingNameDecl*>(d), depth + 1);
+      if (target.found == Found::No || target.found == Found::Dependent || target.ambiguousWith || !sameEverywhere(target.foundIn))
+        return false;
+      if (namesScope(target.decl) && target.decl->kind != NodeKind::TemplateParamDecl)
+      {
+        l = target;
+        return true;
+      }
+      d = target.decl;
+    }
+    return false;
+  };
+  // A scope's entry of the name, or (qualifierOnly) the one of them that names a scope.
+  auto found = [&](Lookup& l)
+  {
+    if (!qualifierOnly || namesScope(l.decl) || usingScope(l.decl, l))
+      return true;
+    if (l.overloads)
+      for (const Entry& e : *l.overloads)
+      {
+        if (namesScope(e.decl))
+        {
+          l.decl = e.decl;
+          l.scope = e.scope ? e.scope : scopeOfEntry(e, depth + 1);
+          return true;
+        }
+        if (e.decl != l.decl && usingScope(e.decl, l))
+          return true;
+      }
+    l = Lookup{};
+    return false;
+  };
+  // A parameter of a class template around the name, which the locals hold (declContextFor, a function's walk): a member
+  // of the classes from the name's up to that template, or of their bases that do not depend on the parameters, hides
+  // it, the parameters' scope being outside the class's ([temp.local] 9: `Element element;` in `template<typename
+  // Element> struct Shadowed : Plain` is Plain::Element, where the parameter was taken, silently); so a parameter of an
+  // out-of-line member definition that stands for its class's (outOfLineParamClass). A function template's own
+  // parameters are inside its class, and no member hides them.
+  auto hiddenByMember = [&](const Decl* param, Lookup& member)
+  {
+    Scope* owner = nullptr;
+    for (Scope* s = context; s && !owner; s = s->parent)
+      if (std::find(s->templateParams.begin(), s->templateParams.end(), param) != s->templateParams.end())
+        owner = s; // (a class template's scope: no other holds parameters)
+    // A parameter of an out-of-line member definition that stands for its class's: hidden where the name is in that
+    // class, in the definition's parameters and body ([temp.local] 7: `B b;` in `template <typename B> usize A<B>::f()`
+    // is A's member B), not in its return type, which is written before the class's name and not in it.
+    if (!owner)
+      if (auto it = outOfLineParamClass.find(param); it != outOfLineParamClass.end())
+        for (Scope* s = context; s && !owner; s = s->parent)
+          if (s == it->second)
+            owner = s;
+    for (Scope* s = context; owner && s; s = s->parent)
+    {
+      Lookup l;
+      if (s->kind != ScopeKind::Namespace && lookupInScope(s, symbol, l, depth, true, true, false) && found(l))
+      {
+        member = l;
+        return true;
+      }
+      if (l.absent)
+      {
+        member = absentStop(l);
+        return true;
+      }
+      if (s == owner)
+        break;
+    }
+    return false;
+  };
   // The locals below `from` down to `to`, the innermost first.
   auto inLocals = [&](size_t from, size_t to)
   {
     for (size_t i = from; i-- > to;)
     {
       const LocalStack::Item& item = locals->items[i];
-      if (item.symbol != symbol || (qualifierOnly && !namesScope(item.decl)))
+      if (item.symbol != symbol)
         continue;
+      if (qualifierOnly && !namesScope(item.decl))
+      {
+        // (a block's using-declaration whose target is itself one: Walker::declareLocal pushes what it names, which may be
+        // another using-declaration's name)
+        if (Lookup target; usingScope(item.decl, target))
+        {
+          out = target;
+          return true;
+        }
+        continue;
+      }
       Decl* d = item.decl;
       if (d->kind == NodeKind::UsingNameDecl && !static_cast<UsingNameDecl*>(d)->isEnum)
       {
@@ -718,6 +833,8 @@ auto GlobalScope::Impl::lookupUnqualified(uint32_t symbol, Scope* context, const
         return true;
       }
       out = Lookup{}; // (nothing of a scope searched before)
+      if (d->kind == NodeKind::TemplateParamDecl && hiddenByMember(d, out))
+        return true;
       out.decl = d;
       out.found = d->kind == NodeKind::TemplateParamDecl ? Found::Dependent : Found::Local;
       if (d->ownScope)
@@ -739,22 +856,6 @@ auto GlobalScope::Impl::lookupUnqualified(uint32_t symbol, Scope* context, const
         frames = locals->classFrames.size();
   if (locals && inLocals(locals->items.size(), frames ? locals->classFrames[frames - 1].floor : 0))
     return out;
-  // A scope's entry of the name, or (qualifierOnly) the one of them that names a scope.
-  auto found = [&](Lookup& l)
-  {
-    if (!qualifierOnly || namesScope(l.decl))
-      return true;
-    if (l.overloads)
-      for (const Entry& e : *l.overloads)
-        if (namesScope(e.decl))
-        {
-          l.decl = e.decl;
-          l.scope = e.scope ? e.scope : scopeOfEntry(e, depth + 1);
-          return true;
-        }
-    l = Lookup{};
-    return false;
-  };
   // A function's `using namespace Helpers;` makes Helpers' names visible as if declared in the
   // nearest enclosing namespace: tried where the search first reaches a namespace.
   bool usingsTried = !locals;
@@ -912,7 +1013,7 @@ auto GlobalScope::Impl::lookupPastAlias(UsingAliasDecl* alias, uint32_t symbol, 
   {
     ensureBases(s, depth);
     for (Scope* b : s->baseScopes)
-      if (lookupInScope(b, symbol, out, depth + 1))
+      if (lookupMember(b, symbol, out, depth + 1))
         return out;
   }
   return lookupUnqualified(symbol, s->parent, nullptr, depth + 1);
@@ -1381,7 +1482,8 @@ static void decltypesIn(Node* n, std::vector<Type*>& out, int depth = 0, bool qu
   }
 }
 
-auto GlobalScope::Impl::matchPatterns(ClassDecl* c, Decl* primary, const std::vector<const Ty*>& args, std::vector<const Ty*>& deduced, int depth) -> bool
+auto GlobalScope::Impl::matchPatterns(ClassDecl* c, Decl* primary, const std::vector<const Ty*>& args, std::vector<const Ty*>& deduced, int depth,
+                                       const Subst* enclosing) -> bool
 {
   const NamePart& part = c->name.last();
   size_t written = part.templateArgs.size();
@@ -1398,7 +1500,9 @@ auto GlobalScope::Impl::matchPatterns(ClassDecl* c, Decl* primary, const std::ve
   bool defaultsLater = !expansion && args.size() > n;
   if (expansion ? args.size() < n - 1 : args.size() != n && !defaultsLater)
     return false;
-  Subst s;
+  // (A member template's specialization may name the enclosing class's parameters, `Pick<T, R>` in Outer<R>: they are the
+  // enclosing instance's arguments, as if deduced already, so that Outer<i32>::Pick<f64, f64> is no Pick<T, R>.)
+  Subst s = enclosing ? *enclosing : Subst{};
   std::vector<size_t> deferred; // (patterns compared once every parameter is deduced)
   for (size_t i = 0; i < n; ++i)
   {
@@ -1518,7 +1622,7 @@ auto GlobalScope::Impl::matchPatterns(ClassDecl* c, Decl* primary, const std::ve
         return false;
       full.push_back(t);
     }
-    appendDefaultPatterns(primary, full, depth);
+    appendDefaultPatterns(primary, full, depth, enclosing);
     if (full.size() != args.size())
       return false;
     for (size_t i = n; i < args.size(); ++i)
@@ -1620,10 +1724,40 @@ auto GlobalScope::Impl::argsDependent(const std::vector<const Ty*>& args) -> boo
   return false;
 }
 
+auto GlobalScope::Impl::argsUndecided(const std::vector<const Ty*>& args) -> bool
+{
+  bool unknown = false;
+  for (const Ty* a : args)
+    if (!a || !a->isKnown())
+      unknown = true;
+    else if (types.isDependent(a))
+      return false; // (a generic mention, checked as the primary's)
+  return unknown;
+}
+
+auto GlobalScope::Impl::undecidedClass(const Lookup& l, const NamePart& part, const TypeContext& ctx, int depth) -> const Ty*
+{
+  Decl* primary = l.overloads ? primaryOf(*l.overloads) : l.decl;
+  if (!part.hasTemplateArgs || !primary || primary->kind != NodeKind::ClassDecl || !(primary->attributes & ATTR_Specialized))
+    return nullptr;
+  std::vector<const Ty*> args;
+  for (size_t i = 0; i < part.templateArgs.size(); ++i)
+  {
+    const Ty* a = templateArgument(part.templateArgs[i], parameterFor(primary, i), ctx, depth + 1);
+    args.push_back(a ? a : types.unknown());
+  }
+  return argsUndecided(args) ? types.classType(primary, Span<const Ty*>{args.data(), uint32_t(args.size())}) : nullptr;
+}
+
 auto GlobalScope::Impl::matchSpecialization(const Lookup& l, const std::vector<const Ty*>& written, int depth, std::vector<ClassDecl*>* tied,
                                              const Subst* enclosing) -> const Ty*
 {
-  if (!l.overloads || written.empty() || depth > 24)
+  // (No arguments written is a list too: `Helper<>` of a `template<typename... Ts>` is the explicit specialization
+  // `template<> class Helper<>`, as the empty pack of `Helper<Rest...>` is. Until 2026-11-30 an empty list matched
+  // nothing: such a name was the primary's instance, its members the first specialization's when the primary is only
+  // declared, silently (`Helper<>::id` was `Helper<T, Rest...>`'s 1, not 0), and a base `Chain<Tail...>` of an empty
+  // Tail was laid out as the primary, `sizeof(Chain<int>)` 40 for clang's 4.)
+  if (!l.overloads || depth > 24)
     return nullptr;
   std::vector<const Ty*> args;
   for (const Ty* a : written)
@@ -1635,6 +1769,12 @@ auto GlobalScope::Impl::matchSpecialization(const Lookup& l, const std::vector<c
     else
       args.push_back(a);
   }
+  // (A member template's enclosing instance still a template's own: matched once it is known, as a pattern may name its
+  // parameters, `Impl<R, false>` in Outer<R>, and pick another specialization then.)
+  if (enclosing)
+    for (const Subst::Pair& q : enclosing->pairs)
+      if (!q.type || !q.type->isKnown() || types.isDependent(q.type))
+        return nullptr;
   Decl* primary = primaryOf(*l.overloads);
   // `Table<char*>::kind` names the arguments it writes; the instance has the defaults too.
   appendDefaultPatterns(primary, args, depth, enclosing);
@@ -1645,13 +1785,23 @@ auto GlobalScope::Impl::matchSpecialization(const Lookup& l, const std::vector<c
   // `TIsUECoreVariant<T, TC, enable_if<TIsUECoreVariant<T>::Value && ...>::type>`): that class is incomplete
   // while it is matched, which C++ takes as a substitution failure. Matched again within, it recursed to
   // the nesting limit each time: 28 million matches in 4 minutes of checking the converted Core, which
-  // now takes 5 s. Asked again for while it is matched, the arguments pick the primary template.
-  static thread_local std::vector<std::vector<const void*>> beingMatched;
+  // now takes 5 s. Asked again for while it is matched, the arguments pick the primary template, there: a cached
+  // computation inside the match keeps nothing it computed (cycleCutAt), as a later asker's match picks the specialisation.
+  struct BeingMatched
+  {
+    std::vector<const void*> key;
+    int level;
+  };
+  static thread_local std::vector<BeingMatched> beingMatched;
   std::vector<const void*> matchKey{primary};
   matchKey.insert(matchKey.end(), args.begin(), args.end());
-  if (std::find(beingMatched.begin(), beingMatched.end(), matchKey) != beingMatched.end())
-    return nullptr;
-  beingMatched.push_back(std::move(matchKey));
+  for (const BeingMatched& m : beingMatched)
+    if (m.key == matchKey)
+    {
+      cycleCutAt = std::min(cycleCutAt, m.level);
+      return nullptr;
+    }
+  beingMatched.push_back({std::move(matchKey), cachedLevels});
   struct Done
   {
     ~Done() { beingMatched.pop_back(); }
@@ -1688,13 +1838,13 @@ auto GlobalScope::Impl::matchSpecialization(const Lookup& l, const std::vector<c
       continue;
     }
     Candidate m{c, {}};
-    if (!matchPatterns(c, primary, args, m.deduced, depth))
+    if (!matchPatterns(c, primary, args, m.deduced, depth, enclosing))
       continue;
     // Its constrained template parameters' constraints, for the deduced arguments ([temp.spec.partial.match]
     // 2: a partial specialisation whose constraints are not satisfied does not match; until 2026-11-06
     // they were never checked: `template<Floating T> struct Traits<T>` matched an int and a class).
     bool satisfied = true;
-    Subst own;
+    Subst own = enclosing ? *enclosing : Subst{};
     for (size_t i = 0; i < c->templateParams.size() && i < m.deduced.size(); ++i)
       own.pairs.push_back({c->templateParams[i], m.deduced[i]});
     for (Decl* tp : c->templateParams)
@@ -1709,7 +1859,7 @@ auto GlobalScope::Impl::matchSpecialization(const Lookup& l, const std::vector<c
         const Ty* t = own.find(tp);
         if (t && t->isKnown() && !types.isDependent(t) && !mentionsUnknown(t))
         {
-          reportCheckerError(c->file, tp->token, "the constraint on " + std::string(symbols.name(static_cast<TemplateParamDecl*>(tp)->name)) +
+          reportCheckerError(c->file, tp->token, "the constraint on " + debugName(static_cast<TemplateParamDecl*>(tp)->name) +
                                                      " of a partial specialization cannot be evaluated for " + types.toString(t, &symbols));
           satisfied = false;
         }
@@ -1778,6 +1928,19 @@ auto GlobalScope::Impl::matchSpecialization(const Lookup& l, const std::vector<c
         tied->push_back(partials[i].decl);
     }
   Candidate& m = partials[best];
+  // A member template's specialization: the enclosing instance's arguments, then its own (ClassDecl::instanceParams).
+  if (size_t outer = enclosingParamCount(m.decl))
+  {
+    Span<Decl*> params = effectiveParams(m.decl);
+    std::vector<const Ty*> all;
+    for (size_t i = 0; i < outer && i < params.size(); ++i)
+    {
+      const Ty* a = enclosing ? enclosing->find(params[i]) : nullptr;
+      all.push_back(a ? a : types.param(params[i]));
+    }
+    all.insert(all.end(), m.deduced.begin(), m.deduced.end());
+    return types.classType(m.decl, Span<const Ty*>{all.data(), uint32_t(all.size())});
+  }
   return types.classType(m.decl, Span<const Ty*>{m.deduced.data(), uint32_t(m.deduced.size())});
 }
 
@@ -1797,7 +1960,7 @@ auto GlobalScope::Impl::lookupInScopeOrPrivate(Scope* s, Scope* context, uint32_
   if (s == &root || s->library)
     if (Scope* own = privateScopeFor(context, locals); own && own->parent == s && lookupInScope(own, symbol, out, depth, false))
       return true;
-  return lookupInScope(s, symbol, out, depth);
+  return lookupMember(s, symbol, out, depth); // (`X::name`: a member of X, never X's template parameter of that name)
 }
 
 auto GlobalScope::Impl::reportSpecializationsOfNothing() -> void
@@ -1964,12 +2127,31 @@ auto GlobalScope::Impl::lookupWritten(const QualifiedName& name, Scope* context,
           if (primary->kind == NodeKind::ClassDecl)
             normalizeValueArgs(primary->templateParams, args, primary, depth + 1);
         }
-      Subst outer = currentTy && currentTy->kind == TyKind::Class ? substFor(currentTy) : Subst{}; // (Wrapper<int>::Pick3<int>: T is int)
+      // A member template's enclosing instance (Wrapper<int>::Pick3<int>: T is int; a base's, for a member template of a base),
+      // or in the enclosing template's own code the instance it is checked for: `Pick<f64, f64>::kind` in a member of Outer<R>,
+      // with `template<typename T> struct Pick<T, R>` beside the primary, is the primary's for Outer<i32>. Until 2026-11-30 its
+      // specializations were matched by their own arguments alone, R deduced as any parameter, so that it was the
+      // specialization's, silently, in both places.
+      Subst outer;
+      if (size_t n = primary ? enclosingParamCount(primary) : 0)
+      {
+        Subst from = currentTy && currentTy->kind == TyKind::Class ? memberSubst(currentTy, step.foundIn, depth) : baseSubstForUnqualified(step, own, depth);
+        Span<Decl*> params = effectiveParams(primary);
+        for (size_t i = 0; i < n && i < params.size(); ++i)
+        {
+          const Ty* a = from.find(params[i]);
+          if (!a && !currentTy && subst)
+            a = subst->find(params[i]);
+          outer.pairs.push_back({params[i], a ? a : types.param(params[i])});
+        }
+      }
       if (const Ty* spec = matchSpecialization(entries, args, depth, nullptr, outer.empty() ? nullptr : &outer))
       {
         step.decl = spec->decl;
         step.scope = spec->decl->ownScope;
       }
+      else if (primary && (primary->attributes & ATTR_Specialized) && argsUndecided(args))
+        return {}; // (an argument the checker could not work out: which class it names is not known, never the primary's)
       else if ((step.decl->flags & DF_Specialization) && !argsDependent(args))
       {
         // The name picked a specialisation for its scope, the primary template having no

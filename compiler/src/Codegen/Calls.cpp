@@ -1050,8 +1050,12 @@ auto codegen::Emitter::callFunction(FunctionDecl* f, const TemplateArgs& args, c
   if (global.isExternC(f))
     if (std::optional<Value> v = atomicBuiltin(f, callArgs, at))
       return *v;
+  // (in a class template's instance, the instance: a base its arguments choose, `class Derived : public P::Extras`, may
+  // have its protected constructor called; until 2026-11-30 refused, the scopes not linking such a base: Unreal's
+  // TMulticastDelegateRegistration, spec classes/protected_constructor_of_a_base_its_arguments_choose)
   if (f->flags & DF_Constructor) // (access: the checker does not choose constructors)
-    if (std::string denied = global.checkConstructorAccess(f, implicitConstructionOf ? implicitConstructionOf : typingContext(), implicitConstructionOf ? implicitConstructionOf : at);
+    if (std::string denied = global.checkConstructorAccess(f, implicitConstructionOf ? implicitConstructionOf : typingContext(), implicitConstructionOf ? implicitConstructionOf : at,
+                                                           implicitConstructionOf ? implicitConstructionTy : currentClassTy);
         !denied.empty())
       error(at, denied); // (at the construction: an implicit one's names the class whose constructor it is)
   if (f->flags & DF_Default)
@@ -1509,24 +1513,28 @@ auto codegen::Emitter::arraysEqual(const std::string& a, const std::string& b, c
 
 auto codegen::Emitter::comparedAt(P op, const std::string& a, const std::string& b, const Ty* t, Node* at) -> Value
 {
+  return comparedAt(op, a, t, b, t, true, at);
+}
+
+auto codegen::Emitter::comparedAt(P op, const std::string& a, const Ty* ta, const std::string& b, const Ty* tb, bool asConst, Node* at) -> Value
+{
   VariableDecl& va = comparedVariables.emplace_back();
   VariableDecl& vb = comparedVariables.emplace_back();
   NameExpr& na = comparedNames.emplace_back();
   NameExpr& nb = comparedNames.emplace_back();
   BinaryExpr& cmp = comparisons.emplace_back();
-  const Ty* operand = types.lref(types.qualified(t, true, false));
   for (VariableDecl* v : {&va, &vb})
   {
     v->kind = NodeKind::VariableDecl;
     v->token = at ? at->token : 0;
     v->file = currentFile;
   }
-  for (auto [n, v] : {std::pair{&na, &va}, std::pair{&nb, &vb}})
+  for (auto [n, v, t] : {std::tuple{&na, &va, ta}, std::tuple{&nb, &vb, tb}})
   {
     n->kind = NodeKind::NameExpr;
     n->token = at ? at->token : 0;
     n->resolved = v;
-    n->ty = operand;
+    n->ty = types.lref(asConst ? types.qualified(t, true, false) : t);
   }
   cmp.kind = NodeKind::BinaryExpr;
   cmp.token = at ? at->token : 0;
@@ -1535,8 +1543,8 @@ auto codegen::Emitter::comparedAt(P op, const std::string& a, const std::string&
   cmp.op = uint32_t(op);
   cmp.isKeyword = false;
   cmp.ty = op == P::Spaceship ? orderingType() : types.boolType();
-  locals[&va] = Local{a, t, false};
-  locals[&vb] = Local{b, t, false};
+  locals[&va] = Local{a, ta, false};
+  locals[&vb] = Local{b, tb, false};
   struct Forget
   {
     ~Forget()

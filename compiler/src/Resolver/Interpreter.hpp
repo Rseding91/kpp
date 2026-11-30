@@ -188,12 +188,12 @@
   // body: cleared with the evaluation, as a compile server's next build may put another body at the
   // same address.
   static std::unordered_map<const Stmt*, VariableDecl*>& constNamedReturns();
-  // The class layouts an evaluation computed (constSizeOf, constAlignOf), by type: a class nested in others' layouts
+  // The class and closure layouts an evaluation computed (byteLayoutOf), by type: a class nested in others' layouts
   // was computed again for each sizeof and alignof of each class around it, three to four times the work with each
   // level of nesting (spec templates/size_of_classes_nested_through_their_sizes_is_computed_once). Begin and end with
-  // the evaluation, as a compile server's next build may put another type at the same address.
-  static std::unordered_map<const Ty*, int64_t>& constClassSizes();
-  static std::unordered_map<const Ty*, int64_t>& constClassAligns();
+  // the evaluation, as a compile server's next build may put another type at the same address; outside one, with the
+  // outermost sizeof, alignof or offsetof (ByteLayoutScope).
+  static std::unordered_map<const Ty*, std::shared_ptr<const ByteLayout>>& byteLayouts();
   template<class Evaluate>
   std::optional<ConstValue> constOutermost(Evaluate&& evaluate, int depth)
   {
@@ -209,8 +209,7 @@
     constAllocations().clear();
     constGlobalValues().clear();
     constNamedReturns().clear();
-    constClassSizes().clear();
-    constClassAligns().clear();
+    byteLayouts().clear();
     constFailedAt() = ConstWhere{};
     std::optional<ConstValue> v;
     {
@@ -232,8 +231,7 @@
     constHeap().clear();
     constAllocations().clear();
     constGlobalValues().clear();
-    constClassSizes().clear();
-    constClassAligns().clear();
+    byteLayouts().clear();
     if (v)
       if (const ConstStorage* escaped = constHeldStorage(*v))
       {
@@ -520,6 +518,8 @@
   void constFitBitFields(const ConstClassLayout& layout, std::vector<ConstValue>& parts);
   std::mutex constLayoutsMutex;
   std::unordered_map<const Ty*, std::shared_ptr<ConstClassLayout>> constLayouts;
+  // Layouts computed through a cut from outside (CachedEvaluation::cutFromOutside): their asker's, kept alive, kept by no type.
+  std::vector<std::shared_ptr<ConstClassLayout>> uncachedConstLayouts;
   const ConstClassLayout* constLayoutOf(const Ty* t, int depth);
 
   // The parts to follow from an object of class t to its data member field (through the bases it
@@ -761,11 +761,15 @@
 
   // A function as a value (`&twice`, `thrice` where a pointer is wanted): its address; a member
   // function that is not static named through its class (`&Calc::mul`) is a pointer to member.
-  std::optional<ConstValue> constFunctionAddress(FunctionDecl* f, const QualifiedName& name, const TypeContext& ctx, int depth);
+  // want: the function type a pointer to it is wanted of, when known: a function template named with some of its
+  // arguments (or none) takes the others deduced from want's parameters, as the walk's bindTemplateAddress does, and is
+  // that type's instance or none ([temp.deduct.funcaddr], [over.over]).
+  std::optional<ConstValue> constFunctionAddress(FunctionDecl* f, const QualifiedName& name, const TypeContext& ctx, int depth, const Ty* want = nullptr);
 
   // `&x`: the address of what x designates (a variable of static storage, a part of one), of a
   // function, or a pointer to a member (`&Point::y`); nullopt for the address of a local of the run.
-  std::optional<ConstValue> constAddressOf(Expr* operand, const TypeContext& ctx, int depth);
+  // want: a function's, as constFunctionAddress's.
+  std::optional<ConstValue> constAddressOf(Expr* operand, const TypeContext& ctx, int depth, const Ty* want = nullptr);
 
   // An Address moved by n elements along the array it points into (`second - 1`); nullopt outside
   // the array, one past its end allowed.

@@ -479,6 +479,11 @@
     // int*>::v()`, `S<A, B>::Inner::f`): its partial specializations' tie, as checkSpecializationTie
     // checks a type name. A call's callee reached none: it was taken silently, the first declared.
     void checkQualifierTies(const QualifiedName& name, uint32_t token);
+    // `CallTraits<Owner>::Param` whose alias is `typename ParamHelper<T, ByValue>::Param` with ByValue no constant the
+    // checker could evaluate: which of ParamHelper's classes has the member is not known (convertType's dependent member of
+    // the primary), an error where the name is written, naming the argument (the alias's own walk, in the class template,
+    // has no T; the code generator says the same where it needs such a type).
+    void checkUndecidedMember(NamedType* t, const Lookup& l);
 
     // Converts a type written in the current context.
     const Ty* typeOf(Type* t) { return impl.convertType(t, ctx(), 0); }
@@ -565,6 +570,12 @@
     // Behavior): the class template's scope links no such base, so the name is looked up as a
     // member of the qualifier's type, through its instantiated bases.
     Lookup memberOfQualifierInstance(NameExpr* e);
+    // `L::operator()` of a lambda's closure type L (`decltype(&T::operator())` with T a lambda's type, Unreal's
+    // TCallableInfo): the call operator, the one member a closure has (impl.closureCall), of the type a member function's
+    // name has, `R(A...) const` (not const for a mutable lambda); a generic lambda's, a template, names no one function.
+    // Until 2026-11-30 the name had no type, so a trait's partial specializations of member function pointers saw none,
+    // silently. Null when the name is no closure's call operator.
+    const Ty* closureCallNamed(NameExpr* e);
 
     // --- member access through the object's type ---
 
@@ -598,6 +609,12 @@
     // with the arguments of the base instances the using-declarations reach in baseArgs; null when
     // l has no such mix.
     std::shared_ptr<std::vector<Entry>> withUsingOverloads(const Lookup& l, const Ty* t, Scope* cls, Subst& baseArgs);
+
+    // The class a using-declaration `using Q::name;` of a class template names Q as in owner, the instance whose class
+    // declares it: Q under owner's arguments where they decide it (an alias `using Super = Handler<Mode>;`, a template-id
+    // `Handler<Mode>`), an explicit or partial specialization they choose too; null where Q depends on none of them
+    // (a lookup without them finds the same class) or is no known class.
+    const Ty* usingQualifierIn(const UsingNameDecl* u, const Ty* owner);
 
     MemberResult memberOf(const Ty* objectTy, uint32_t symbol, const QualifiedName* name, uint32_t token, bool countMissing = true);
 
@@ -681,7 +698,10 @@
     // `f(forward<Args>(args)...)` under an instantiation with an empty Args: no argument at all.
     bool isEmptyExpansion(Expr* a);
 
-    std::vector<const Ty*> argTypesOf(const Span<Expr*>& args);
+    // The types of the arguments args gives, an expansion of a known pack (`a...`) one per element and an empty one none.
+    // from, when given, gets the argument each came from (an expansion for each of its elements), and null for an
+    // expansion whose pack is not known yet, whose elements are not known either.
+    std::vector<const Ty*> argTypesOf(const Span<Expr*>& args, std::vector<Expr*>* from = nullptr);
 
     // The argument list of the call being typed and the types this walk gave its expressions, which
     // argTypesOf uses for it instead of the types on the AST nodes: the AST is shared, and another
@@ -745,6 +765,7 @@
     // Whether d is the only function of its name there (overloads: the entries found with it)
     // and no template.
     bool onlyPlainCandidate(Decl* d, const std::vector<Entry>* overloads);
+    bool leftToInstances(Decl* d, const std::vector<Entry>* overloads, const std::vector<const Ty*>& argTypes);
 
     // Whether e, walked (under parentheses and a `&`), names a function template without template
     // arguments, or several functions: with no target type to choose one by, C++ has no expression
@@ -1252,6 +1273,9 @@
 
     const Ty* typeOfBinaryOperator(BinaryExpr* b, OperatorCall& call, FunctionDecl*& callee, bool& member);
 
+    // `o.*p`, `q->*p` of a pointer to a member: the member, an lvalue. A member function's only as a call's callee.
+    const Ty* memberPointerAccess(BinaryExpr* b, const Ty* pointer);
+
     // `forward<Args>(args)...` under an instantiation: the pattern typed once per element with the
     // packs bound to that element, as C++ instantiates an expansion; its type the pack of the
     // results (Args = (int, String&): (int&&, String&)). Null when the pattern names no pack
@@ -1341,8 +1365,9 @@
 
     void pushTemplateParams(Span<Decl*> params);
 
-    // Scope in which the body of a (possibly out-of-line) member is resolved.
-    Scope* semanticScopeFor(const QualifiedName& name);
+    // Scope in which the body of a (possibly out-of-line) member d, named name, is resolved: an out-of-line member of a
+    // specialisation, full or partial, is in the specialisation's (specializationMembers).
+    Scope* semanticScopeFor(const Decl* d, const QualifiedName& name);
 
     // A probe of a requires-expression under arguments walks the template's own nodes, which other
     // walks share: nothing it finds is cached on them. (An instance's walk has its own copy.)
@@ -1614,7 +1639,7 @@
         w.locals.push(static_cast<TemplateParamDecl*>(tp)->name, tp);
     w.scope = lexicalScopeOf(f);
     if (f->name.parts.size() > 1)
-      w.scope = w.semanticScopeFor(f->name);
+      w.scope = w.semanticScopeFor(f, f->name);
     return w.instantiateFunction(f, subst, true);
   }
 
@@ -1660,7 +1685,7 @@
         w.locals.push(static_cast<TemplateParamDecl*>(tp)->name, tp);
     w.scope = lexicalScopeOf(def);
     if (def->name.parts.size() > 1)
-      w.scope = w.semanticScopeFor(def->name);
+      w.scope = w.semanticScopeFor(def, def->name);
     InstanceRecord* record = nullptr;
     w.instantiateFunction(def, own, true, classSubst.empty() ? nullptr : &classSubst, nullptr, &record);
     if (!record || record->state.load(std::memory_order_acquire) != 2 || !record->body)
@@ -1685,7 +1710,7 @@
     {
       ResolveStats scratch;
       if (v->file && v->file->tokens)
-        scope = Walker(*this, scratch, *v->file->tokens, v->file->text).semanticScopeFor(v->name);
+        scope = Walker(*this, scratch, *v->file->tokens, v->file->text).semanticScopeFor(v, v->name);
     }
     return constWalkedCopy(v, v->init, v->file, scope, v, subst);
   }

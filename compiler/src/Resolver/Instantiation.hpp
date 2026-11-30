@@ -45,8 +45,9 @@
 
   // The instantiation of the base class whose scope is `in` that class type t (scope cls)
   // derives from (`Prototype<ItemID>` for ItemPrototype and Prototype's scope), t itself when in
-  // is cls; null when in is no base of it.
-  const Ty* instantiationOfBase(const Ty* t, Scope* cls, Scope* in, int depth);
+  // is cls; null when in is no base of it. unqualified: through the bases an unqualified name's
+  // lookup in cls searches, none that depends on cls's template parameters.
+  const Ty* instantiationOfBase(const Ty* t, Scope* cls, Scope* in, int depth, bool unqualified = false);
 
   // l, the lookup of symbol in the scope of class type t (t's arguments known), made right for
   // t's bases as its arguments pick them: a member found in a base class template's primary
@@ -61,10 +62,10 @@
   // none does.
   bool lookupInBaseInstances(const Ty* t, Scope* cls, uint32_t symbol, Lookup& out, int depth);
 
-  // Every instantiation of the base class whose scope is `in` that class type t (scope cls) is or
-  // derives from, directly or not, each once: Holder<2, int>, Holder<1, double> and Holder<0,
-  // String> of a tuple built from such bases.
-  void instantiationsOfBase(const Ty* t, Scope* cls, Scope* in, int depth, std::vector<const Ty*>& out);
+  // Every instance of the class template primary, or of one of its specializations, that class type t (scope cls) is
+  // or derives from, directly or not, each once: Holder<2, int>, Holder<1, double> and Holder<0, String> of a tuple
+  // built from such bases, the first an instance of `template<typename T> struct Holder<2, T>` maybe.
+  void instantiationsOfBase(const Ty* t, Scope* cls, Decl* primary, int depth, std::vector<const Ty*>& out);
 
   // The class whose own non-static data members `auto [a, b] = e` binds for class type t: t, or
   // the one base (direct or not) that declares them when t declares none, as C++ has it (Vector2D's
@@ -74,6 +75,25 @@
   // The classes a base written as b names under ctx: itself, or each element of the pack a base
   // like `Ts...` expands to (`struct Overload : Ts...` with Ts = (F, G) has the bases F and G).
   std::vector<const Ty*> baseInstances(Type* b, const TypeContext& ctx, int depth);
+  // The direct bases of class type t, whose class's scope is cls, under t's arguments (baseInstances of each written
+  // base, in order): for a t whose arguments are known, computed once per (t, cls) as a cached answer is
+  // (CachedEvaluation: as if asked from the top, kept only when nothing tripped or was cut from outside, what it read
+  // replayed to each asker), and not while a static_assert is checked (exactLayoutOnly). Deduction against a class
+  // template's pattern walks the argument's bases for every candidate (instantiationsOfBase): converting each base anew
+  // was four fifths of the front end's samples converting Unreal's Core (2026-11-30).
+  std::vector<const Ty*> directBaseInstances(const Ty* t, Scope* cls, int depth);
+  struct DirectBases
+  {
+    std::vector<const Ty*> bases;
+    std::vector<CollectedUse> uses;
+    Nesting needed;
+  };
+  struct DirectBasesShard
+  {
+    std::shared_mutex mutex;
+    std::map<std::pair<const Ty*, const Scope*>, DirectBases> answers;
+  };
+  DirectBasesShard directBasesShards[64];
 
   // A constant argument has its parameter's type, read with the arguments before it (`template<
   // class T, T V>`: V's type is the first argument), so that `Constant<bool, true>` and
@@ -90,11 +110,25 @@
   // IDTypeParameter;` in the base Prototype<ItemID>), else t's own.
   Subst memberSubst(const Ty* t, Scope* foundIn, int depth);
 
-  // A name written unqualified inside a class and found in the scope of one of its base classes
-  // (`const_iterator(*this)` in a member of ParticleSurface : InfiniteRectangle<ParticleChunk*>,
-  // the iterator a nested class of the base template): that base's substitution, so the name has
-  // its arguments; empty when the name was found elsewhere or the base is no template.
+  // A name written unqualified inside a class, or a class nested in it, and found in the scope of
+  // one of the class's base classes (`const_iterator(*this)` in a member of ParticleSurface :
+  // InfiniteRectangle<ParticleChunk*>, the iterator a nested class of the base template): that
+  // base's substitution, so the name has its arguments; empty when the name was found elsewhere or
+  // the base is no template.
   Subst baseSubstForUnqualified(const Lookup& l, const TypeContext& ctx, int depth);
+
+  // The instance of class scope `in` that a class around `scope` derives from: the innermost class
+  // around it whose bases reach `in`, as an unqualified name's lookup goes out through the classes
+  // around the code (`Internal::find(b)` in a class nested in Binned : Common<Binned, 3> is
+  // Common<Binned, 3>'s), through no base that depends on its template's parameters, and the one a
+  // class's using-declaration of the name (symbol) names. Null when `in` is a class around `scope`
+  // itself or none derives from it; own: the substitution of the code's instance, which the classes'
+  // own types take.
+  const Ty* baseInstanceAround(Scope* in, Scope* scope, const Subst* own, uint32_t symbol, int depth);
+  // cls's using-declaration of symbol (`using typename TBase<T>::Nested;`), if it has one.
+  UsingNameDecl* usingDeclarationOf(Scope* cls, uint32_t symbol);
+  // The class u's qualifier names (`TBase<T>`) in cls's instance self (`TBase<f64>` in TDerived<f64>).
+  const Ty* usingQualifierOf(UsingNameDecl* u, const Ty* self, Scope* cls, int depth);
 
   // For `Vector<int>::iterator`: the substitution of the instantiation the qualifier names
   // (its innermost part with template arguments), or of the base the member was found in
@@ -109,6 +143,10 @@
   const Ty* functionArgument(const Lookup& l, Decl* param, int depth);
 
   const Ty* templateArgument(Node* arg, Decl* param, const TypeContext& ctx, int depth);
+  // `ParamTypeHelper<T, PassByValue>` with PassByValue no constant the checker could evaluate: the template's primary with
+  // the arguments written there, standing for whichever of its classes they pick, which is not known (in a dependent
+  // member, for the code generator's error to name; never looked into). Null when the arguments decide the class.
+  const Ty* undecidedClass(const Lookup& l, const NamePart& part, const TypeContext& ctx, int depth);
   // An alias template bound to a template template parameter (a class type whose declaration is the alias, its arguments
   // those of the class templates the alias is declared in) applied to written arguments: the alias's type with them.
   const Ty* applyAliasTemplate(const Ty* bound, const std::vector<const Ty*>& written, int depth);
