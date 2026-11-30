@@ -1132,6 +1132,13 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
         if (auto local = locals.find(named); local != locals.end() && local->second.ty && local->second.ty->isKnown())
           return {std::to_string(sizeOf(types.stripRef(local->second.ty), e)), types.sizeType()};
       auto v = evalConst(e);
+      // `sizeof(n)` of a local whose type its initializer decides (`auto n = ...`) in a template's instance: the
+      // parenthesized name is read as a type, which the instance's own type for the local is not (the declaration's is
+      // the generic walk's), so no constant answered and code generation said "this sizeof" (Unreal's TArray::Append,
+      // `sizeof(InCount)` of `auto InCount = GetNum(Source)`). The local as this function has it, as `sizeof n` is.
+      if (!v && named && named->kind == NodeKind::VariableDecl && s->sizeofKind != Kw::alignof_)
+        if (auto local = locals.find(named); local != locals.end() && local->second.ty && local->second.ty->isKnown())
+          return {std::to_string(sizeOf(types.stripRef(local->second.ty), e)), types.sizeType()};
       if (!v)
         unsupported(e, "this sizeof");
       return {std::to_string(*v), types.sizeType()};
