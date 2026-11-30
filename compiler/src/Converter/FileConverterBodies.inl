@@ -1069,6 +1069,8 @@
           stdToString(call);
           if (!rewritePrintfCall(call))
             narrowFormatArguments(call);
+          rewriteFmtCall(call, owner);
+          noteMacroArguments(call, owner);
           if (variants && call->callee->kind == NodeKind::NameExpr)
             if (auto v = variants->byDecl.find(static_cast<NameExpr*>(call->callee)->resolved); v != variants->byDecl.end())
               variantConstruction(variants->all[v->second], call->callee->token, call->args);

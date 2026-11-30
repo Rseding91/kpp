@@ -1023,6 +1023,7 @@
 
 #include "FileConverterPreprocessorLines.inl"
 #include "FileConverterTokens.inl"
+#include "FileConverterFmt.inl"
 #include "FileConverterDeclarations.inl"
 #include "FileConverterBodies.inl"
 #include "FileConverterC.inl"
@@ -1079,7 +1080,8 @@
                 args.push_back(applyEdits(edits, b, e, true));
                 spellings.push_back(std::string(text.substr(b, e - b)));
               }
-              std::string expansion = rewritePrintfText(expandMacro(*use.macro, args, use.begin, &spellings));
+              noteFmtMacroArguments(use.args, args);
+              std::string expansion = rewriteFmtText(rewritePrintfText(expandMacro(*use.macro, args, use.begin, &spellings)));
               // A statement macro in the do/while form, used as a statement (`blueprintAssert(x);`):
               // its body without the wrapper, which only made the use one statement. The use's `;`
               // goes with it; a body of several statements keeps braces, and so does one before an
@@ -1141,8 +1143,9 @@
           bool endsCase = false, takesSemicolon = false;
           size_t next = text.find_first_not_of(" \t\r\n", use.end);
           bool semicolonAfter = next != std::string_view::npos && text[next] == ';';
-          std::string expansion = dropTrailingBreaksInExpansion(rewritePrintfText(expandArguments(*use.replacement, args, spellings)), labelAfterUse(use.end),
-                                                                semicolonAfter, &endsCase, &takesSemicolon);
+          noteFmtMacroArguments(use.args, args);
+          std::string expansion = dropTrailingBreaksInExpansion(rewriteFmtText(rewritePrintfText(expandArguments(*use.replacement, args, spellings))),
+                                                                labelAfterUse(use.end), semicolonAfter, &endsCase, &takesSemicolon);
           if (endsCase)
             withdrawFallthrough(use.begin);
           edits.push_back({use.begin, (takesSemicolon ? uint32_t(next + 1) : use.end) - use.begin, expansion});

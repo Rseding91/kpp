@@ -2612,6 +2612,34 @@ As converted (thread C, 2026-11-02):
   c)`, StringUtil's `sprintf(s, "%.14g", value)` and PerformanceLogger's 2 `snprintf(buffer, N,
   format, ...)` of a run-time format.
 
+As converted, {fmt} (2026-11-30, for OpenTTD; kovarex chose pieces over porting {fmt} that day):
+- A `fmt::format` call with a literal format, or `FMT_STRING(literal)`, is `toString(pieces)`, a
+  `fmt::print` statement `print(pieces)` (its `FILE*` first where it names one): the format's text
+  between its fields as literals (`{{` and `}}` one brace), each field its argument as the piece that
+  writes it. `{}` and `{N}` read the arguments; an argument read twice is written twice only where its
+  text is a name, a member, a literal or a cast, and a field's `{}` width or precision is the argument
+  after the value, as {fmt}'s. `{:x}` `{:X}` `{:o}` are `hex`, `hexUpper` and `octal`, `{:08X}`
+  `hexUpper(x, 8)`, `{:#x}` `"0x", hex(x)`; `{:02}` is `zeroPadded(x, 2)`, `{:4.1f}`
+  `alignRight(fixed(x, 1), 4)`; `{:e}`, `{:g}` and a float's `{:.3}` are `scientific` and `significant`,
+  `{:+}` `withSign`, `{:<4}` and `{:>4}` `alignLeft` and `alignRight` with the fill; with no alignment
+  a number goes right and text left, as in {fmt}.
+- An enumeration's field is its number, `u8(x)` by its underlying type, as OpenTTD's formatter
+  (core/format.hpp) writes it (164 fields). Written as they are, each counted in the conversion
+  report: a value whose type the converter does not know (248 fields: members of classes it does not
+  resolve, calls' results), where an enumeration among them prints its name; `{:x}` of a signed value
+  or one of unknown type, `hex(x)`, whose negative value prints its bits where {fmt} wrote `-ff` (28);
+  a floating `{}`, the library's shortest text, positional to 1e16, where {fmt} chose the shorter
+  form (none in OpenTTD).
+- The calls in a macro's expansion (OpenTTD's Debug, GrfMsg, UserError, FatalError and ShowInfo) are
+  rewritten in the expansion's text, the arguments' types taken from the macro use's arguments.
+- Counts (OpenTTD 5bf68af4, Linux dedicated server, kovarex/OpenTTD's kpp/run.sh): 939 calls in
+  macro expansions and 206 direct ones written `toString(pieces)`, 53 `print(pieces)`. Left as they
+  are and counted: 22 (a chrono field 5, `{:b}` 2, a text's precision 4, a format chosen at run time
+  3, fields that read their arguments out of order 3, a width on a value of unknown type 3, `{:X}` of
+  a value that is no integer 2). Errors after the fix passes: 5,732 to 3,652. Not reached yet:
+  `fmt::format_to` into a `back_insert_iterator` (58), the program's own format functions
+  (IConsolePrint, format_append), `fmt::join` and `fmt::ptr`. cppinput fmt_calls_as_text_pieces.
+
 ### 15. File-local names: `private` at file scope (decided 2026-11-01)
 
 kovarex, 2026-11-01: "lets keep the private for per file private". A top-level declaration marked
