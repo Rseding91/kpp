@@ -2125,10 +2125,18 @@ auto GlobalScope::Impl::constArguments(Span<Expr*> args, const TypeContext& ctx,
 auto GlobalScope::Impl::constBindTemplate(FunctionDecl* f, const std::vector<const Ty*>& given, CallExpr* c, const std::vector<ConstValue>& values, const TypeContext& ctx, int depth, Subst& bound, LocalStack& params,
                                           const std::vector<uint8_t>* categories, const std::vector<const Ty*>* elementTypes) -> bool
 {
-  bool variadic = !f->params.empty() && static_cast<ParamDecl*>(f->params[f->params.size() - 1])->isPack;
+  bool variadic = std::any_of(f->params.begin(), f->params.end(), [](Decl* p) { return static_cast<ParamDecl*>(p)->isPack; });
+  bool trailingPack = !f->templateParams.empty() && static_cast<TemplateParamDecl*>(f->templateParams[f->templateParams.size() - 1])->isPack;
   Subst fromArgs; // `max(sizeof(Key) + 1u, 2 * sizeof(void*) - 1)`: the parameters not written, deduced from the arguments' types
-  if (given.size() < f->templateParams.size())
+  if (given.size() < f->templateParams.size() || (variadic && trailingPack)) // (a pack written may take more, deduced)
   {
+    // The elements written for the last parameter, a pack: a function parameter pack before other parameters takes as
+    // many arguments, and those parameters the arguments after them (deduceParams).
+    if (trailingPack && given.size() >= f->templateParams.size())
+    {
+      std::vector<const Ty*> written(given.begin() + (f->templateParams.size() - 1), given.end());
+      fromArgs.pairs.push_back({f->templateParams[f->templateParams.size() - 1], types.pack(Span<const Ty*>{written.data(), uint32_t(written.size())})});
+    }
     LocalStack own;
     for (Decl* p : f->templateParams)
       own.push(static_cast<TemplateParamDecl*>(p)->name, p);
@@ -2194,7 +2202,8 @@ auto GlobalScope::Impl::constBindTemplate(FunctionDecl* f, const std::vector<con
       patterns.push_back(convertType(static_cast<ParamDecl*>(p)->type, pctx, depth + 1));
     if (variadic)
     {
-      // `sum(Ts... values)`: the pack takes the arguments from its position on.
+      // `sum(Ts... values)`: the pack takes the arguments from its position on; one before other parameters, as many as
+      // were written for it.
       bool known = true;
       for (const Ty* t : argTypes)
         known = known && t;
@@ -2215,8 +2224,11 @@ auto GlobalScope::Impl::constBindTemplate(FunctionDecl* f, const std::vector<con
     if (param->isPack && i + 1 == f->templateParams.size() && (i < given.size() || (!t && c->args.empty())))
     {
       // The pack takes the written arguments from its position on (none: `typeIndex<T>()` of
-      // `template<class T, class... Tail>`), as bindExplicitArgs has it.
+      // `template<class T, class... Tail>`), as bindExplicitArgs has it, and the call's further arguments as deduced
+      // elements after them ([temp.arg.explicit] 9: `count<i32, i64>(1, 2, 3.5, 'x')` has four, as deduceParams has it).
       std::vector<const Ty*> rest(given.begin() + std::min(i, given.size()), given.end());
+      if (const Ty* deduced = fromArgs.find(param); deduced && deduced->kind == TyKind::Pack && deduced->args.size() > rest.size())
+        rest.insert(rest.end(), deduced->args.begin() + rest.size(), deduced->args.end());
       t = types.pack(Span<const Ty*>{rest.data(), uint32_t(rest.size())});
     }
     if (!t && !param->isPack && param->defaultArg)

@@ -4458,20 +4458,70 @@ auto GlobalScope::Impl::deduceCall(FunctionDecl* f, const Ty* fnTy, const std::v
 
 auto GlobalScope::Impl::deduceParams(Span<Decl*> params, Span<const Ty*> patterns, const std::vector<const Ty*>& argTypes, Subst& out) -> void
 {
-  size_t i = 0;
+  size_t i = 0; // params[p]'s pattern
+  size_t a = 0; // and its argument: past a pack before other parameters, after the elements it was given
   for (size_t p = 0; p < params.size() && i < patterns.size(); ++p)
   {
     auto* pd = static_cast<ParamDecl*>(params[p]);
     const Ty* pattern = patterns[i];
+    if (pd->isPack && p + 1 < params.size())
+    {
+      // A pack before other parameters is a non-deduced context ([temp.deduct.type] 5.7): it has the elements the explicit
+      // arguments give it, else none ([temp.arg.explicit] 4), and the parameters after it take the arguments after those.
+      // Until 2026-11-30 it took every argument left and those parameters none: `g(1, 2)` of `template<typename... A>
+      // usize g(A... a, i32 x)` called g(i32, i32, i32), whose third argument nobody passed (a silent wrong answer, where
+      // clang and g++ find no g to call).
+      std::vector<Decl*> packs;
+      packParamsIn(pattern, packs);
+      if (packs.empty())
+      {
+        // The enclosing class template's pack, which the function's type has expanded (`pairs(A... a, B... b)` of
+        // `Outer<i32, i32>`): its elements are patterns of their own, as many as the type has more than the declaration.
+        size_t width = patterns.size() + 1 - std::min(params.size(), patterns.size() + 1);
+        for (size_t k = 0; k < width && i < patterns.size(); ++k, ++i, ++a)
+          if (a < argTypes.size())
+            deduce(patterns[i], argTypes[a], out);
+        continue;
+      }
+      size_t elements = 0;
+      Decl* owner = pd->parent; // (the function, or a generic lambda's closure: its own packs are the ones left empty)
+      for (Decl* pack : packs)
+        if (const Ty* given = out.find(pack); given && given->kind == TyKind::Pack)
+          elements = std::max(elements, size_t(given->args.size()));
+        else if (!given && (!owner || std::find(owner->templateParams.begin(), owner->templateParams.end(), pack) != owner->templateParams.end()))
+          out.pairs.push_back({pack, types.pack({})});
+      a += elements;
+      ++i;
+      continue;
+    }
     if (pd->isPack)
     {
+      // A pack the explicit arguments gave its first elements takes the call's further arguments as deduced elements after
+      // them ([temp.arg.explicit] 9): `count<i32, i64>(1, 2, 3.5, 'x')` has four. Until 2026-11-30 the explicit elements
+      // alone, the further arguments dropped (2 for 4, a silent wrong answer; Unreal's
+      // `ConstructAndDispatchWhenReady<const FDelegate&>(delegate, statId, thread)`).
+      auto extend = [&](Decl* pack, std::vector<const Ty*>& elems)
+      {
+        const Ty* t = types.pack(Span<const Ty*>{elems.data(), uint32_t(elems.size())});
+        for (Subst::Pair& pair : out.pairs)
+          if (pair.param == pack)
+          {
+            pair.type = t;
+            return;
+          }
+        out.pairs.push_back({pack, t});
+      };
       if (Decl* packDecl = packParamOf(pattern))
       {
-        if (!out.find(packDecl))
+        const Ty* given = out.find(packDecl);
+        size_t explicitCount = given && given->kind == TyKind::Pack ? given->args.size() : 0;
+        if (!given || (given->kind == TyKind::Pack && a + explicitCount < argTypes.size()))
         {
           bool forwarding = pattern->kind == TyKind::RRef && pattern->inner->kind == TyKind::Param && !pattern->inner->isConst;
           std::vector<const Ty*> elems;
-          for (size_t j = i; j < argTypes.size(); ++j)
+          if (given)
+            elems.assign(given->args.begin(), given->args.end());
+          for (size_t j = a + explicitCount; j < argTypes.size(); ++j)
           {
             const Ty* at = argTypes[j];
             if (at && at->isBraceList())
@@ -4502,7 +4552,7 @@ auto GlobalScope::Impl::deduceParams(Span<Decl*> params, Span<const Ty*> pattern
             else
               elems.push_back(types.decay(at));
           }
-          out.pairs.push_back({packDecl, types.pack(Span<const Ty*>{elems.data(), uint32_t(elems.size())})});
+          extend(packDecl, elems);
         }
       }
       else
@@ -4513,15 +4563,15 @@ auto GlobalScope::Impl::deduceParams(Span<Decl*> params, Span<const Ty*> pattern
         std::vector<Decl*> packs;
         packParamsIn(pattern, packs);
         std::vector<std::vector<const Ty*>> elems(packs.size());
-        for (size_t j = i; j < argTypes.size() && !packs.empty(); ++j)
+        for (size_t j = a; j < argTypes.size() && !packs.empty(); ++j)
         {
           const Ty* at = argTypes[j];
           if (!at || !at->isKnown() || at->isBraceList())
             return;
           Subst one;
           for (Decl* pack : packs)
-            if (const Ty* given = out.find(pack); given && given->kind == TyKind::Pack && j - i < given->args.size())
-              one.pairs.push_back({pack, given->args[j - i]});
+            if (const Ty* given = out.find(pack); given && given->kind == TyKind::Pack && j - a < given->args.size())
+              one.pairs.push_back({pack, given->args[j - a]});
           deduce(pattern, at, one);
           for (size_t k = 0; k < packs.size(); ++k)
           {
@@ -4532,14 +4582,15 @@ auto GlobalScope::Impl::deduceParams(Span<Decl*> params, Span<const Ty*> pattern
           }
         }
         for (size_t k = 0; k < packs.size(); ++k)
-          if (!out.find(packs[k]))
-            out.pairs.push_back({packs[k], types.pack(Span<const Ty*>{elems[k].data(), uint32_t(elems[k].size())})});
+          if (const Ty* given = out.find(packs[k]); !given || (given->kind == TyKind::Pack && given->args.size() < elems[k].size()))
+            extend(packs[k], elems[k]);
       }
       return;
     }
-    if (i < argTypes.size())
-      deduce(pattern, argTypes[i], out);
+    if (a < argTypes.size())
+      deduce(pattern, argTypes[a], out);
     ++i;
+    ++a;
   }
 }
 

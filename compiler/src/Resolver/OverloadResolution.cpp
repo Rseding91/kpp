@@ -3319,21 +3319,49 @@ auto GlobalScope::Impl::candidateRejection(FunctionDecl* f, const std::vector<co
   size_t packTemplateParams = 0;
   for (Decl* tp : f->templateParams)
     packTemplateParams += static_cast<TemplateParamDecl*>(tp)->isPack ? 1 : 0;
-  size_t required = 0, packAt = SIZE_MAX;
+  size_t required = 0, packAt = SIZE_MAX, packBefore = SIZE_MAX;
   for (size_t i = 0; i < f->params.size(); ++i)
   {
     auto* p = static_cast<ParamDecl*>(f->params[i]);
     if (p->isPack)
     {
       if (i + 1 != f->params.size())
-        return {};
+      {
+        if (packBefore != SIZE_MAX)
+          return {};
+        packBefore = i;
+        continue;
+      }
       packAt = i;
       continue;
     }
     required += p->defaultValue ? 0 : 1;
   }
-  if (packTemplateParams > (packAt == SIZE_MAX ? 0 : 1))
+  if (packTemplateParams > (packAt == SIZE_MAX ? 0 : 1) + (packBefore == SIZE_MAX ? 0 : 1))
     return {};
+  if (packBefore != SIZE_MAX)
+  {
+    // A pack before other parameters is deduced from no argument ([temp.deduct.type] 5.7): with no elements written for
+    // it, it has none (deduceParams), and f takes its other parameters' arguments alone (chooseAmong).
+    const Ty* ft = packAt == SIZE_MAX ? declaredTypeOf(f, classSubst, 0) : nullptr;
+    if (!ft || ft->kind != TyKind::Function)
+      return {};
+    Subst deduced = classSubst ? *classSubst : Subst{};
+    deduceCall(f, ft, argTypes, deduced);
+    if (!fillDefaultTemplateArgs(f, deduced))
+      return {};
+    const Ty* typed = declaredTypeOf(f, &deduced, 0);
+    if (!typed || typed->kind != TyKind::Function || typed->variadic || mentionsUnknown(typed) || dependsOn(typed, f->templateParams))
+      return {};
+    size_t defaults = 0;
+    for (size_t i = f->params.size(); i-- > packBefore + 1;)
+      defaults += static_cast<ParamDecl*>(f->params[i])->defaultValue ? 1 : 0;
+    size_t most = typed->args.size(), least = most - std::min(defaults, most);
+    if (argTypes.size() >= least && argTypes.size() <= most)
+      return {};
+    return "a pack before other parameters is given only the elements written for it ([temp.deduct.type] 5.7), here none, so it takes " +
+           (least == most ? std::to_string(most) : std::to_string(least) + " to " + std::to_string(most)) + (most == 1 ? " argument" : " arguments");
+  }
   if (packAt != SIZE_MAX)
   {
     if (argTypes.size() < required)
@@ -3715,11 +3743,36 @@ auto GlobalScope::Impl::chooseAmong(const std::vector<FunctionDecl*>& candidates
           continue;
       }
     }
+    // A function parameter pack before other parameters (`template<typename... A> g(A... a, i32 x)`) has the elements the
+    // explicit arguments give it, else none (deduceParams): the arguments match the parameters of f's type under the
+    // deduced arguments one by one, as many as it has. Until 2026-11-30 the pack took every argument left, each past its
+    // elements at rank 3: `g(1, 2)` called g(i32), A empty, with two arguments (the second dropped; before, A was i32,
+    // i32 and the call read a third argument nobody passed), where clang and g++ find no g to call.
+    const Ty* expanded = nullptr;
+    bool packBeforeLast = false;
+    for (size_t p = 0; p + 1 < f->params.size(); ++p)
+      packBeforeLast = packBeforeLast || static_cast<ParamDecl*>(f->params[p])->isPack;
+    if (packBeforeLast && !f->templateParams.empty() && ft && ft->kind == TyKind::Function)
+    {
+      const Ty* typed = declaredTypeOf(f, &deduced, 0);
+      if (typed && typed->kind == TyKind::Function && !typed->variadic && !mentionsUnknown(typed) && !dependsOn(typed, f->templateParams))
+        expanded = typed;
+      else if (argsConcrete)
+        continue; // (deduction left a parameter no type)
+    }
+    if (expanded)
+    {
+      size_t defaults = 0; // (the parameters after the last pack that have a default)
+      for (size_t p = f->params.size(); p-- > 0 && !static_cast<ParamDecl*>(f->params[p])->isPack;)
+        defaults += static_cast<ParamDecl*>(f->params[p])->defaultValue ? 1 : 0;
+      if (argTypes.size() > expanded->args.size() || argTypes.size() + defaults < expanded->args.size())
+        continue;
+    }
     bool ok = true;
     const Ty* retyped = nullptr; // (f's type under the deduced arguments, typed once when a parameter needs it)
     for (size_t i = 0; i < argTypes.size() && ok; ++i)
     {
-      const Ty* pt = ft && ft->kind == TyKind::Function && i < ft->args.size() ? ft->args[i] : nullptr;
+      const Ty* pt = expanded ? expanded->args[i] : ft && ft->kind == TyKind::Function && i < ft->args.size() ? ft->args[i] : nullptr;
       if (i >= textAt && !(argTypes.size() == textAt + 1 && isText(argTypes[i])))
       {
         // A piece of the Text: packed as C's `...` takes an argument, worse than any standard or
@@ -3743,8 +3796,8 @@ auto GlobalScope::Impl::chooseAmong(const std::vector<FunctionDecl*>& candidates
         c.params.push_back(nullptr);
         continue;
       }
-      bool expandedPack = false;
-      if (!f->templateParams.empty() && i < f->params.size() && f->params[i] && f->params[i]->kind == NodeKind::ParamDecl &&
+      bool expandedPack = expanded != nullptr;
+      if (!expanded && !f->templateParams.empty() && i < f->params.size() && f->params[i] && f->params[i]->kind == NodeKind::ParamDecl &&
           static_cast<ParamDecl*>(f->params[i])->isPack && !packParamOf(pt))
         if (const Ty* typed = declaredTypeOf(f, &deduced, 0); typed && typed->kind == TyKind::Function && typed->args.size() >= i &&
                                                                 !typed->variadic)
