@@ -555,33 +555,59 @@ auto GlobalScope::Impl::inheritedConstructorSources(ClassDecl* def, const Ty* p,
 {
   if (!def || level > 8)
     return;
-  Subst s = substFor(p);
   for (Decl* m : membersRead(def))
   {
-    if (m->kind != NodeKind::UsingNameDecl)
+    if (m->kind != NodeKind::UsingNameDecl || !inheritsConstructors(static_cast<UsingNameDecl*>(m), def))
       continue;
-    const QualifiedName& un = static_cast<UsingNameDecl*>(m)->name;
-    if (!inheritsConstructors(static_cast<UsingNameDecl*>(m), def))
-      continue;
-    NamedType written{};
-    written.kind = NodeKind::NamedType;
-    written.token = m->token;
-    written.name = un;
-    written.name.parts.count -= 1;
-    LocalStack params;
-    for (Decl* tp : def->templateParams)
-      params.push(static_cast<TemplateParamDecl*>(tp)->name, tp);
-    ParsedFile* file = def->file;
-    Scope* inside = classScopeOf(p) ? classScopeOf(p) : def->ownScope;
-    TypeContext bctx{inside, &params, s.pairs.empty() ? nullptr : &s, file ? file->tokens : nullptr, file ? file->text : std::string_view()};
-    const Ty* bt = convertType(&written, bctx, depth + 1);
-    bt = bt ? types.unqualified(types.stripRef(bt)) : nullptr;
-    if (!bt || bt->kind != TyKind::Class || !bt->decl || types.isDependent(bt))
+    const Ty* bt = inheritedConstructorBase(def, p, static_cast<UsingNameDecl*>(m), depth);
+    if (!bt)
       continue;
     out.push_back(bt);
     if (ClassDecl* bd = classDefinition(bt))
       inheritedConstructorSources(bd, bt, out, depth, level + 1);
   }
+}
+
+auto GlobalScope::Impl::inheritedConstructorBase(ClassDecl* def, const Ty* p, UsingNameDecl* u, int depth) -> const Ty*
+{
+  Subst s = substFor(p);
+  NamedType written{};
+  written.kind = NodeKind::NamedType;
+  written.token = u->token;
+  written.name = u->name;
+  written.name.parts.count -= 1;
+  LocalStack params;
+  for (Decl* tp : def->templateParams)
+    params.push(static_cast<TemplateParamDecl*>(tp)->name, tp);
+  ParsedFile* file = def->file;
+  Scope* inside = classScopeOf(p) ? classScopeOf(p) : def->ownScope;
+  TypeContext bctx{inside, &params, s.pairs.empty() ? nullptr : &s, file ? file->tokens : nullptr, file ? file->text : std::string_view()};
+  const Ty* bt = convertType(&written, bctx, depth + 1);
+  bt = bt ? types.unqualified(types.stripRef(bt)) : nullptr;
+  return bt && bt->kind == TyKind::Class && bt->decl && !types.isDependent(bt) ? bt : nullptr;
+}
+
+auto GlobalScope::Impl::inheritingDeclaration(const Ty* p, const Ty* declaring) -> UsingNameDecl*
+{
+  p = p ? types.unqualified(types.stripRef(p)) : nullptr;
+  ClassDecl* def = p && declaring && p->kind == TyKind::Class && !types.isDependent(p) ? classDefinition(p) : nullptr;
+  if (!def)
+    return nullptr;
+  for (Decl* m : membersRead(def))
+  {
+    auto* u = m->kind == NodeKind::UsingNameDecl ? static_cast<UsingNameDecl*>(m) : nullptr;
+    const Ty* bt = u && inheritsConstructors(u, def) ? inheritedConstructorBase(def, p, u, 0) : nullptr;
+    if (!bt)
+      continue;
+    if (bt == declaring)
+      return u;
+    std::vector<const Ty*> further;
+    if (ClassDecl* bd = classDefinition(bt))
+      inheritedConstructorSources(bd, bt, further, 0, 1);
+    if (std::find(further.begin(), further.end(), declaring) != further.end())
+      return u;
+  }
+  return nullptr;
 }
 
 auto GlobalScope::Impl::listInitRank(const Ty* list, const Ty* p, int depth) -> int
@@ -1192,25 +1218,11 @@ auto GlobalScope::Impl::conversionRank(const Ty* arg, const Ty* param, int depth
           return false;
         for (Decl* m : membersRead(static_cast<ClassDecl*>(def)))
         {
-          if (m->kind != NodeKind::UsingNameDecl)
+          // (`using BaseType::TFutureBase;` through an alias too: inheritsConstructors, as chooseConstructor has it)
+          if (m->kind != NodeKind::UsingNameDecl || !inheritsConstructors(static_cast<UsingNameDecl*>(m), static_cast<ClassDecl*>(def)))
             continue;
-          const QualifiedName& un = static_cast<UsingNameDecl*>(m)->name;
-          if (un.parts.size() < 2 || un.last().symbol != un.parts[un.parts.size() - 2].symbol)
-            continue;
-          NamedType written{};
-          written.kind = NodeKind::NamedType;
-          written.token = m->token;
-          written.name = un;
-          written.name.parts.count -= 1;
-          LocalStack params;
-          for (Decl* tp : def->templateParams)
-            params.push(static_cast<TemplateParamDecl*>(tp)->name, tp);
-          ParsedFile* file = def->file;
-          Scope* inside = classScopeOf(p) ? classScopeOf(p) : def->ownScope;
-          TypeContext bctx{inside, &params, s.pairs.empty() ? nullptr : &s, file ? file->tokens : nullptr, file ? file->text : std::string_view()};
-          const Ty* bt = convertType(&written, bctx, depth + 1);
-          bt = bt ? types.unqualified(types.stripRef(bt)) : nullptr;
-          if (!bt || bt->kind != TyKind::Class || !bt->decl || types.isDependent(bt))
+          const Ty* bt = inheritedConstructorBase(static_cast<ClassDecl*>(def), p, static_cast<UsingNameDecl*>(m), depth);
+          if (!bt)
             continue;
           Scope* bs = classScopeOf(bt);
           if (bs && bs->owner && bs->owner->kind == NodeKind::ClassDecl && inherits(bs->owner, bt, level + 1))

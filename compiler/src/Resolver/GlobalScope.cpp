@@ -703,14 +703,17 @@ void GlobalScope::setCodeGenerated(bool generated)
   impl->codeGenerated = generated;
 }
 
-std::string GlobalScope::checkConstructorAccess(FunctionDecl* ctor, Decl* in, Node* at, const Ty* self)
+std::string GlobalScope::checkConstructorAccess(FunctionDecl* ctor, Decl* in, Node* at, const Ty* self, const Ty* inheritedBy)
 {
   if ((!impl->accessWarnings && !impl->accessErrors) || !ctor || !in || !at || !in->file)
     return {};
   std::vector<Scope*> context;
   impl->accessContext(in, context);
+  // (an inherited constructor named in the class it builds: its friends may call a protected one)
+  inheritedBy = inheritedBy ? impl->types.unqualified(impl->types.stripRef(inheritedBy)) : nullptr;
+  Scope* naming = inheritedBy && inheritedBy->kind == TyKind::Class && !impl->types.isDependent(inheritedBy) ? impl->classScopeOf(inheritedBy) : nullptr;
   std::string denied =
-    impl->checkAccessUse(ctor, at, in, in->kind == NodeKind::FunctionDecl ? static_cast<FunctionDecl*>(in) : nullptr, context, nullptr, self);
+    impl->checkAccessUse(ctor, at, in, in->kind == NodeKind::FunctionDecl ? static_cast<FunctionDecl*>(in) : nullptr, context, naming, self);
   return impl->accessErrors ? denied : std::string();
 }
 
@@ -2092,6 +2095,11 @@ FunctionDecl* GlobalScope::chooseConstructor(const Ty* classType, const std::vec
                                             const std::vector<bool>* nullConstants, const Ty** inheritedFrom, bool implicitOnly)
 {
   return impl->chooseConstructor(classType, argTypes, nullConstants, inheritedFrom, implicitOnly);
+}
+
+UsingNameDecl* GlobalScope::inheritingDeclaration(const Ty* classType, const Ty* declaring)
+{
+  return impl->inheritingDeclaration(classType, declaring);
 }
 
 EnumDecl* GlobalScope::enumWithConstructors(const Ty* t)

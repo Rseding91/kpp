@@ -64,6 +64,12 @@
   // The base classes (as instances, under p's arguments) whose constructors class def of type p
   // inherits with `using Vector2::Vector2;`, and those they inherit in turn.
   void inheritedConstructorSources(ClassDecl* def, const Ty* p, std::vector<const Ty*>& out, int depth, int level = 0);
+  // The base (an instance, under p's arguments) whose constructors class def of type p inherits by its using-declaration u
+  // (inheritsConstructors: `using Base::Base;`, `using BaseType::TFutureBase;` through an alias); null if no known class.
+  const Ty* inheritedConstructorBase(ClassDecl* def, const Ty* p, UsingNameDecl* u, int depth);
+  // Class p's using-declaration that brings it the constructors of declaring (chooseConstructor's inheritedFrom): one naming
+  // that base, or a base that inherits them from it in turn; null if none (GlobalScope::inheritingDeclaration).
+  UsingNameDecl* inheritingDeclaration(const Ty* p, const Ty* declaring);
   // A kpp enum that declares constructors (kovarex, 2026-11-11: `Direction() { this = None; }`): its definition; null for
   // any other type, and for an enum declaring none (GlobalScope::enumWithConstructors).
   EnumDecl* enumWithConstructors(const Ty* t);

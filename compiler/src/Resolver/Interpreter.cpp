@@ -3969,13 +3969,10 @@ auto GlobalScope::Impl::constMayMake(size_t n) -> bool
 
 auto GlobalScope::Impl::constInheritsConstructors(const ConstClassLayout& layout) -> bool
 {
+  // (`using BaseType::TFutureBase;` through an alias too: inheritsConstructors, as chooseConstructor has it)
   for (Decl* m : membersRead(layout.decl))
-    if (m->kind == NodeKind::UsingNameDecl)
-    {
-      const QualifiedName& name = static_cast<UsingNameDecl*>(m)->name;
-      if (name.parts.size() >= 2 && name.last().symbol == name.parts[name.parts.size() - 2].symbol)
-        return true;
-    }
+    if (m->kind == NodeKind::UsingNameDecl && inheritsConstructors(static_cast<UsingNameDecl*>(m), layout.decl))
+      return true;
   return false;
 }
 
