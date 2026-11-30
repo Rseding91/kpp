@@ -57,7 +57,8 @@
 
     // The body of a local macro with its parameters replaced by the argument texts; `#x` quotes,
     // `##` pastes. __VA_ARGS__ is the arguments of a variadic macro's `...`, joined by commas; when
-    // there are none, a comma right before it goes too, as the game's compiler (MSVC) has it.
+    // there are none, a comma right before it goes too, as the game's compiler (MSVC) has it, and
+    // C++20's `__VA_OPT__(x)` goes (withVaOpt).
     // An argument passed on from one macro to another: its rewritten text and its spelling, between
     // \x01, \x02 and \x03, until the inner macro takes one of them (untagged).
     static std::string taggedArgument(const std::string& rewritten, const std::string& spelling)
@@ -89,6 +90,86 @@
       }
       return out;
     }
+    // A variadic macro's body with each C++20 `__VA_OPT__(x)` made x where its `...` has arguments (present) and
+    // nothing where it has none, before the parameters are put in: OpenTTD's Debug and GrfMsg, whose
+    // `fmt::format(FMT_STRING(format_string) __VA_OPT__(,) __VA_ARGS__)` was left with `__VA_OPT__` in it. The
+    // white space goes with it as in written code: `f(a, b)` and `f(a)`, not `f(a , b)` and `f(a )`; an empty
+    // __VA_ARGS__ right after one that goes goes too, taking a comma before it along (expandMacroOnce's rule).
+    // String and character literals and comments are passed by.
+    static std::string withVaOpt(const std::string& body, bool present)
+    {
+      std::string out;
+      auto trimmed = [&]
+      {
+        while (!out.empty() && (out.back() == ' ' || out.back() == '\t'))
+          out.pop_back();
+      };
+      for (size_t i = 0; i < body.size();)
+      {
+        if (size_t end = commentEnd(body, i); end != std::string::npos)
+        {
+          out.append(body, i, end - i);
+          i = end;
+          continue;
+        }
+        char c = body[i];
+        if (c == '"' || (c == '\'' && !isDigitSeparator(body, i)))
+        {
+          size_t j = i + 1;
+          if (size_t raw = rawStringEnd(body, i); raw != std::string_view::npos)
+            j = raw - 1;
+          while (j < body.size() && body[j] != c)
+            j += body[j] == '\\' ? 2 : 1;
+          size_t end = std::min(j + 1, body.size());
+          out.append(body, i, end - i);
+          i = end;
+          continue;
+        }
+        if (body.compare(i, 10, "__VA_OPT__") == 0 && (i == 0 || !isIdentChar(body[i - 1])) &&
+            (i + 10 == body.size() || !isIdentChar(body[i + 10])))
+        {
+          size_t open = body.find_first_not_of(" \t", i + 10);
+          size_t close = open != std::string::npos && body[open] == '(' ? closingParen(body, open) : std::string::npos;
+          if (close != std::string::npos)
+          {
+            std::string content = body.substr(open + 1, close - open - 1);
+            i = close + 1;
+            size_t first = content.find_first_not_of(" \t");
+            bool comma = first != std::string::npos && content[first] == ',';
+            if (present)
+            {
+              // (`x __VA_OPT__(,) __VA_ARGS__`: the comma right after x.)
+              if (comma)
+                trimmed();
+              out += comma ? content.substr(first) : content;
+              continue;
+            }
+            trimmed();
+            size_t next = body.find_first_not_of(" \t", i);
+            if (next != std::string::npos && body.compare(next, 11, "__VA_ARGS__") == 0 &&
+                (next + 11 == body.size() || !isIdentChar(body[next + 11])))
+            {
+              i = next + 11;
+              if (!out.empty() && out.back() == ',')
+                out.pop_back();
+              trimmed();
+              next = body.find_first_not_of(" \t", i);
+            }
+            // One space stays between what was on either side, but none before `)`, `,`, `;` or `]` or after `(`
+            // or `[`: the tokens it parted (`+ +`) are not glued.
+            bool tight = out.empty() || out.back() == '(' || out.back() == '[' ||
+                         (next != std::string::npos && std::string_view("),;]").find(body[next]) != std::string_view::npos);
+            if (next != std::string::npos && !tight)
+              out += ' ';
+            i = next == std::string::npos ? body.size() : next;
+            continue;
+          }
+        }
+        out += c;
+        ++i;
+      }
+      return out;
+    }
     // The macro's body with the arguments put in. spellings, when given, are the arguments as written,
     // which # and ## take (C++ stringizes and pastes the tokens as they are), a place right after
     // `.`, `->` or `::` (a member's name: Agui's Listener puts its argument in `this->NAME` and
@@ -105,7 +186,19 @@
       bool withoutId = args.size() == 4 && m.body == replacedMacroBodies.at("CHECK_INTERNAL") &&
                        args[3].find_first_not_of(" \t") != std::string::npos &&
                        args[3].substr(args[3].find_first_not_of(" \t"), args[3].find_last_not_of(" \t") + 1 - args[3].find_first_not_of(" \t")) == "nullptr";
-      const std::string& b = withoutId ? checkInternalWithoutId : m.body;
+      const std::string& written = withoutId ? checkInternalWithoutId : m.body;
+      std::string withOptional;
+      bool optional = variadic(m) && written.find("__VA_OPT__") != std::string::npos;
+      if (optional)
+      {
+        bool present = false;
+        for (size_t k = m.params.size() - 1; k < args.size(); ++k)
+          present = present || withoutProtection(untagged(args[k], false)).find_first_not_of(" \t\r\n") != std::string::npos;
+        withOptional = withVaOpt(written, present);
+        counts.add(present ? "__VA_OPT__ of a variadic macro's arguments written out"
+                           : "__VA_OPT__ of no variadic arguments dropped");
+      }
+      const std::string& b = optional ? withOptional : written;
       if (m.body == replacedMacroBodies.at("CHECK_INTERNAL"))
         counts.add(withoutId ? "checks written as a call of UnitTest::checkInternal" : "checks with an id written as a call of UnitTest::checkInternal");
       auto variadicOf = [&](const std::vector<std::string>& list)
