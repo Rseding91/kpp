@@ -409,6 +409,9 @@
     // stdlib.h's element count of an array, as its C definition has it (GraphicsInterfaceDX11's
     // `_countof(lvl)` of the feature levels).
     {"_countof", "(sizeof($1) / sizeof(($1)[0]))"},
+    // clang's, GCC's and MSVC's builtin of std::bit_cast, which takes the type as its first argument (Unreal's BitCast):
+    // the library's bitCast. It was undeclared.
+    {"__builtin_bit_cast", "std::bitCast<$1>($2)"},
     // d3d11.h's inline function, which it has only for C++ (the import's C has none).
     {"D3D11CalcSubresource", "((UINT)($1) + (UINT)($2) * (UINT)($3))"}};
 
