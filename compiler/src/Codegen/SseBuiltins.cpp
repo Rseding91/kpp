@@ -1330,6 +1330,22 @@ auto codegen::Emitter::gccBuiltin(NameExpr* n, CallExpr* c) -> std::optional<Val
     std::string v = convert(rvalue(c->args[0]), types.intType(uint8_t(bits), true), c).text;
     return Value{sseCall(sseIntrinsic("llvm.bswap." + iN, iN, iN), iN, iN + " " + v), types.intType(uint8_t(bits), true)};
   }
+  if (base == "rotateleft8" || base == "rotateleft16" || base == "rotateleft32" || base == "rotateleft64" || base == "rotateright8" ||
+      base == "rotateright16" || base == "rotateright32" || base == "rotateright64")
+  {
+    // The value rotated by the count modulo its width, both of the operand's type: a funnel shift of
+    // the value with itself, as msvcBuiltin's _rotl64 (clang's ia32intrin.h: __rolb ... __rorq, which
+    // MinGW-w64's intrin.h names `#define _rotl64 __rolq`).
+    arguments(2, 2);
+    bool left = base.starts_with("rotateleft");
+    int bits = std::stoi(base.substr(left ? 10 : 11));
+    std::string iN = "i" + std::to_string(bits);
+    const Ty* operand = types.intType(uint8_t(bits), true);
+    std::string v = convert(rvalue(c->args[0]), operand, c).text;
+    std::string count = convert(rvalue(c->args[1]), operand, c).text;
+    std::string op = std::string(left ? "llvm.fshl." : "llvm.fshr.") + iN;
+    return Value{sseCall(sseIntrinsic(op, iN, iN + ", " + iN + ", " + iN), iN, iN + " " + v + ", " + iN + " " + v + ", " + iN + " " + count), operand};
+  }
   if (base == "expect")
   {
     // The first argument's value (the second, a constant, only says which value is likely).

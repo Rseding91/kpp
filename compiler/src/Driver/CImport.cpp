@@ -230,7 +230,7 @@ std::set<std::string> typedefNames(const std::string& text)
   return names;
 }
 
-std::set<std::string> valueNames(const std::string& text)
+std::set<std::string> valueNames(const std::string& text, std::set<std::string>* functions)
 {
   // The names the preprocessed headers declare as functions (an identifier followed by `(` outside
   // any brace, parenthesis or typedef, after a type: `extern int __res_ninit (res_state) ...;`) or
@@ -307,7 +307,11 @@ std::set<std::string> valueNames(const std::string& text)
         itemStart = false;
       }
       else if (after == '(' && depth == 0 && parens == 0 && !inTypedef && !keywords.count(word) && (identChar(before) || before == '*'))
+      {
         names.insert(word);
+        if (functions)
+          functions->insert(word);
+      }
       if ((word == "__attribute__" || word == "__attribute" || word == "__declspec") && after == '(')
       {
         int open = 0;
@@ -363,8 +367,183 @@ std::set<std::string> valueNames(const std::string& text)
   return names;
 }
 
+std::string renameNamesBeforeTheirMacros(std::string& text, const std::string& defines, const std::string& symbolPrefix,
+                                         std::set<std::string>& renamedFunctions)
+{
+  // A macro of another name, `#define NAME OTHER`, where the headers declared NAME before it as what
+  // OTHER is, a type or a function: tlhelp32.h's ANSI PROCESSENTRY32 and Process32First, then, under
+  // UNICODE, `#define PROCESSENTRY32 PROCESSENTRY32W` and `#define Process32First Process32FirstW`;
+  // glibc's string.h's basename and libgen.h's `#define basename __xpg_basename`. C code after the
+  // headers reads NAME as OTHER, and the declarations before the macro keep NAME, which such code
+  // cannot write. The import does the same: each NAME of the preprocessed text (every one is before
+  // the macro: the preprocessor wrote OTHER for those after it) becomes NAME__before_its_macro, a
+  // function's declaration keeping its symbol through an asm label (the symbol itself: macOS's has
+  // symbolPrefix, `_`, before the name), and NAME is OTHER, a typedef of its type (returned) or
+  // macroConstants' constant of its function (renamedFunctions: one of an internal name too, MinGW-w64's
+  // `#define __setusermatherr __mingw_setusermatherr`). Until 2026-11-30 the import kept
+  // NAME's own declaration and dropped the macro: a program's PROCESSENTRY32 was the ANSI struct and
+  // its Process32First the ANSI function, which it called with no error. A macro of an enumerator
+  // (glibc's `#define MSG_TRYHARD MSG_DONTROUTE`, of its value) leaves it as it is.
+  auto identifier = [](const std::string& s)
+  {
+    if (s.empty() || !(isalpha((unsigned char)s[0]) || s[0] == '_'))
+      return false;
+    for (char ch : s)
+      if (!(isalnum((unsigned char)ch) || ch == '_'))
+        return false;
+    return true;
+  };
+  std::map<std::string, std::string> macros;
+  for (size_t p = 0; p < defines.size();)
+  {
+    size_t end = defines.find('\n', p);
+    if (end == std::string::npos)
+      end = defines.size();
+    std::string line = defines.substr(p, end - p);
+    p = end + 1;
+    if (line.rfind("#define ", 0) != 0)
+      continue;
+    size_t nameEnd = line.find_first_of(" (", 8);
+    if (nameEnd == std::string::npos || line[nameEnd] == '(')
+      continue;
+    std::string name = line.substr(8, nameEnd - 8), body = line.substr(nameEnd + 1);
+    while (!body.empty() && (body.back() == ' ' || body.back() == '\r'))
+      body.pop_back();
+    if (identifier(body) && body != name)
+      macros[name] = body;
+  }
+  if (macros.empty())
+    return std::string();
+  std::set<std::string> types = typedefNames(text), functions;
+  valueNames(text, &functions);
+  std::map<std::string, bool> renamed; // each NAME renamed, true for a function's, false for a type's
+  for (const auto& [name, body] : macros)
+    if (types.count(name) && types.count(body))
+      renamed[name] = false;
+    else if (functions.count(name) && functions.count(body) && !types.count(name))
+      renamed[name] = true;
+  if (renamed.empty())
+    return std::string();
+  struct Edit
+  {
+    size_t at = 0, length = 0;
+    std::string text;
+  };
+  std::vector<Edit> edits;
+  auto identChar = [](char c) { return isalnum((unsigned char)c) || c == '_'; };
+  int depth = 0, parens = 0;
+  char before = 0;                              // the last character before the current one, spaces skipped
+  size_t attributeClose = std::string::npos;    // the `)` that ends an attribute: a name after it follows a type (valueNames)
+  for (size_t i = 0; i < text.size();)
+  {
+    char c = text[i];
+    if (c == '#' && (i == 0 || text[i - 1] == '\n'))
+    {
+      i = text.find('\n', i); // a #pragma line the preprocessor kept
+      if (i == std::string::npos)
+        break;
+      continue;
+    }
+    if (c == '"' || c == '\'')
+    {
+      for (++i; i < text.size() && text[i] != c; ++i)
+        if (text[i] == '\\')
+          ++i;
+      ++i;
+      before = c;
+      continue;
+    }
+    if (isdigit((unsigned char)c))
+    {
+      while (i < text.size() && (identChar(text[i]) || text[i] == '.'))
+        ++i;
+      before = '0';
+      continue;
+    }
+    if (identChar(c))
+    {
+      size_t j = i;
+      while (j < text.size() && identChar(text[j]))
+        ++j;
+      std::string word(text.data() + i, j - i);
+      size_t next = j;
+      while (next < text.size() && (text[next] == ' ' || text[next] == '\t' || text[next] == '\r' || text[next] == '\n'))
+        ++next;
+      if (auto r = renamed.find(word); r != renamed.end())
+      {
+        edits.push_back({i, j - i, word + "__before_its_macro"});
+        // A declaration of the function, as valueNames finds one, ended by a `;` after its
+        // parameters and without an asm label of its own (not a definition, `{`): it links as the
+        // name it was written with. (A plain `asm("...")` of the header's, after this one, wins.)
+        if (r->second && next < text.size() && text[next] == '(' && depth == 0 && parens == 0 && (identChar(before) || before == '*'))
+        {
+          int open = 0;
+          size_t close = std::string::npos;
+          for (size_t k = next; k < text.size(); ++k)
+            if (text[k] == '(')
+              ++open;
+            else if (text[k] == ')' && --open == 0)
+            {
+              close = k;
+              break;
+            }
+          size_t end = close == std::string::npos ? close : text.find_first_of(";{", close);
+          if (end != std::string::npos && text[end] == ';' && text.find("__asm", close) > end)
+            edits.push_back({close + 1, 0, " __asm__(\"" + symbolPrefix + word + "\")"});
+        }
+      }
+      if ((word == "__attribute__" || word == "__attribute" || word == "__declspec") && next < text.size() && text[next] == '(')
+      {
+        int open = 0;
+        for (size_t k = next; k < text.size(); ++k)
+          if (text[k] == '(')
+            ++open;
+          else if (text[k] == ')' && --open == 0)
+          {
+            attributeClose = k;
+            break;
+          }
+      }
+      before = word.back();
+      i = j;
+      continue;
+    }
+    if (c == '{')
+      ++depth;
+    else if (c == '}')
+      depth = std::max(0, depth - 1);
+    else if (c == '(')
+      ++parens;
+    else if (c == ')')
+      parens = std::max(0, parens - 1);
+    if (c != ' ' && c != '\t' && c != '\r' && c != '\n')
+      before = i == attributeClose ? 'a' : c;
+    ++i;
+  }
+  // (a label after its parameters comes after the renames among them)
+  std::stable_sort(edits.begin(), edits.end(), [](const Edit& a, const Edit& b) { return a.at < b.at; });
+  std::string out;
+  out.reserve(text.size() + edits.size() * 24);
+  size_t copied = 0;
+  for (const Edit& e : edits)
+  {
+    out.append(text, copied, e.at - copied);
+    out += e.text;
+    copied = e.at + e.length;
+  }
+  out.append(text, copied, std::string::npos);
+  text = std::move(out);
+  std::string typedefs;
+  for (const auto& [name, function] : renamed)
+    if (!function)
+      typedefs += "typedef " + macros[name] + " " + name + ";\n";
+    else
+      renamedFunctions.insert(name);
+  return typedefs;
+}
+
 std::string macroConstants(const std::string& defines, const std::map<std::string, std::string>& expansions, const std::set<std::string>& typedefs,
-                           const std::set<std::string>& values)
+                           const std::set<std::string>& values, const std::set<std::string>& renamedFunctions)
 {
   std::string out = "\n// Object-like macros, as constants.\n";
   // Names of object-like macros with a body: a body may refer to them (INFINITY uses _HUGE_ENUF).
@@ -493,8 +672,9 @@ std::string macroConstants(const std::string& defines, const std::map<std::strin
       body.pop_back();
     if (auto e = expansions.find(name); e != expansions.end())
       body = e->second;
-    // __FILE__-style internals stay out, unless a plain number (__LONG_LONG_MAX__, __FLT_MAX__)
-    bool internal = name.rfind("__", 0) == 0;
+    // __FILE__-style internals stay out, unless a plain number (__LONG_LONG_MAX__, __FLT_MAX__) or the
+    // function a declaration of the name was renamed for (renameNamesBeforeTheirMacros)
+    bool internal = name.rfind("__", 0) == 0 && !renamedFunctions.count(name);
     if (name.empty() || body.empty() || (internal && body.find_first_not_of("0123456789xXabcdefABCDEFuUlL") != std::string::npos && !floatLiteral(body)))
       continue;
     bool hasNumber = false, ok = true, call = false, namesKnown = true;
@@ -1278,7 +1458,16 @@ void importCHeaders(std::vector<SourceFile>& files, std::vector<LexResult>& lexe
         "void __builtin_prefetch(const void*, ...)", "void* __builtin_alloca(__SIZE_TYPE__)",
         // (the tzcnt instruction, clang's bmiintrin.h's __tzcnt_u64 is a call of)
         "unsigned short __builtin_ia32_tzcnt_u16(unsigned short)", "unsigned int __builtin_ia32_tzcnt_u32(unsigned int)",
-        "unsigned long long __builtin_ia32_tzcnt_u64(unsigned long long)"})
+        "unsigned long long __builtin_ia32_tzcnt_u64(unsigned long long)",
+        // (the rotates clang's ia32intrin.h's __rolb ... __rorq are calls of: MinGW-w64's intrin.h has
+        // `#define _rotl64 __rolq`)
+        "unsigned char __builtin_rotateleft8(unsigned char, unsigned char)", "unsigned short __builtin_rotateleft16(unsigned short, unsigned short)",
+        "unsigned int __builtin_rotateleft32(unsigned int, unsigned int)",
+        "unsigned long long __builtin_rotateleft64(unsigned long long, unsigned long long)",
+        "unsigned char __builtin_rotateright8(unsigned char, unsigned char)",
+        "unsigned short __builtin_rotateright16(unsigned short, unsigned short)",
+        "unsigned int __builtin_rotateright32(unsigned int, unsigned int)",
+        "unsigned long long __builtin_rotateright64(unsigned long long, unsigned long long)"})
   {
     std::string text = declaration;
     size_t start = text.find("__builtin_"), end = text.find('(', start);
@@ -1299,7 +1488,7 @@ void importCHeaders(std::vector<SourceFile>& files, std::vector<LexResult>& lexe
   }
   uint64_t hash = 1469598103934665603ull;
   // the version of what the cache holds (macroConstants' rules, vaListForSysV: 12 for AAPCS64's va_list), then what it is made from
-  for (unsigned char c : "kpp import 16\n" + wrapper + includeArgs + "\n" + toolchain)
+  for (unsigned char c : "kpp import 17\n" + wrapper + includeArgs + "\n" + toolchain)
     hash = (hash ^ c) * 1099511628211ull;
   std::filesystem::path cacheDir = std::filesystem::temp_directory_path(ec) / "kpp-imports";
   std::filesystem::create_directories(cacheDir, ec);
@@ -1369,7 +1558,10 @@ void importCHeaders(std::vector<SourceFile>& files, std::vector<LexResult>& lexe
     std::string definesText = readWholeFile(defines);
     std::map<std::string, std::string> expansions = expandMacroCalls(definesText, wrapper, cacheDir / (own + ".x.c"), clang, includeArgs);
     text = readWholeFile(preprocessed);
-    text += macroConstants(definesText, expansions, typedefNames(text), valueNames(text));
+    std::set<std::string> renamedFunctions;
+    std::string macroTypes = renameNamesBeforeTheirMacros(text, definesText, options.target.mac() ? "_" : "", renamedFunctions);
+    text += macroTypes;
+    text += macroConstants(definesText, expansions, typedefNames(text), valueNames(text), renamedFunctions);
     std::string packProblem = applyPragmaPack(text);
     if (!packProblem.empty())
     {

@@ -936,9 +936,17 @@ auto codegen::Emitter::globalForOnce(VariableDecl* v, Node* at, const Ty* classT
   // private one keeps its file's prefix, should the parser ever allow it: design.md 15 refuses
   // it today, kpp/private_variable_in_extern_c_is_error.)
   bool cName = (v->flags & DF_ExternC) && !global.owningClass(v) && filePrivatePrefix(v).empty();
-  std::string name = classTy ? instanceName
-                     : cName ? "@\"" + sym(v->name.last().symbol) + "\""
-                             : "@\"" + withSpecialisationArgs(qualifiedName(v), v) + "\"";
+  // A constant the C import writes for a header's macro (`const auto dn_expand = __dn_expand;`, of a
+  // function or a value) is no C symbol: of the macro's name it was a definition of a symbol a library
+  // may define as well, where the link took the library's (`#define first firstWide` beside the
+  // header's own function first: a load of the function's code as the constant's pointer). Nor is a
+  // constant a header defines with its value and without extern (`static const int limit = 8;`): each
+  // C file including the header has its own.
+  bool macroConstant = cName && v->file && v->file->isImported && v->init && !(v->flags & DF_Extern) && t->isConst;
+  std::string name = classTy        ? instanceName
+                     : macroConstant ? "@\"kpp.macro." + sym(v->name.last().symbol) + "\""
+                     : cName         ? "@\"" + sym(v->name.last().symbol) + "\""
+                                     : "@\"" + withSpecialisationArgs(qualifiedName(v), v) + "\"";
   if (classTy)
     instanceGlobals[instanceName] = name;
   else

@@ -359,6 +359,22 @@ builds win less unless machine code is cached per function.
   is spelled as the program's `const auto TRUE = 1;` (UE's AllowWindowsPlatformTypes.h, converted); of another
   value it stays an error (specs interop/c_import_constant_written_alike, c_import_define_unicode_typedef_alike,
   c_import_constant_of_another_value_is_error).
+- **A header's macro of a name the headers declare (2026-11-30).** A header that declares a type or a
+  function and then makes its name a macro of another one of the same kind (the Windows SDK's tlhelp32.h
+  under UNICODE: the ANSI PROCESSENTRY32 and Process32First, then `#define PROCESSENTRY32 PROCESSENTRY32W`
+  and `#define Process32First Process32FirstW`; MinGW-w64's intrin.h: `_rotl64` declared, then `#define
+  _rotl64 __rolq`) means in the program what C code after the header reads: PROCESSENTRY32 is
+  PROCESSENTRY32W, Process32First is Process32FirstW. The headers' own uses of the name, all before the
+  macro, keep what they were written with: the import renames them `NAME__before_its_macro`, a function's
+  declaration keeping its C symbol through an asm label (macOS's with its `_`), and gives NAME the macro's
+  meaning, a typedef of the type or a constant of the function, as other macros of a function are
+  (`const auto _rotl64 = __rolq;`). Such a constant is no C symbol: it is named `kpp.macro.NAME`, beside
+  the header's function of NAME that a C library defines. A macro of an enumerator's name stays a
+  constant of its value. Until then the import kept the header's declaration of NAME and dropped the
+  macro: a program's PROCESSENTRY32 was the ANSI struct and its Process32First the ANSI function, which it
+  called without an error, a silent wrong answer (Unreal Engine's Core, whose Windows::PROCESSENTRY32 is
+  PROCESSENTRY32W: FProcEnumInfo's constructor matched no declaration). Spec
+  interop/c_macro_renaming_a_name_the_header_declares.
 - **Converted code imports once per library (kovarex, 2026-11-02).** An import is the whole program's
   wherever it is written, so the converter writes no import into a converted file: each library's
   (each converted root's) C headers are imported once, in its `c-imports.kpp` (src/c-imports.kpp for
@@ -6160,11 +6176,13 @@ Done before Q1 and Q2 were decided; what changed with them is in the next sectio
   no header does, and C code calls them (29 calls in the game's `#ifdef __GNUC__` branches, glibc's
   inline functions). The import declares the ones C code calls: `__builtin_clz`, `__builtin_ctz` and
   `__builtin_popcount` with their `l` (the target's C long) and `ll` forms, `__builtin_bswap16`,
-  `32` and `64`, `__builtin_expect`, `__builtin_prefetch` and `__builtin_alloca`; the code generator
-  emits each as clang does, beside MSVC's intrinsics (gccBuiltin). cpuid.h's `__get_cpuid_max`,
+  `32` and `64`, `__builtin_expect`, `__builtin_prefetch` and `__builtin_alloca`, and clang's rotations
+  `__builtin_rotateleft8` to `64` and `__builtin_rotateright8` to `64` (2026-11-30: clang's ia32intrin.h's
+  `__rolb` to `__rorq` call them, MinGW-w64's `_rotl64`); the code generator emits each as clang does,
+  beside MSVC's intrinsics (gccBuiltin). cpuid.h's `__get_cpuid_max`,
   `__get_cpuid` and `__get_cpuid_count`, inline functions whose bodies are inline asm (which codegen
   refuses), are its cpuid instruction, as MSVC's `__cpuid` is: the game's SystemUtil on Linux. Specs
-  interop/c_gcc_builtins and interop/c_cpuid_header.
+  interop/c_gcc_builtins, interop/c_gcc_rotate_builtins and interop/c_cpuid_header.
 - **Function types of C's calling convention (thread B, 2026-11-05, after thread D's 088b6d2e).** A
   kpp function passes a struct by value as a pointer to a copy; a C function as its target's C does
   (MS x64: 1, 2, 4 and 8 bytes in a register; SysV: up to 16 bytes in registers by class, larger on
