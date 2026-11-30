@@ -3552,11 +3552,14 @@
             i += 14;
             continue;
           }
-          if ((name == "in_place_type_t" || name == "in_place_type") && i > 0 && toks[i - 1].is(P::LParen) && i + 3 < toks.size() && toks[i + 3].is(P::Less))
+          if ((name == "in_place_type_t" || name == "in_place_type") && i > 0 && toks[i - 1].is(P::LParen) && i + 3 < toks.size() && toks[i + 3].is(P::Less) &&
+              !(i > 1 && toks[i - 2].getKind() == TokenKind::Identifier && isVariantUnionName(spelling(i - 2))))
           {
             // `f(std::in_place_type_t<T>(), a, b)`, a std::variant built in place as its alternative
             // T (DrawCommandBatch's batches.emplace_back): the alternative's own constructor,
-            // `f(T(a, b))`, which sets the typed union's alternative from the value.
+            // `f(T(a, b))`, which sets the typed union's alternative from the value. (Not in a
+            // construction of the variant itself, `V(std::in_place_type<T>, a)`, which
+            // variantConstruction writes `V(V::T, a)`.)
             uint32_t j = i + 4;
             int depth = 0;
             for (; j < toks.size(); ++j)

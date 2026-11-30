@@ -2437,6 +2437,10 @@ of TemplateHelpers), which routes the 9 unions' save and load through the member
 An alternative named like a type hides the type inside the union, so the converter qualifies such
 names in the alternatives' types, now also inside template arguments (`Pair<::EntityWithQualityID,
 ::EntityWithQualityID>`): UndoActionDescription's and TextDrawSection's unions lay out, 23,526.
+For OpenTTD (2026-11-30): `typedef std::variant<...> V;` is an alias as `using V = ...;` is, and a construction in
+place in braces, `V{std::in_place_type<T>, args...}`, is `V{V::T, args...}` as one in parentheses is, also in a
+macro's expansion (table/settings.h's NSD, its 427 settings), by the text: the union by its name as written, T as the
+variant spells it.
 
 static_assert became a real check on master 89058a6 (the headline now includes kpp\Lua: 23,548).
 Until then the game's 470 static_asserts were parsed and never evaluated, so the step adds lines

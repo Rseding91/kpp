@@ -758,7 +758,9 @@
           if (hoistLocalFunctionDeclarations(static_cast<DeclStmt*>(s)))
             break;
           for (Decl* d : static_cast<DeclStmt*>(s)->decls)
-            if (d->kind == NodeKind::VariableDecl)
+            if (d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef))
+              recordVariantDeclaration(d, false); // a block's `typedef std::variant<...> V;`
+            else if (d->kind == NodeKind::VariableDecl)
               walkExpr(static_cast<VariableDecl*>(d)->init, owner);
             else if (d->kind == NodeKind::UsingAliasDecl)
               recordVariantDeclaration(d, false); // a block's `using V = std::variant<...>;`
@@ -1216,7 +1218,10 @@
         {
           auto* cast = static_cast<FunctionalCastExpr*>(e);
           if (const VariantInfo* info = variants ? variantOfType(cast->type) : nullptr)
-            variantConstruction(*info, cast->type->token, cast->args);
+            variantConstruction(*info, cast->type->token,
+                                cast->braced && cast->args.size() == 1 && cast->args[0]->kind == NodeKind::BraceInitExpr
+                                  ? static_cast<BraceInitExpr*>(cast->args[0])->args // (`V{...}`: its braces' elements)
+                                  : cast->args);
           walkExprs(cast->args, owner);
           break;
         }
