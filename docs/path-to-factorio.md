@@ -866,8 +866,11 @@ Every other name is undefined, as in C, but a file's own `#define` and `#undef` 
 where they stand, and an `#include` of a converted header brings what that header leaves defined
 (HAS_SSE2 from CpuIntrinsincs.hpp, DEBUG_NAVMESH_STATS, DEV_ONLY_DEBUG_TOOL and IMGUI_ENABLED from
 the debug headers, CXXOPTS_HAS_OPTIONAL inside cxxopts.hpp). A header is preprocessed once, on its
-own, so it does not see what its includer defined before including it (no game header depends on
-that). An `#if` on a name that no build flag and no converted file defines, outside the list of
+own, so its `#if` lines do not see what its includer defined before including it (no game header
+depends on that). Its macro uses do where one source file includes it: they expand the function-like
+macros that file defines before the include and those of the headers it includes before it, as the
+C++ build compiles the header's text there (OpenTTD's table headers: table/heightmap_colours.h uses
+smallmap_gui.cpp's MKCOLOUR, the settings table saveload.h's SLE_OBJECT_ADDRESS). An `#if` on a name that no build flag and no converted file defines, outside the list of
 names undefined on purpose (`undefinedOnPurpose`: other platforms, compilers and build types, and
 the debug switches the sources keep commented out), gets a TODO saying it was taken as undefined;
 on this tree there is none. The front end lexes each file with the same branches

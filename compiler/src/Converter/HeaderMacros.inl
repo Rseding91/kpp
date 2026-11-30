@@ -9,7 +9,8 @@ std::map<std::string, std::pair<std::vector<std::string>, std::string>> readHead
                                                                                        const std::set<std::string>* functionMacroNames = nullptr,
                                                                                        const std::set<std::string>* writtenOut = nullptr,
                                                                                        std::set<std::string>* values = nullptr,
-                                                                                       std::set<std::string>* definedValues = nullptr)
+                                                                                       std::set<std::string>* definedValues = nullptr,
+                                                                                       const std::filesystem::path* stopAtInclude = nullptr)
 {
   std::map<std::string, std::pair<std::vector<std::string>, std::string>> macros;
   for (const std::filesystem::path& path : paths)
@@ -82,6 +83,18 @@ std::map<std::string, std::pair<std::vector<std::string>, std::string>> readHead
       if (p == std::string::npos || line[p] != '#')
         continue;
       p = line.find_first_not_of(" \t", p + 1);
+      // (stopAtInclude: the macros a file defines before the line that includes that header, includerMacros)
+      if (stopAtInclude && p != std::string::npos && line.compare(p, 7, "include") == 0)
+      {
+        size_t open = line.find_first_of("<\"", p + 7);
+        size_t close = open == std::string::npos ? open : line.find(line[open] == '<' ? '>' : '"', open + 1);
+        std::string spelled = close == std::string::npos ? std::string() : std::filesystem::path(line.substr(open + 1, close - open - 1)).generic_string();
+        std::string target = stopAtInclude->generic_string();
+        if (!spelled.empty() && target.size() >= spelled.size() && target.compare(target.size() - spelled.size(), spelled.size(), spelled) == 0 &&
+            (target.size() == spelled.size() || target[target.size() - spelled.size() - 1] == '/'))
+          break;
+        continue;
+      }
       if (p != std::string::npos && line.compare(p, 5, "undef") == 0)
       {
         // What the header leaves defined is what its includers see.

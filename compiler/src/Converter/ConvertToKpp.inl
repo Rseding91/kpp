@@ -749,6 +749,60 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
           out.push_back(&includedHeaderMacros[directory->second]);
     return out;
   };
+  // The function-like macros a C++ header's one includer, a source file, defines before including it, from its own
+  // #defines before that line and the headers it includes before it: the header's text is compiled with them, and it
+  // uses them (OpenTTD's table headers: smallmap_gui.cpp's MKCOLOUR in table/heightmap_colours.h, saveload.h's
+  // SLE_OBJECT_ADDRESS in the settings table settings.cpp includes). The header's own macros come first (seedHeaderMacros).
+  std::map<size_t, MacroMap> includerContexts;
+  std::vector<std::vector<size_t>> includersOf; // (by the header, once)
+  auto includerContext = [&](size_t h) -> const MacroMap*
+  {
+    if (auto known = includerContexts.find(h); known != includerContexts.end())
+      return known->second.empty() ? nullptr : &known->second;
+    MacroMap& context = includerContexts[h];
+    std::string extension = inputs[h].path.extension().string();
+    if (inputs[h].c || extension == ".cpp" || extension == ".cc" || extension == ".cxx")
+      return nullptr;
+    if (includersOf.empty())
+    {
+      includersOf.resize(inputs.size());
+      for (size_t k = 0; k < inputs.size(); ++k)
+        for (size_t inc : std::set<size_t>(includedInputs[k].begin(), includedInputs[k].end()))
+          includersOf[inc].push_back(k);
+    }
+    if (includersOf[h].size() != 1)
+      return nullptr;
+    size_t includer = includersOf[h][0];
+    std::string includerExtension = inputs[includer].path.extension().string();
+    if (inputs[includer].c || (includerExtension != ".cpp" && includerExtension != ".cc" && includerExtension != ".cxx"))
+      return nullptr;
+    // its own, then the headers' it includes before the header, depth first, each once (the first to define a name gives it)
+    context = readHeaderMacros({inputs[includer].path}, configuration, nullptr, nullptr, nullptr, &functionMacroNames, nullptr, nullptr, nullptr,
+                               &inputs[h].path);
+    std::set<size_t> seen = {includer, h};
+    std::function<void(size_t)> visit = [&](size_t k)
+    {
+      for (size_t inc : includedInputs[k])
+        if (seen.insert(inc).second)
+        {
+          visit(inc);
+          for (const auto& [name, macro] : macrosOf(inc))
+            context.emplace(name, macro);
+        }
+    };
+    for (size_t inc : includedInputs[includer])
+    {
+      if (inc == h)
+        break;
+      if (seen.insert(inc).second)
+      {
+        visit(inc);
+        for (const auto& [name, macro] : macrosOf(inc))
+          context.emplace(name, macro);
+      }
+    }
+    return context.empty() ? nullptr : &context;
+  };
   // Hand-written override files, parsed once: what they define replaces the converted definitions.
   std::map<std::string, std::unique_ptr<OverrideFile>> overrideFiles;
   auto overrideFor = [&](const std::string& key) -> OverrideFile*
@@ -1225,6 +1279,8 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     if (auto ip = inputByPath.find(pathKey(in.path)); ip != inputByPath.end())
     {
       fc.includedMacros = visibleMacros(ip->second);
+      if (const MacroMap* context = includerContext(ip->second))
+        fc.includedMacros.push_back(context);
       fc.objectMacros = visibleObjectMacros(ip->second);
       if (!in.c)
         fc.valueMacros = visibleValueMacros(ip->second);
