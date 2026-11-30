@@ -375,6 +375,31 @@ builds win less unless machine code is cached per function.
   called without an error, a silent wrong answer (Unreal Engine's Core, whose Windows::PROCESSENTRY32 is
   PROCESSENTRY32W: FProcEnumInfo's constructor matched no declaration). Spec
   interop/c_macro_renaming_a_name_the_header_declares.
+- **A macro constant's body and its type (2026-11-30).** A body that compares (`==`, `!=`, `<`, `>`, `<=`, `>=`),
+  chooses (`?:`) or takes a remainder (`%`) is a constant too, as one of other arithmetic is (winbase.h's `#define
+  PROC_THREAD_ATTRIBUTE_HANDLE_LIST ProcThreadAttributeValue (ProcThreadAttributeHandleList, FALSE, TRUE, FALSE)`, which
+  chooses by `(Thread != FALSE) ? PROC_THREAD_ATTRIBUTE_THREAD : 0`, was none: Unreal's "'PROC_THREAD_ATTRIBUTE_HANDLE_LIST'
+  is not declared"); one with an assignment's `=` never is. Its type is C's: the value of a comparison or a logical
+  operator (`(A <= B)`, `(A && B)`, `!A`, as all of the body) is an int, where kpp's operators make a bool; a body that is
+  one string literal (`"text"`, `L"text"`, in parentheses or not) is a string, and one with a string literal inside a
+  sizeof a number of sizeof's type: ktmtypes.h's `(sizeof (L"\\Enlistment\\") + (38 * sizeof (WCHAR)))` was a
+  `const wchar_t*` of the number's value, with no error, and printing one crashed (a silent wrong answer); wininet.h's
+  `(INTERNET_MAX_SCHEME_LENGTH + sizeof("://") + INTERNET_MAX_PATH_LENGTH)` was none. String literals beside each other in
+  a body, and the names of macros whose body is such literals (glibc's `#define PRId64 __PRI64_PREFIX "d"` with `#define
+  __PRI64_PREFIX "l"`, wincrypt.h's `CERT_GROUP_POLICY_SYSTEM_STORE_REGPATH L"\\EFS"`), are the one literal C reads: such
+  a body was a `const char*` without its value, so PRId64 printed as an empty string (a silent wrong answer), and literals
+  alone beside each other made no constant. A literal beside anything else (a number's macro, a literal of the other
+  width) makes no constant, so a use of the name is an error. A choice's or a comma expression's type is that of the
+  operands that give its value (`c ? a : b`'s second and third, a comma's last one): kpp's type of it, whatever the
+  condition's, or C's int where they compare. A list, values with commas between them outside parentheses (d3d9types.h's
+  `#define D3DSINCOSCONST1 -1.5500992e-006f, ...`, which C code writes in braces), is no expression and no constant (its
+  declaration was a parse error, ignored). A body with a function-like macro, which clang expands in the import's own
+  file, is no constant where its value is the place of its use (`__LINE__`, `__FILE__`, `__COUNTER__`: OpenCL's
+  CL_PROGRAM_STRING_DEBUG_INFO, a `STRINGIFY(__LINE__)`), as kpp has no use of a macro to expand it at: the import
+  expands each such body twice, on other lines of another file, and keeps the ones that come out the same. Such a body
+  was a constant of that file's line or count, a silent wrong answer. Specs interop/c_macro_constant_with_a_comparison,
+  c_macro_constant_with_a_string_in_sizeof, c_macro_string_concatenation,
+  c_macro_constant_of_a_choice_or_a_comma_expression, c_macro_of_a_list_is_error, c_macro_of_the_place_of_its_use_is_error.
 - **Converted code imports once per library (kovarex, 2026-11-02).** An import is the whole program's
   wherever it is written, so the converter writes no import into a converted file: each library's
   (each converted root's) C headers are imported once, in its `c-imports.kpp` (src/c-imports.kpp for

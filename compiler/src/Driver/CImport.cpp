@@ -140,9 +140,16 @@ std::map<std::string, std::string> expandMacroCalls(const std::string& defines, 
   std::map<std::string, std::string> out;
   if (names.empty())
     return out;
+  // Each one twice, the second time on other lines of another file: a body whose expansion is where it is used
+  // (`__LINE__`, `__FILE__`, `__COUNTER__`: OpenCL's cl.h's `#define CL_PROGRAM_STRING_DEBUG_INFO "#line "
+  // __CL_STRINGIFY(__LINE__) " \"" __FILE__ "\" \n\n"`) expands to two texts and stays as it is, no constant: in C its
+  // value is the place of each use, not this file's line.
   std::string text = wrapper + "\n";
   for (size_t i = 0; i < names.size(); ++i)
     text += "__kpp_x_" + std::to_string(i) + "__ " + names[i] + "\n";
+  text += "#line 1 \"kpp-import-elsewhere\"\n";
+  for (size_t i = 0; i < names.size(); ++i)
+    text += "__kpp_y_" + std::to_string(i) + "__ " + names[i] + "\n";
   std::filesystem::path expanded = source;
   expanded.replace_extension(".pp");
   FILE* w = fopen(source.string().c_str(), "wb");
@@ -153,6 +160,7 @@ std::map<std::string, std::string> expandMacroCalls(const std::string& defines, 
   if (host::shell("\"" + clang + "\" -x c -w" + includeArgs + " \"" + source.string() + "\" -E -P -o \"" + expanded.string() + "\"") != 0)
     return out; // the bodies stay as they are (not constants)
   std::string result = readWholeFile(expanded);
+  std::map<size_t, std::string> first, second;
   for (size_t p = 0; p < result.size();) // the markers' lines (one with an empty expansion is the marker alone)
   {
     size_t end = result.find('\n', p);
@@ -160,7 +168,8 @@ std::map<std::string, std::string> expandMacroCalls(const std::string& defines, 
       end = result.size();
     std::string line = result.substr(p, end - p);
     p = end + 1;
-    if (line.rfind("__kpp_x_", 0) != 0)
+    bool again = line.rfind("__kpp_y_", 0) == 0;
+    if (!again && line.rfind("__kpp_x_", 0) != 0)
       continue;
     size_t close = line.find("__ ", 8);
     if (close == std::string::npos)
@@ -169,9 +178,11 @@ std::map<std::string, std::string> expandMacroCalls(const std::string& defines, 
     std::string body = line.substr(close + 3);
     while (!body.empty() && (body.back() == ' ' || body.back() == '\r'))
       body.pop_back();
-    if (index < names.size() && !body.empty())
-      out[names[index]] = body;
+    (again ? second : first)[index] = body;
   }
+  for (const auto& [index, body] : first)
+    if (index < names.size() && !body.empty() && second.count(index) && second.at(index) == body)
+      out[names[index]] = body;
   return out;
 }
 
@@ -548,6 +559,7 @@ std::string macroConstants(const std::string& defines, const std::map<std::strin
   std::string out = "\n// Object-like macros, as constants.\n";
   // Names of object-like macros with a body: a body may refer to them (INFINITY uses _HUGE_ENUF).
   std::set<std::string> candidates;
+  std::map<std::string, std::string> bodies; // each one's body, internal ones' too (glibc's __PRI64_PREFIX)
   {
     size_t p = 0;
     while (p < defines.size())
@@ -563,6 +575,10 @@ std::string macroConstants(const std::string& defines, const std::map<std::strin
       if (nameEnd == std::string::npos || line[nameEnd] == '(' || nameEnd + 1 >= line.size())
         continue;
       candidates.insert(line.substr(8, nameEnd - 8));
+      std::string body = line.substr(nameEnd + 1);
+      while (!body.empty() && (body.back() == ' ' || body.back() == '\r'))
+        body.pop_back();
+      bodies[line.substr(8, nameEnd - 8)] = body;
     }
   }
   static const std::set<std::string> typeWords = {"float", "double", "int", "long", "short", "char", "unsigned", "signed", "const",
@@ -616,6 +632,235 @@ std::string macroConstants(const std::string& defines, const std::map<std::strin
       if (floating)
         return true;
       i = j - 1;
+    }
+    return false;
+  };
+  // The body without the parentheses around all of it, and its blanks at either end.
+  auto unwrapped = [](std::string s)
+  {
+    for (;;)
+    {
+      size_t first = s.find_first_not_of(' '), last = s.find_last_not_of(' ');
+      if (first == std::string::npos)
+        return std::string();
+      s = s.substr(first, last - first + 1);
+      if (s.front() != '(' || s.back() != ')')
+        return s;
+      int depth = 0;
+      size_t close = 0;
+      for (char quote = 0; close < s.size(); ++close)
+      {
+        char c = s[close];
+        if (quote)
+        {
+          if (c == '\\')
+            ++close;
+          else if (c == quote)
+            quote = 0;
+        }
+        else if (c == '"' || c == '\'')
+          quote = c;
+        else if (c == '(')
+          ++depth;
+        else if (c == ')' && --depth == 0)
+          break;
+      }
+      if (close != s.size() - 1)
+        return s; // (`(a) + (b)`)
+      s = s.substr(1, s.size() - 2);
+    }
+  };
+  // A body that is one string literal, `"text"` or `L"text"`, in parentheses or not; not one that has one inside, as
+  // wininet.h's `#define INTERNET_MAX_URL_LENGTH (INTERNET_MAX_SCHEME_LENGTH + sizeof("://") + INTERNET_MAX_PATH_LENGTH)`, a
+  // number (until 2026-11-30 a `const char*` of the number's value, which printing crashed on).
+  auto stringLiteral = [&](const std::string& body)
+  {
+    std::string s = unwrapped(body);
+    if (s.rfind("L\"", 0) == 0)
+      s.erase(0, 1);
+    return s.size() >= 2 && s.front() == '"' && s.find('"', 1) == s.size() - 1;
+  };
+  // A body of string literals beside each other, or beside names of macros of them (glibc's `#define PRId64
+  // __PRI64_PREFIX "d"`, under `# define __PRI64_PREFIX "l"`), which C reads as one literal: the literals beside each
+  // other, which kpp reads as one too (`"l" "d"`), or "" when the body is no such thing (or mixes `L"` with `"`).
+  std::function<std::string(const std::string&, int)> concatenation = [&](const std::string& body, int depth) -> std::string
+  {
+    std::string out;
+    size_t pieces = 0;
+    bool wide = false;
+    for (size_t i = 0; i < body.size() && depth < 8;)
+    {
+      std::string piece;
+      if (body[i] == ' ')
+      {
+        ++i;
+        continue;
+      }
+      if (body[i] == '"' || body.compare(i, 2, "L\"") == 0)
+      {
+        size_t start = i;
+        for (i += body[i] == 'L' ? 2 : 1; i < body.size() && body[i] != '"'; ++i)
+          i += body[i] == '\\';
+        if (i >= body.size())
+          return "";
+        piece = body.substr(start, ++i - start);
+      }
+      else if (isalpha((unsigned char)body[i]) || body[i] == '_')
+      {
+        size_t start = i;
+        while (i < body.size() && (isalnum((unsigned char)body[i]) || body[i] == '_'))
+          ++i;
+        auto named = bodies.find(body.substr(start, i - start));
+        piece = named == bodies.end() ? "" : stringLiteral(named->second) ? unwrapped(named->second) : concatenation(named->second, depth + 1);
+        if (piece.empty())
+          return "";
+      }
+      else
+        return "";
+      if (pieces++ && (piece[0] == 'L') != wide)
+        return "";
+      wide = piece[0] == 'L';
+      out += (out.empty() ? "" : " ") + piece;
+    }
+    return pieces >= 2 ? out : "";
+  };
+  // A body with a string literal beside a name (`NAME "d"`, `"d" NAME`), which C reads as two literals made one and
+  // kpp's C as no expression, not a sizeof's operand (`sizeof("://")`) or a cast's (`((LPCWSTR)L"text")`).
+  auto literalBesideName = [](const std::string& body)
+  {
+    auto nameCharacter = [](char c) { return isalnum((unsigned char)c) || c == '_' || c == '"'; };
+    for (size_t i = 0; i < body.size(); ++i)
+    {
+      if (body[i] != '"')
+        continue;
+      size_t start = i > 0 && body[i - 1] == 'L' ? i - 1 : i; // (its L is the literal's)
+      size_t before = start == 0 ? std::string::npos : body.find_last_not_of(' ', start - 1);
+      size_t close = i + 1;
+      while (close < body.size() && body[close] != '"')
+        close += body[close] == '\\' ? 2 : 1;
+      size_t after = close < body.size() ? body.find_first_not_of(' ', close + 1) : std::string::npos;
+      if ((before != std::string::npos && nameCharacter(body[before])) || (after != std::string::npos && nameCharacter(body[after])))
+        return true;
+      i = close;
+    }
+    return false;
+  };
+  // A body whose value a comparison or a logical operator makes (`==`, `!=`, `<`, `>`, `<=`, `>=`, `&&`, `||` outside
+  // parentheses, or a `!` of all of it): C's int, which kpp's operators make a bool.
+  auto truthValue = [&](const std::string& body)
+  {
+    std::string s = unwrapped(body);
+    int lowest = 0; // the lowest precedence of a binary operator outside parentheses, C's: ?: 1, || 2, && 3, ... * / % 11
+    int depth = 0;
+    bool operand = false; // whether an operand ends just before, so that an operator after it is a binary one
+    for (size_t i = 0; i < s.size(); ++i)
+    {
+      char c = s[i];
+      if (c == '"' || c == '\'')
+      {
+        for (++i; i < s.size() && s[i] != c; ++i)
+          i += s[i] == '\\';
+        operand = true;
+        continue;
+      }
+      if (isalnum((unsigned char)c) || c == '_' || c == '.' || c == ')')
+      {
+        depth -= c == ')';
+        operand = true;
+        continue;
+      }
+      if (c == ' ')
+        continue;
+      if (c == '(' || depth > 0)
+      {
+        depth += c == '(';
+        operand = false;
+        continue;
+      }
+      // C's precedence: ?: 1, || 2, && 3, | 4, ^ 5, & 6, == != 7, < > <= >= 8, << >> 9, + - 10, * / % 11
+      std::string two = s.substr(i, 2);
+      if (two == "->")
+      {
+        ++i; // (a member's, `p->m`: no operator)
+        continue;
+      }
+      int level = 0;
+      if (two == "||" || two == "&&" || two == "==" || two == "!=" || two == "<=" || two == ">=" || two == "<<" || two == ">>")
+      {
+        level = two == "||" ? 2 : two == "&&" ? 3 : two == "==" || two == "!=" ? 7 : two[0] == two[1] ? 9 : 8;
+        ++i;
+      }
+      else if (c == '?' || c == ':')
+        level = 1;
+      else if (c == '<' || c == '>')
+        level = 8;
+      else if (operand && (c == '*' || c == '/' || c == '%')) // (a binary operator, after an operand: not `*p`, `-x`, `&x`)
+        level = 11;
+      else if (operand)
+        level = c == '|' ? 4 : c == '^' ? 5 : c == '&' ? 6 : c == '+' || c == '-' ? 10 : 0;
+      if (level && (!lowest || level < lowest))
+        lowest = level;
+      operand = false;
+    }
+    return lowest == 2 || lowest == 3 || lowest == 7 || lowest == 8 || (!lowest && !s.empty() && s.front() == '!');
+  };
+  // The operands that give a body its value: a comma expression's last one, a choice's second and third (`c ? a : b`,
+  // whose condition's type is not the value's), the body itself otherwise.
+  std::function<void(const std::string&, std::vector<std::string>&)> valueOperands = [&](const std::string& body,
+                                                                                        std::vector<std::string>& operands)
+  {
+    std::string s = unwrapped(body);
+    size_t comma = std::string::npos, question = std::string::npos, colon = std::string::npos;
+    int depth = 0, inner = 0; // inner: the choices inside the first one's second operand, not closed yet
+    for (size_t i = 0; i < s.size(); ++i)
+    {
+      char c = s[i];
+      if (c == '"' || c == '\'')
+      {
+        for (++i; i < s.size() && s[i] != c; ++i)
+          i += s[i] == '\\';
+        continue;
+      }
+      depth += c == '(' ? 1 : c == ')' ? -1 : 0;
+      if (depth != 0)
+        continue;
+      if (c == ',')
+        comma = i;
+      else if (c == '?' && question == std::string::npos)
+        question = i;
+      else if (c == '?' && colon == std::string::npos)
+        ++inner;
+      else if (c == ':' && question != std::string::npos && colon == std::string::npos && inner-- == 0)
+        colon = i;
+    }
+    if (comma != std::string::npos)
+      valueOperands(s.substr(comma + 1), operands);
+    else if (question != std::string::npos && colon != std::string::npos)
+    {
+      valueOperands(s.substr(question + 1, colon - question - 1), operands);
+      valueOperands(s.substr(colon + 1), operands);
+    }
+    else
+      operands.push_back(s);
+  };
+  // A body that is a list, values with commas between them outside parentheses, which C code writes in braces
+  // (d3d9types.h's `#define D3DSINCOSCONST1 -1.5500992e-006f, -2.1701389e-005f, 0.0026041667f, 0.00026041668f`, for
+  // `float c[4] = {D3DSINCOSCONST1};`): no expression, so no constant (its declaration was a parse error, ignored).
+  auto listOfValues = [](const std::string& body)
+  {
+    int depth = 0;
+    for (size_t i = 0; i < body.size(); ++i)
+    {
+      char c = body[i];
+      if (c == '"' || c == '\'')
+      {
+        for (++i; i < body.size() && body[i] != c; ++i)
+          i += body[i] == '\\';
+        continue;
+      }
+      depth += c == '(' ? 1 : c == ')' ? -1 : 0;
+      if (depth == 0 && c == ',')
+        return true;
     }
     return false;
   };
@@ -677,6 +922,13 @@ std::string macroConstants(const std::string& defines, const std::map<std::strin
     bool internal = name.rfind("__", 0) == 0 && !renamedFunctions.count(name);
     if (name.empty() || body.empty() || (internal && body.find_first_not_of("0123456789xXabcdefABCDEFuUlL") != std::string::npos && !floatLiteral(body)))
       continue;
+    // (until 2026-11-30 a `const char*` that kpp's C read without its value, PRId64 printed as "")
+    if (std::string literals = concatenation(body, 0); !literals.empty())
+    {
+      out += std::string("const ") + (literals[0] == 'L' ? "wchar_t*" : "char*") + " " + name + " = " + literals + ";\n";
+      constants.insert(name);
+      continue;
+    }
     bool hasNumber = false, ok = true, call = false, namesKnown = true;
     int quotes = 0;
     std::string stringPrefix; // L before the body's string literal
@@ -688,7 +940,18 @@ std::string macroConstants(const std::string& defines, const std::map<std::strin
         ++quotes;
       else if (isdigit((unsigned char)c))
         hasNumber = hasNumber || !prevIdent; // a digit inside a name (_SAL1_1_) is not a number
-      else if (!(isalnum((unsigned char)c) || strchr("_ .+-*/()<>|&~!^,'\\xX", c)))
+      else if (c == '=')
+      {
+        // A comparison's (`!=`, `==`, `<=`, `>=`), never an assignment's (`=`, `|=`, `<<=`): winbase.h's
+        // `#define PROC_THREAD_ATTRIBUTE_HANDLE_LIST ProcThreadAttributeValue (ProcThreadAttributeHandleList, FALSE, TRUE,
+        // FALSE)`, whose ProcThreadAttributeValue chooses by `(Thread != FALSE) ? ... : 0`, until 2026-11-30 no
+        // constant, "'PROC_THREAD_ATTRIBUTE_HANDLE_LIST' is not declared" (Unreal's CreateProc).
+        char before = i > 0 ? body[i - 1] : ' ', after = i + 1 < body.size() ? body[i + 1] : ' ';
+        bool shift = (before == '<' || before == '>') && i > 1 && body[i - 2] == before;
+        if (shift || !(before == '!' || before == '<' || before == '>' || before == '=' || after == '='))
+          ok = false;
+      }
+      else if (!(isalnum((unsigned char)c) || strchr("_ .+-*/%()<>|&~!^,'?:\\xX", c)))
         ok = false;
       if ((isalpha((unsigned char)c) || c == '_') && !prevIdent && quotes % 2 == 0)
       {
@@ -729,7 +992,10 @@ std::string macroConstants(const std::string& defines, const std::map<std::strin
       valueAliases.insert(name);
       continue;
     }
-    if (!ok || call || (quotes != 0 && quotes != 2) || !namesKnown)
+    if (!ok || call || (quotes != 0 && quotes != 2) || !namesKnown || listOfValues(body))
+      continue;
+    // (a string literal beside a name that is no literal's macro, which kpp's C would read without its value)
+    if (quotes == 2 && literalBesideName(body))
       continue;
     if (!hasNumber && quotes == 0 && body.find('(') == std::string::npos && !aliasOfInteger && !aliasOfFloat)
     {
@@ -740,9 +1006,18 @@ std::string macroConstants(const std::string& defines, const std::map<std::strin
         laterAliases.emplace_back(name, body);
       continue;
     }
-    // A declared type where the body shows one: a cast, a string, a float or an integer literal.
+    // A declared type where the body shows one: a comparison, a cast, a string, a float or an integer literal. A
+    // choice's or a comma expression's is kpp's type of it (`c ? 1 : 2.5` a double, `(a < b, 2.5)` too), as C's
+    // conversions are kpp's, but where a comparison gives all of its value.
+    std::vector<std::string> operands;
+    valueOperands(body, operands);
+    bool chosen = operands.size() != 1 || operands[0] != unwrapped(body);
     std::string type = "auto";
-    if (body.rfind("((", 0) == 0 && body.find(')') != std::string::npos)
+    if (std::all_of(operands.begin(), operands.end(), truthValue))
+      type = "int"; // (`(Thread != FALSE)`, C's int whatever it compares; `true` printed where C prints 1)
+    else if (chosen)
+      type = "auto";
+    else if (body.rfind("((", 0) == 0 && body.find(')') != std::string::npos)
     {
       std::string cast = body.substr(2, body.find(')') - 2);
       // (blanks around the type: winnt.h's `#define STATUS_ACCESS_VIOLATION ((DWORD   )0xC0000005L)`)
@@ -760,7 +1035,7 @@ std::string macroConstants(const std::string& defines, const std::map<std::strin
       if (word && cast.find(' ') == std::string::npos && !constant)
         type = cast;
     }
-    else if (quotes == 2)
+    else if (quotes == 2 && stringLiteral(body))
       type = stringPrefix == "L" ? "wchar_t*" : "char*";
     else if (hasNumber && body.find_first_of("\"") == std::string::npos && floatingNumber(body))
       type = body.back() == 'f' || body.back() == 'F' ? "float" : "double";
@@ -775,7 +1050,7 @@ std::string macroConstants(const std::string& defines, const std::map<std::strin
       type = integerTypes[body];
     if (type == "auto" && aliasOfFloat)
       type = floatTypes[body];
-    if (type == "auto" && hasNumber && quotes == 0)
+    if (type == "auto" && hasNumber && quotes == 0 && !chosen)
     {
       // Names of other integer constants with numbers and operators (LLONG_MIN = (-__LONG_LONG_MAX__-1LL)):
       // an integer of the widest kind seen.
@@ -1488,7 +1763,7 @@ void importCHeaders(std::vector<SourceFile>& files, std::vector<LexResult>& lexe
   }
   uint64_t hash = 1469598103934665603ull;
   // the version of what the cache holds (macroConstants' rules, vaListForSysV: 12 for AAPCS64's va_list), then what it is made from
-  for (unsigned char c : "kpp import 17\n" + wrapper + includeArgs + "\n" + toolchain)
+  for (unsigned char c : "kpp import 18\n" + wrapper + includeArgs + "\n" + toolchain)
     hash = (hash ^ c) * 1099511628211ull;
   std::filesystem::path cacheDir = std::filesystem::temp_directory_path(ec) / "kpp-imports";
   std::filesystem::create_directories(cacheDir, ec);
