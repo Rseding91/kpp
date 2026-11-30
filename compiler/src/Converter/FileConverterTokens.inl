@@ -2867,6 +2867,18 @@
           i += 3;
           continue;
         }
+        if (t.getKind() == TokenKind::Identifier && (spelling(i).rfind("IID_", 0) == 0 || spelling(i).rfind("CLSID_", 0) == 0) && i > 2 &&
+            (toks[i - 1].is(P::EqEq) || toks[i - 1].is(P::NotEq)) && toks[i - 2].getKind() == TokenKind::Identifier &&
+            !(toks[i - 3].is(P::Dot) || toks[i - 3].is(P::Arrow) || toks[i - 3].is(P::ColonColon)) && i + 1 < toks.size() &&
+            !(toks[i + 1].is(P::LParen) || toks[i + 1].is(P::Dot) || toks[i + 1].is(P::Arrow) || toks[i + 1].is(P::ColonColon) || toks[i + 1].is(P::LBracket)))
+        {
+          // `riid == IID_IUnknown`, the id named as the SDK declares it (Unreal's FNLMEventListener::QueryInterface):
+          // compared by value as `iid == __uuidof(IUnknown)` is, riid a REFIID (a pointer, above).
+          insert(toks[i - 2].offset, "(memcmp(");
+          replace(toks[i - 1].offset, endOffset(i) - toks[i - 1].offset, ", &" + std::string(spelling(i)) + ", sizeof(IID)) " + std::string(spelling(i - 1)) + " 0)");
+          counts.add("interface ids compared by value");
+          continue;
+        }
         if (t.getKind() == TokenKind::Identifier && spelling(i) == "__uuidof" && i + 3 < toks.size() && toks[i + 1].is(P::LParen) &&
             toks[i + 2].getKind() == TokenKind::Identifier && toks[i + 3].is(P::RParen))
         {

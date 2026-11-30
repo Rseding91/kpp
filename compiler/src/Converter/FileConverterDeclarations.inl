@@ -974,7 +974,13 @@
       if (symbol == UINT32_MAX)
         return false;
       std::string_view name = symbols.name(symbol);
-      return name == "GUID" || name == "IID" || name == "CLSID" || name == "WICPixelFormatGUID";
+      if (name != "GUID" && name != "IID" && name != "CLSID" && name != "WICPixelFormatGUID")
+        return false;
+      // (an IID_ or CLSID_ name is passed by address by its name, with the SDK's ids: one the program declares, its
+      // `&` written twice, `&&IID_IThing`)
+      const QualifiedName& spelled = static_cast<NameExpr*>(e)->name;
+      std::string_view variable = spelled.parts.size() && spelled.parts[spelled.parts.size() - 1].symbol != UINT32_MAX ? symbols.name(spelled.parts[spelled.parts.size() - 1].symbol) : "";
+      return variable.rfind("IID_", 0) != 0 && variable.rfind("CLSID_", 0) != 0;
     }
     // `output << this->tagsByTagNumber.size()`: a std container's size() is a size_t in C++ and an
     // int in kpp (docs/stdlib/common.md), which a serialiser's operator<< writes in 4 bytes instead
