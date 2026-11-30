@@ -472,7 +472,11 @@ is a reference (kovarex, 2026-11-07, 23d): a copy is `[copy = this]`, the object
 Based on [macro-survey.md](macro-survey.md): Factorio's 611 macros and 22,647 expansions fall
 into eleven cases and none of them needs textual substitution, so kpp has no preprocessor. A `#` or
 `%:` line in kpp source is a compile error, each one reported (until 2026-11-06 it was skipped, so that
-`#ifdef NOPE` compiled its body); the C and C++ a conversion or an import reads keep theirs. The
+`#ifdef NOPE` compiled its body); the C and C++ a conversion or an import reads keep theirs. So is a name in
+capitals used as C++ uses a macro where a declaration stands, `NAME;`, `NAME(...)`, `NAME` before a `}` or a call among
+an enum's values (2026-11-30): the parser passes over such a use in the C++ it converts, which it cannot expand, and
+until then it did the same in kpp source, so a struct of Unreal's whose field macro the expansion had left declared
+none of its fields, with no error (spec language/macro_use_as_declaration_is_error). The
 replacements, in the order of how much code they remove:
 1. Tests and `check` in the compiler: `test name { ... }` declarations the compiler collects
    and the standard runner selects; `check(expr)` reports the text, the location and the operand
