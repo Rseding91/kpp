@@ -3735,9 +3735,43 @@ auto GlobalScope::Impl::deduceClassArgs(Span<const Ty*> patterns, Span<const Ty*
       }
       return;
     }
+    // An expansion whose pattern is a reference or a pointer to the pack (`Row<Types&...>`, `Row<const Types&...>`,
+    // `Row<K, Types*...>`; the pattern alone is what the written expansion leaves, since nothing else can name the pack
+    // unexpanded): each argument left gives an element, deduced as the pattern deduces it ([temp.deduct.type] 9). Until
+    // 2026-11-30 the first argument bound the pack to one type, so no call resolved (Unreal Engine's Swap of two
+    // TTuple<Types&...>, a zip iterator's elements).
+    if (Decl* pack = i + 1 == patterns.size() ? packUnderReferenceOrPointer(p) : nullptr)
+    {
+      if (out.find(pack))
+        return;
+      std::vector<const Ty*> elements;
+      for (size_t k = i; k < args.size(); ++k)
+      {
+        Subst each;
+        deduceArgument(p, args[k], each, depth + 1);
+        const Ty* element = each.find(pack);
+        if (each.failed || !element)
+        {
+          out.failed = true; // (`Row<Types*...>` given Row<i32>: no element fits the pattern)
+          return;
+        }
+        elements.push_back(element);
+      }
+      out.pairs.push_back({pack, types.pack(Span<const Ty*>{elements.data(), uint32_t(elements.size())})});
+      return;
+    }
     if (i < args.size())
       deduceArgument(p, args[i], out, depth + 1);
   }
+}
+
+auto GlobalScope::Impl::packUnderReferenceOrPointer(const Ty* t) -> Decl*
+{
+  if (!t || (!t->isReference() && t->kind != TyKind::Pointer))
+    return nullptr; // (a bare pack is the caller's own case; a class's or a function's pack is expanded inside it)
+  for (int i = 0; t && i < 8 && (t->isReference() || t->kind == TyKind::Pointer); ++i)
+    t = t->inner;
+  return isPackParam(t) ? t->decl : nullptr;
 }
 
 auto GlobalScope::Impl::deduceArgument(const Ty* pattern, const Ty* arg, Subst& out, int depth) -> void
