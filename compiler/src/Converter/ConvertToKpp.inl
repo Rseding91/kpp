@@ -454,6 +454,8 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   // without one).
   std::set<std::string> declaredFunctionNames;
   std::set<std::string> variableTemplateNames; // (FileConverter::variableTemplateNames)
+  std::map<std::string, std::pair<size_t, size_t>, std::less<>> fmtFormatFunctions; // (FileConverter::fmtFormatFunctions)
+  std::map<std::string, std::string, std::less<>> fmtFormatFunctionNames;
   auto collectFunctionNames = [&](auto& self, Span<Decl*> decls) -> void
   {
     for (Decl* d : decls)
@@ -466,6 +468,17 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
         auto* f = static_cast<FunctionDecl*>(d);
         if (f->returnType && !f->name.empty() && f->name.last().symbol != UINT32_MAX && f->name.last().special == 0)
           declaredFunctionNames.insert(std::string(symbols.name(f->name.last().symbol)));
+        if (size_t formatIndex = 0, least = 0; FileConverter::fmtFormatFunctionShape(f, symbols, formatIndex, least))
+        {
+          // (two declarations of one name that differ: neither's calls are known for one)
+          std::string qualified = global.qualifiedName(f);
+          auto [it, added] = fmtFormatFunctions.insert({qualified, {formatIndex, least}});
+          if (!added && it->second != std::pair<size_t, size_t>(formatIndex, least))
+            it->second.first = SIZE_MAX;
+          auto [named, first] = fmtFormatFunctionNames.insert({std::string(symbols.name(f->name.last().symbol)), qualified});
+          if (!first && named->second != qualified)
+            named->second.clear();
+        }
       }
       else if (d->kind == NodeKind::VariableDecl && d->isTemplate && !(d->flags & DF_Typedef))
       {
@@ -1177,6 +1190,8 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     fc.functionMacroNames = &functionMacroNames;
     fc.declaredFunctionNames = &declaredFunctionNames;
     fc.variableTemplateNames = &variableTemplateNames;
+    fc.fmtFormatFunctions = &fmtFormatFunctions;
+    fc.fmtFormatFunctionNames = &fmtFormatFunctionNames;
     fc.classesByName = &classesByName;
     fc.leftOutTests = &leftOutTests;
     fc.leftOutTestsFound = &leftOutTestsFound;

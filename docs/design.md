@@ -2637,8 +2637,22 @@ As converted, {fmt} (2026-11-30, for OpenTTD; kovarex chose pieces over porting 
   are and counted: 22 (a chrono field 5, `{:b}` 2, a text's precision 4, a format chosen at run time
   3, fields that read their arguments out of order 3, a width on a value of unknown type 3, `{:X}` of
   a value that is no integer 2). Errors after the fix passes: 5,732 to 3,652. Not reached yet:
-  `fmt::format_to` into a `back_insert_iterator` (58), the program's own format functions
-  (IConsolePrint, format_append), `fmt::join` and `fmt::ptr`. cppinput fmt_calls_as_text_pieces.
+  `fmt::format_to` into a `back_insert_iterator` (58), `fmt::join` and `fmt::ptr`. cppinput
+  fmt_calls_as_text_pieces.
+- The program's own format functions (OpenTTD's IConsolePrint, SlErrorCorruptFmt and format_append: a
+  function template of a namespace whose parameters after a `fmt::format_string` one are only
+  forwarding references to its own template parameters, the last a pack) take `std::Text text` in
+  their place and are no templates. Their body's `fmt::format(format, values...)` is `toString(text)`
+  and `fmt::format_to(std::back_inserter(out), format, values...);` is `out << text;`; anything else
+  that names the format, a value or a template parameter leaves the function as it is, with a todo.
+  Their calls with a literal format are the pieces, in a macro's expansion and in code the converter
+  does not parse too (OpenTTD's DEFINE_POOL_METHOD functions, read by their tokens); a call given
+  fewer values than the function takes is another overload's and stays (IConsolePrint's of a
+  string). A call the pieces do not write has its format written `fmt::runtime(format)`, a compile
+  error, where the function taking a Text would print the format's braces: no silent wrong text (4
+  in OpenTTD: a chrono field, `{:02X}` of a char, a format of a macro and a literal, `{0}` read
+  twice). 3 functions and 158 calls written (OpenTTD 5bf68af4); errors after the fix passes 3,652 to
+  3,507. cppinput fmt_format_functions_take_text.
 
 ### 15. File-local names: `private` at file scope (decided 2026-11-01)
 

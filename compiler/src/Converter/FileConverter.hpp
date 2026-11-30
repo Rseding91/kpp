@@ -1037,6 +1037,7 @@
       convertBlanked();
       convertTokens();
       convertDecls(in.parsed->decls, true);
+      fmtOwnCallsByTokens();
       dropExplicitInstantiationsWithoutEffect();
       if (in.c)
       {

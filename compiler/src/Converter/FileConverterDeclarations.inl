@@ -79,8 +79,13 @@
     {
       if (!in.c)
         for (Decl* d : decls)
+        {
+          size_t formatIndex = 0, least = 0;
           if (isFormatFunction(d))
             convertFormatFunction(static_cast<FunctionDecl*>(d));
+          else if (fmtFormatFunctionShape(d, symbols, formatIndex, least))
+            convertFmtFormatFunction(static_cast<FunctionDecl*>(d), formatIndex);
+        }
       size_t position = 0;
       for (Decl* d : decls)
       {
