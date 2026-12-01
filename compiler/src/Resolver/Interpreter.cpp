@@ -655,7 +655,20 @@ auto GlobalScope::Impl::constAsDeclared(std::optional<ConstValue> v, const Ty* t
       return constMemberPointerTo(*v, u); // (the null one)
     case TyKind::Vector: // an SSE vector of this type (constVectorFrom's)
       return constIsObjectOf(*v, u) ? v : std::nullopt;
-    case TyKind::Function: case TyKind::Void:
+    case TyKind::Function:
+    {
+      // A reference to a function (`static constexpr auto& proc = CmdBuildRailroadTrack;`, `constexpr i32 (&f)(i32) = g;`):
+      // the function's address, as the function's name gives it, a noexcept one's too ([conv.fctptr]); a call through the
+      // reference runs it (constCallThrough). Until 2026-12-01 no constant: "the constexpr variable proc is no constant"
+      // (OpenTTD's command traits), and a static_assert reading one declared with its type "cannot evaluate yet".
+      const Ty* vt = v->isAddress() && v->target && v->target->decl && v->target->decl->kind == NodeKind::FunctionDecl && v->type
+                   ? types.unqualified(types.stripRef(v->type)) : nullptr;
+      const Ty* have = vt && vt->kind == TyKind::Pointer && vt->inner ? types.unqualified(vt->inner) : nullptr;
+      if (!have || (have != u && types.withNoexcept(have, false) != u))
+        return std::nullopt;
+      return ConstValue::address(types.pointer(u), *v->target);
+    }
+    case TyKind::Void:
       return std::nullopt;
     case TyKind::Pointer: case TyKind::Nullptr:
       return constPointerTo(*v, u);
@@ -673,16 +686,17 @@ auto GlobalScope::Impl::constInitValue(Expr* init, const TypeContext& ctx, int d
   // where such a pointer is made at run time. Until 2026-11-30 the address was no constant (Unreal's TVariant Visit:
   // TWrapper's `static constexpr InvokeFn FuncPtr = &VisitApplyEncoded<EncodedIndex, VariantIndices...>;`, its Func and
   // Variants InvokeFn's parameters').
+  // A reference to a function (`constexpr i32 (&f)(i32) = decode;`) the same: the instance of its type.
   if (const Ty* d = declared ? types.unqualified(types.stripRef(declared)) : nullptr;
-      d && d->kind == TyKind::Pointer && d->inner && d->inner->kind == TyKind::Function && init)
+      d && ((d->kind == TyKind::Pointer && d->inner && d->inner->kind == TyKind::Function) || d->kind == TyKind::Function) && init)
   {
-    const Ty* function = d->inner;
+    const Ty* function = d->kind == TyKind::Function ? d : d->inner;
     Expr* x = init->kind == NodeKind::BraceInitExpr && static_cast<BraceInitExpr*>(init)->args.size() == 1 ? static_cast<BraceInitExpr*>(init)->args[0] : init;
     while (x && x->kind == NodeKind::ParenExpr)
       x = static_cast<ParenExpr*>(x)->inner;
     auto* u = x && x->kind == NodeKind::UnaryExpr ? static_cast<UnaryExpr*>(x) : nullptr;
     std::optional<P> op = u ? constOperator(u->op, u->isKeyword) : std::nullopt;
-    if (op && *op == P::Amp && !u->postfix)
+    if (op && *op == P::Amp && !u->postfix && d->kind == TyKind::Pointer)
       return constAddressOf(u->operand, ctx, depth + 1, function);
     auto* named = x && x->kind == NodeKind::NameExpr ? static_cast<NameExpr*>(x) : nullptr;
     if (std::optional<std::optional<ConstValue>> chosen = named ? constOverloadOfType(named, function, ctx, depth) : std::nullopt)
@@ -6023,6 +6037,19 @@ auto GlobalScope::Impl::constAddressOf(Expr* operand, const TypeContext& ctx, in
         return *chosen;
     if (d && d->kind == NodeKind::FunctionDecl)
       return constFunctionAddress(static_cast<FunctionDecl*>(d), n->name, ctx, depth, want);
+    // `&Traits::proc` of a reference to a function: the function's address, which is the reference's value (constAsDeclared).
+    if (d && d->kind == NodeKind::VariableDecl && !(d->flags & DF_Typedef) && constStaticStorage(d))
+    {
+      ConstTarget reference;
+      reference.decl = d;
+      reference.owner = constInstanceOf(d, n->name, ctx, depth);
+      const Ty* rt = constTargetType(reference, depth);
+      if (rt && rt->isReference() && types.unqualified(types.stripRef(rt))->kind == TyKind::Function)
+      {
+        std::optional<ConstValue> fn = constValue(x, ctx, depth + 1);
+        return fn && fn->isAddress() && fn->target->decl && fn->target->decl->kind == NodeKind::FunctionDecl ? fn : std::nullopt;
+      }
+    }
     if (d && d->kind == NodeKind::VariableDecl && d->parent && d->parent->kind == NodeKind::ClassDecl && !(d->flags & (DF_Static | DF_Typedef)))
     {
       if (n->name.parts.size() < 2)
