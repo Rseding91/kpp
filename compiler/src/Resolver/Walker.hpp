@@ -1143,6 +1143,13 @@
     // A walk of a copy that keeps another walk's closures (InstanceCopier::keepClosures): a generic lambda's environment, which
     // types its call operator for each call, stays that walk's (GlobalScope::instanceInitializer's check of one holding a lambda).
     bool closuresKept = false;
+    // A generic lambda's call operator for one call's arguments (runLambdaInstance): the copy of its body, whose errors are
+    // that instance's, counting once code generation emits it (reportInInstance; GlobalScope::lambdaInstance).
+    LambdaExpr* lambdaCopy = nullptr;
+    // A walk with no file of its own, whose errors go nowhere (GlobalScope::instanceInitializer's typing of an instance's
+    // copy): the file its generic lambdas' call operators are walked in for each call, where their errors count once code
+    // generation emits them (lambdaCopy).
+    const ParsedFile* lambdaFile = nullptr;
     std::unordered_set<const Ty*> implicitDefaults; // the classes whose implicit default constructor's members were demanded
     bool insideConsteval() const;
     // Whether an immediate evaluation fails here (why: the evaluator's reason); not when it needs a
@@ -1651,6 +1658,7 @@
     sub.scope = env.scope;
     sub.thisType = env.thisType;
     sub.activeSubst = &full;
+    sub.lambdaCopy = l; // (its errors l's: until 2026-12-01 none was reported, `[](auto x) { Number n = x; }(1)` ran silently)
     sub.instantiationDepth = env.depth + 1;
     sub.locals.items = env.locals;
     for (const LambdaCapture& cap : l->captures)

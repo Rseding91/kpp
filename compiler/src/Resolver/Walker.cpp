@@ -721,20 +721,23 @@ auto GlobalScope::Impl::Walker::reportInInstance(uint32_t token, std::string mes
   // (a constructor's member initializers are its instance's as its body is: until 2026-12-01 none was reported, `: held(x)`
   // of a `T held` that two constructors take equally well, or `: small{y}` narrowing, ran silently)
   FunctionDecl* owner = bodyOf ? bodyOf : initializedBy;
-  if ((!owner && !usedMemberInitializer) || undecidedBranches > 0)
+  if ((!owner && !usedMemberInitializer && !lambdaCopy) || undecidedBranches > 0)
     return;
   // (not where the instance was asked for: the first request to claim it, which varies with the
   // threads' order, and the error is to be the same at every thread count)
   std::string instance = instanceDescription();
   if (!instance.empty())
     message += " (in " + instance + ")";
-  if (!owner)
+  if (!owner && !lambdaCopy)
   {
     impl.reportCheckerError(file, token, message); // (a default member initializer's, walked where code generation uses it)
     return;
   }
   std::lock_guard lock(impl.checkerErrorsMutex);
-  impl.instanceNameErrors[owner].push_back(CheckerError{file, token, message});
+  if (!owner)
+    impl.instanceLambdaErrors[lambdaCopy].push_back(CheckerError{file, token, message}); // (a generic lambda's for a call)
+  else
+    impl.instanceNameErrors[owner].push_back(CheckerError{file, token, message});
 }
 
 auto GlobalScope::Impl::Walker::reportWarning(uint32_t token, const std::string& message) -> void
@@ -16286,7 +16289,7 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
           env.subst = *activeSubst;
         env.tokens = &tokens;
         env.text = text;
-        env.file = file;
+        env.file = file ? file : lambdaFile;
         env.depth = instantiationDepth;
         std::lock_guard lock(impl.lambdaEnvMutex);
         impl.lambdaEnvs[lambdaTy] = std::move(env);

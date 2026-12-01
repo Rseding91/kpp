@@ -688,6 +688,28 @@ std::vector<std::string> GlobalScope::checkerErrors(size_t instancesChecked)
         if (std::string text = shown.text(); !messages.count(text.substr(0, text.find(" (in "))))
           all.insert(std::move(text));
       }
+  // A generic lambda's call operator's for a call's arguments: not one the lambda's walk where it is written found too, in
+  // plain code or in the instance around it (`T inner = 9;` in its body is Holder<Number>'s, whatever the call's arguments),
+  // whose instance is a beginning of this one's (`in T = Number` of `in T = Number, __auto_0 = int32`); the shorter first,
+  // a lambda's around another's (the same at every thread count).
+  std::vector<std::string> lambdaErrors;
+  for (const auto& [l, errors] : impl->instanceLambdaErrors)
+    if (impl->emitted(l))
+      for (const CheckerError& e : errors)
+        lambdaErrors.push_back(e.text());
+  std::sort(lambdaErrors.begin(), lambdaErrors.end(), [](const std::string& a, const std::string& b) {
+    return a.size() != b.size() ? a.size() < b.size() : a < b;
+  });
+  for (std::string& text : lambdaErrors)
+  {
+    size_t in = text.find(" (in ");
+    bool known = messages.count(text.substr(0, in)) > 0;
+    if (in != std::string::npos)
+      for (size_t comma = text.find(", ", in); !known && comma != std::string::npos; comma = text.find(", ", comma + 2))
+        known = all.count(text.substr(0, comma) + ")") > 0;
+    if (!known)
+      all.insert(std::move(text));
+  }
   std::vector<std::string> out(all.begin(), all.end());
   std::sort(out.begin(), out.end(), [&](const std::string& a, const std::string& b) { return key(a) < key(b); });
   return out;
@@ -2498,6 +2520,7 @@ Expr* GlobalScope::instanceInitializer(VariableDecl* v, const TemplateArgs& args
   Impl::Walker w(impl, scratch, *v->file->tokens, v->file->text);
   FileOfLookups walkedFile(v->file);
   setUp(w);
+  w.lambdaFile = v->file; // (its generic lambdas' call operators are walked for each call in v's file: lambdaCopy)
   impl.indexLambdaBodies(copy, w.scope, &subst); // (the classes its lambdas declare: the copy's, as a function instance's are)
   w.walkExpr(copy);
   record->state.store(2, std::memory_order_release);
@@ -2542,7 +2565,15 @@ VariableDecl* GlobalScope::variableTemplateFor(VariableDecl* primary, const Temp
 const Ty* GlobalScope::lambdaInstance(const Ty* lambdaTy, const TemplateArgs& own, TemplateArgs* fullArgs, LambdaExpr** body)
 {
   Subst s = toSubst(own), full;
-  const Ty* callTy = impl->checkLambdaInstance(lambdaTy, s, &full, nullptr, body);
+  LambdaExpr* copy = nullptr;
+  const Ty* callTy = impl->checkLambdaInstance(lambdaTy, s, &full, nullptr, &copy);
+  if (body)
+    *body = copy;
+  if (copy) // (code generation emits it: its errors count, instanceLambdaErrors)
+  {
+    std::lock_guard lock(impl->checkerErrorsMutex);
+    impl->emittedLambdas.insert(copy);
+  }
   if (fullArgs)
   {
     fullArgs->pairs.clear();
@@ -3189,12 +3220,16 @@ bool GlobalScope::recheckInstancesOf(const std::vector<FunctionDecl*>& sources, 
     // copies check theirs)
     std::lock_guard lock(impl->checkerErrorsMutex);
     for (const Impl::InstanceRecord* r : drop)
+    {
       if (r->body)
       {
         impl->instanceAssertErrors.erase(r->body);
         impl->instanceNameErrors.erase(r->body);
         impl->instanceWarnings.erase(r->body);
       }
+      if (r->lambda)
+        impl->instanceLambdaErrors.erase(r->lambda);
+    }
   }
   std::sort(stale.begin(), stale.end());
   stale.erase(std::unique(stale.begin(), stale.end()), stale.end());
@@ -3250,6 +3285,11 @@ bool GlobalScope::recheckInstancesOf(const std::vector<FunctionDecl*>& sources, 
       impl->instanceAssertErrors.erase(r->body);
       impl->instanceNameErrors.erase(r->body);
       impl->instanceWarnings.erase(r->body);
+    }
+    if (r->lambda)
+    {
+      std::lock_guard lock(impl->checkerErrorsMutex);
+      impl->instanceLambdaErrors.erase(r->lambda); // (a generic lambda's call operator: its new copy's walk reports them)
     }
     const Ty* deducedBefore = r->deducedReturn;
     Impl::InstanceRecord::Recheck& rc = *r->recheck;
@@ -4265,11 +4305,16 @@ void GlobalScope::dropUnusedInstances(const std::vector<const void*>& instances,
   impl->forgetErrorsOf(units);
   std::lock_guard lock(impl->checkerErrorsMutex);
   for (auto& r : impl->droppedInstances)
-    if (drop.count(r.get()) && r->body)
+    if (drop.count(r.get()))
     {
-      impl->instanceAssertErrors.erase(r->body);
-      impl->instanceNameErrors.erase(r->body);
-      impl->instanceWarnings.erase(r->body);
+      if (r->body)
+      {
+        impl->instanceAssertErrors.erase(r->body);
+        impl->instanceNameErrors.erase(r->body);
+        impl->instanceWarnings.erase(r->body);
+      }
+      if (r->lambda)
+        impl->instanceLambdaErrors.erase(r->lambda);
     }
 }
 
