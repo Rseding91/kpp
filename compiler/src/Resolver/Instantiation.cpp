@@ -1938,14 +1938,41 @@ auto GlobalScope::Impl::typeOfTypeDecl(Decl* d, const Lookup& l, const NamePart&
         }
       }
       normalizeValueArgs(params, args, def, depth);
-      if ((!params.empty() || noPrimary) && (!enclosing || (def->attributes & ATTR_Specialized)))
+      // `Nest<I - 1, T*>` in a member of Nest's primary: the injected class name, written with
+      // arguments, names the template, whose specialisations they may pick (where it is declared).
+      Lookup entries = l;
+      if (!entries.overloads && lastPart.hasTemplateArgs && (def->attributes & ATTR_Specialized) && lastPart.symbol != UINT32_MAX)
+        if (Lookup home; lookupInScope(lexicalScopeOf(def), lastPart.symbol, home, depth + 1, false) && home.overloads)
+          entries = home;
+      // The primary's instance these arguments name, whose match is cached as resolveSpecialization's is (the same answer:
+      // the specialization, unknown for an argument not worked out, or the instance itself), for known arguments. Until
+      // 2026-12-01 each conversion of a written name matched anew, every pattern deduced from the arguments whole: OpenTTD's
+      // network command dispatch table, 146 commands by 27 callbacks, each instance converting `std::tuple_element_t<Tcb,
+      // decltype(_callback_tuple)>` (TupleElement of a const Tuple of 27 function pointers) and CallbackArgsHelper's
+      // arguments, took OpenTTD's check to 354 s (12.7 s with this, and lookupWritten's and the type table's answers kept).
+      const Ty* whole = noPrimary ? nullptr : types.classType(def, Span<const Ty*>{args.data(), uint32_t(args.size())});
+      // (Matched among the specializations resolveSpecialization's lookup finds: the same answer only then.)
+      bool cacheable = whole && (def->attributes & ATTR_Specialized) && whole->isKnown() && !types.isDependent(whole) && !mentionsUnknown(whole);
+      if (cacheable)
       {
-        // `Nest<I - 1, T*>` in a member of Nest's primary: the injected class name, written with
-        // arguments, names the template, whose specialisations they may pick (where it is declared).
-        Lookup entries = l;
-        if (!entries.overloads && lastPart.hasTemplateArgs && (def->attributes & ATTR_Specialized) && lastPart.symbol != UINT32_MAX)
-          if (Lookup home; lookupInScope(lexicalScopeOf(def), lastPart.symbol, home, depth + 1, false) && home.overloads)
-            entries = home;
+        Lookup home;
+        const QualifiedName& name = static_cast<ClassDecl*>(def)->name;
+        cacheable = !name.empty() && lookupInScope(lexicalScopeOf(def), name.last().symbol, home, 1) && home.overloads && home.overloads == entries.overloads;
+      }
+      const Ty* cached = nullptr;
+      if (cacheable)
+      {
+        std::lock_guard lock(specializationCacheMutex);
+        if (auto it = specializationCache.find(whole); it != specializationCache.end() && cachedNestingFits(it->second.needed))
+        {
+          replayUses(it->second.uses);
+          cached = it->second.type;
+        }
+      }
+      if (cached && cached != whole)
+        return cached;
+      if (!cached && (!params.empty() || noPrimary) && (!enclosing || (def->attributes & ATTR_Specialized)))
+      {
         // A member template's specialisations are matched by its own arguments, the enclosing instance's bound to the
         // enclosing template's parameters: `Outer<i32>::Impl<f64, false>` is `template<typename T> struct Impl<T, false>` of
         // Outer<R>, T f64 and R i32, whose members may name R. Until 2026-11-30 no class, rather than the primary's (Unreal's
@@ -1957,16 +1984,22 @@ auto GlobalScope::Impl::typeOfTypeDecl(Decl* d, const Lookup& l, const NamePart&
         // As if asked from the top, whoever asks from how deep (a type nested 20 deep picked the
         // primary template: the match's own bounds counted from the asker's depth); a level as a
         // cached computation is (CachedEvaluation), which bounds a recursion through matches.
+        CollectUses collected;
         CachedEvaluation level;
         if (!level.ok)
           return types.unknown();
-        if (const Ty* spec = matchSpecialization(entries, ownArgs, 1, nullptr, enclosing ? &outer : nullptr))
-          return spec; // a full specialisation is its own class; a partial one keeps its own parameters' arguments
+        const Ty* spec = matchSpecialization(entries, ownArgs, 1, nullptr, enclosing ? &outer : nullptr);
         // An argument the checker could not work out (`TAndValue<TIsPODType<T>::Value>` of an `__is_pod` kpp has not, no
         // constant): which of the template's classes it names is not known, so none, never the primary template (until
         // 2026-11-30 the primary, silently: Unreal's TCallTraits passed a TUniquePtr by value, TAndValue's primary being true).
-        if ((def->attributes & ATTR_Specialized) && argsUndecided(args))
-          return types.unknown();
+        const Ty* result = spec ? spec : (def->attributes & ATTR_Specialized) && argsUndecided(args) ? types.unknown() : whole;
+        if (cacheable && !level.tripped() && !level.cutFromOutside())
+        {
+          std::lock_guard lock(specializationCacheMutex);
+          specializationCache.emplace(whole, Specialization{result, collected.uses, level.needed()});
+        }
+        if (result != whole && result)
+          return result; // a full specialisation is its own class; a partial one keeps its own parameters' arguments
       }
       if (noPrimary && !argsDependent(args))
         return types.unknown(); // specialisations only, none for these arguments: no class

@@ -2275,7 +2275,26 @@ auto GlobalScope::Impl::lookupWritten(const QualifiedName& name, Scope* context,
           outer.pairs.push_back({params[i], a ? a : types.param(params[i])});
         }
       }
-      if (const Ty* spec = matchSpecialization(entries, args, depth, nullptr, outer.empty() ? nullptr : &outer))
+      // Known arguments of a class template not nested in one: the class they name as typeOfTypeDecl picks it, which keeps
+      // the answer (resolveSpecialization's). Until 2026-12-01 matched anew at each mention: `CommandTraits<Tcmd>::CbArgs`
+      // compared the 146 explicit specializations' arguments in each of the 3,942 instances OpenTTD's network command
+      // dispatch table makes: its check took 38.9 s before this, 12.6 s after.
+      bool known = outer.empty() && step.overloads && step.decl == primary && primary && primary->kind == NodeKind::ClassDecl &&
+                   (primary->attributes & ATTR_Specialized) && !args.empty();
+      for (const Ty* a : args)
+        known = known && a && a->isKnown() && !types.isDependent(a) && !mentionsUnknown(a);
+      if (const Ty* t = known ? typeOfTypeDecl(step.decl, step, part, actx, depth + 1) : nullptr;
+          t && t->kind == TyKind::Class && t->decl && (t->decl == primary || (t->decl->flags & DF_Specialization)) && !types.isDependent(t) &&
+          !mentionsUnknown(t))
+      {
+        if (t->decl != primary)
+        {
+          step.decl = t->decl;
+          step.scope = t->decl->ownScope;
+        }
+        stepTy = t;
+      }
+      else if (const Ty* spec = matchSpecialization(entries, args, depth, nullptr, outer.empty() ? nullptr : &outer))
       {
         step.decl = spec->decl;
         step.scope = spec->decl->ownScope;
@@ -2292,7 +2311,7 @@ auto GlobalScope::Impl::lookupWritten(const QualifiedName& name, Scope* context,
         if (!primary)
           return {};
       }
-      if (const Ty* t = typeOfTypeDecl(step.decl, step, part, actx, depth + 1); t && t->kind == TyKind::Class && !types.isDependent(t))
+      if (const Ty* t = stepTy ? nullptr : typeOfTypeDecl(step.decl, step, part, actx, depth + 1); t && t->kind == TyKind::Class && !types.isDependent(t))
         stepTy = t;
     }
     else if (step.scope && step.scope->kind == ScopeKind::Class && step.scope->owner && effectiveParams(step.scope->owner).empty())

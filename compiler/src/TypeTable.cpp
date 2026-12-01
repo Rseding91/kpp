@@ -1,4 +1,5 @@
 #include "TypeTable.hpp"
+#include <atomic>
 #include <charconv>
 #include <cstring>
 #include <memory>
@@ -123,6 +124,7 @@ const Ty* TypeTable::intern(const Ty& t)
     if (sameTy(*it->second, t))
       return found(it->second);
   auto owned = std::make_unique<Ty>(t);
+  owned->dependence = 0; // (t may be a copy of another type, changed)
   if (!t.args.empty())
   {
     // Copy the argument list so the caller's storage can be temporary.
@@ -678,10 +680,28 @@ namespace
     return false;
   }
 
+  bool dependentWalk(const Ty* t, const BoundParams* bound);
+
+  // The answer with no parameter bound is kept in the type, which never changes: until 2026-12-01 each question walked the
+  // whole type, and asked of a tuple of 27 function pointers, OpenTTD's network command callbacks, at every match of
+  // its elements' specializations, that walk was 44% of OpenTTD's check. A type no parameter makes dependent is not
+  // dependent with some bound either.
   bool dependent(const Ty* t, const BoundParams* bound)
   {
     if (!t)
       return false;
+    std::atomic_ref<uint8_t> kept(t->dependence);
+    uint8_t known = kept.load(std::memory_order_relaxed);
+    if (known == 1 || (known == 2 && !bound))
+      return known == 2;
+    bool result = dependentWalk(t, bound);
+    if (!bound)
+      kept.store(result ? 2 : 1, std::memory_order_relaxed);
+    return result;
+  }
+
+  bool dependentWalk(const Ty* t, const BoundParams* bound)
+  {
     switch (t->kind)
     {
       case TyKind::Param: return !(bound && bound->contains(t->decl));
