@@ -1378,15 +1378,81 @@
         size_t e = s;
         while (e < squeezed.size() && (isalnum((unsigned char)squeezed[e]) || squeezed[e] == '_'))
           ++e;
-        auto it = stdNames.find(squeezed.substr(s, e - s));
-        if (it != stdNames.end())
+        std::string name = squeezed.substr(s, e - s);
+        auto it = stdNames.find(name);
+        std::string to = it != stdNames.end() ? it->second : std::string();
+        // `std::enable_if<...>::type`, `std::is_pointer<T>::value`: the trait's type or value, as the token pass has them
+        // (until 2026-12-01 such text kept its `::type`, which the library's EnableIf does not have, so OpenTTD's
+        // DECLARE_ENUM_AS_ADDABLE declared operator templates no argument made viable: cppinput
+        // trait_member_in_a_macro_expansion)
+        auto alias = stdNames.find(name + "_t");
+        auto variable = name.compare(0, 3, "is_") == 0 ? stdNames.find(name + "_v") : stdNames.end();
+        size_t close = std::string::npos;
+        if ((alias != stdNames.end() || variable != stdNames.end()) && e < squeezed.size() && squeezed[e] == '<')
+          close = closingAngle(squeezed, e + 1);
+        if (close != std::string::npos)
         {
-          squeezed.replace(p, e - p, it->second);
+          size_t k = close + 1;
+          while (k < squeezed.size() && (squeezed[k] == ' ' || squeezed[k] == '\t'))
+            ++k;
+          size_t m = k + 2;
+          while (squeezed.compare(k, 2, "::") == 0 && m < squeezed.size() && (squeezed[m] == ' ' || squeezed[m] == '\t'))
+            ++m;
+          auto member = [&](std::string_view word) {
+            size_t length = word.size();
+            return squeezed.compare(k, 2, "::") == 0 && squeezed.compare(m, length, word) == 0 &&
+                   (m + length == squeezed.size() || !isIdentChar(squeezed[m + length]));
+          };
+          if (alias != stdNames.end() && member("type"))
+          {
+            squeezed.erase(close + 1, m + 4 - (close + 1));
+            to = alias->second;
+            counts.add("trait class to its type");
+          }
+          else if (variable != stdNames.end() && (member("value") || squeezed.compare(k, 2, "()") == 0 || squeezed.compare(k, 2, "{}") == 0))
+          {
+            squeezed.erase(close + 1, (member("value") ? m + 5 : k + 2) - (close + 1));
+            to = variable->second;
+            counts.add("trait class to its value");
+          }
+        }
+        if (!to.empty())
+        {
+          squeezed.replace(p, e - p, to);
           counts.add("std renamed");
         }
       }
       std::string named = in.c ? cMathNames(squeezed) : kppNumberNames(cMathNames(squeezed));
       return alignedAsBefore(squeezed, named);
+    }
+
+    // The closing `>` of a template argument list in text, from just past its `<`, or npos: angle brackets count outside
+    // parentheses and brackets (`(sizeof(T) < 4)`), an arrow's none, and a `;` or brace ends the search (as 4 KB do).
+    static size_t closingAngle(const std::string& text, size_t from)
+    {
+      int angles = 0, parens = 0;
+      for (size_t k = from; k < text.size() && k < from + 4096; ++k)
+      {
+        char c = text[k];
+        if (c == '(' || c == '[')
+          ++parens;
+        else if (c == ')' || c == ']')
+        {
+          if (--parens < 0)
+            return std::string::npos;
+        }
+        else if (c == ';' || c == '{' || c == '}')
+          return std::string::npos;
+        else if (parens > 0)
+          continue;
+        else if (c == '-' && k + 1 < text.size() && text[k + 1] == '>')
+          ++k;
+        else if (c == '<')
+          ++angles;
+        else if (c == '>' && angles-- == 0)
+          return k;
+      }
+      return std::string::npos;
     }
 
     // C's <math.h> classifications, macros C writes bare (Lua's .c files, converted as C++ too), are the library's
