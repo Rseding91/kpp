@@ -2085,13 +2085,47 @@
       return lineEnd < text.size() && text[lineEnd] == '\n' ? lineEnd + 1 : offset;
     }
 
-    // Whether a macro's expansion is a declaration of its own, ending in its `;` or `}`.
-    static bool declarationMacro(const LocalMacro& m)
+    // Whether a macro's expansion is a declaration of its own, ending in its `;` or `}`: its body's, or that of the
+    // local macro its body ends calling, as used at useOffset. OpenTTD's airport.cpp has `#define AIRPORT(name, ...)
+    // AIRPORT_GENERIC(name, ...)`, AIRPORT_GENERIC's body `static const AirportFTAClass _airportfta_ ## name(...);`.
+    bool declarationMacro(const LocalMacro& m, uint32_t useOffset, int depth = 0) const
     {
-      size_t end = m.body.size();
-      while (end > 0 && (isspace((unsigned char)m.body[end - 1]) || m.body[end - 1] == '\\'))
+      const std::string& body = m.body;
+      size_t end = body.size();
+      while (end > 0 && (isspace((unsigned char)body[end - 1]) || body[end - 1] == '\\'))
         --end;
-      return end > 0 && (m.body[end - 1] == ';' || m.body[end - 1] == '}');
+      if (end > 0 && (body[end - 1] == ';' || body[end - 1] == '}'))
+        return true;
+      if (end == 0 || body[end - 1] != ')' || depth > 16)
+        return false;
+      // The `(` the last `)` closes, outside literals; then the name before it.
+      std::vector<size_t> open;
+      size_t call = std::string::npos;
+      for (size_t k = 0; k < end; ++k)
+        if (body[k] == '"' || body[k] == '\'')
+        {
+          for (char quote = body[k++]; k < end && body[k] != quote; ++k)
+            k += body[k] == '\\';
+        }
+        else if (body[k] == '(')
+          open.push_back(k);
+        else if (body[k] == ')' && !open.empty())
+        {
+          call = open.back();
+          open.pop_back();
+        }
+      if (call == std::string::npos || !open.empty())
+        return false;
+      size_t nameEnd = call;
+      while (nameEnd > 0 && isspace((unsigned char)body[nameEnd - 1]))
+        --nameEnd;
+      size_t nameStart = nameEnd;
+      while (nameStart > 0 && isIdentChar(body[nameStart - 1]))
+        --nameStart;
+      if (nameStart == nameEnd || (nameStart > 0 && body[nameStart - 1] == '#'))
+        return false;
+      const LocalMacro* inner = localMacroAt(body.substr(nameStart, nameEnd - nameStart), useOffset);
+      return inner && inner != &m && declarationMacro(*inner, useOffset, depth + 1);
     }
 
     // A declaration's first token: d->token, but not the uses of a macro before it whose expansion is a declaration of
@@ -2106,7 +2140,7 @@
       {
         auto use = std::lower_bound(localMacroUses.begin(), localMacroUses.end(), toks[first].offset,
                                     [](const LocalMacroUse& u, uint32_t offset) { return u.begin < offset; });
-        if (use == localMacroUses.end() || use->begin != toks[first].offset || !declarationMacro(*use->macro))
+        if (use == localMacroUses.end() || use->begin != toks[first].offset || !declarationMacro(*use->macro, use->begin))
           break;
         uint32_t next = first;
         while (next < d->endToken && toks[next].offset < use->end)

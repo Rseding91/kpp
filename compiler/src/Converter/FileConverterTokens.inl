@@ -592,10 +592,24 @@
         size_t before = text.find_last_not_of(" \t\r\n", i == 0 ? std::string::npos : i - 1);
         if (i > 0 && before != std::string::npos && !strchr(";{}", text[before]))
           continue;
-        size_t typeEnd = i;
+        // (after its specifiers: OpenTTD's AIRPORT_GENERIC, `static const AirportFTAClass _airportfta_ ## name(...);`)
+        size_t typeStart = i;
+        for (;;)
+        {
+          size_t wordEnd = typeStart;
+          while (wordEnd < text.size() && isIdentChar(text[wordEnd]))
+            ++wordEnd;
+          std::string_view word = std::string_view(text).substr(typeStart, wordEnd - typeStart);
+          size_t next = text.find_first_not_of(" \t", wordEnd);
+          if ((word != "static" && word != "const" && word != "constexpr" && word != "inline" && word != "thread_local") || next == std::string::npos ||
+              next == wordEnd || !(isalpha((unsigned char)text[next]) || text[next] == '_'))
+            break;
+          typeStart = next;
+        }
+        size_t typeEnd = typeStart;
         while (typeEnd < text.size() && (isIdentChar(text[typeEnd]) || (text[typeEnd] == ':' && typeEnd + 1 < text.size() && text[typeEnd + 1] == ':')))
           typeEnd += text[typeEnd] == ':' ? 2 : 1;
-        std::string type = text.substr(i, typeEnd - i);
+        std::string type = text.substr(typeStart, typeEnd - typeStart);
         if (!braceableClasses->count(type))
           continue;
         size_t name = text.find_first_not_of(" \t", typeEnd);
