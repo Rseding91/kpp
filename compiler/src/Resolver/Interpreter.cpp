@@ -513,7 +513,23 @@ auto GlobalScope::Impl::constConverted(std::optional<ConstValue> v, const Ty* t)
     return v->isScalar() || (v->isPointer() && t->kind == TyKind::Bool) ? constArith().convert(*v, t) : std::nullopt;
   if (t->kind == TyKind::Pointer || t->kind == TyKind::Nullptr)
     return constPointerTo(*v, t);
+  if (t->kind == TyKind::MemberPointer)
+    return constMemberPointerTo(*v, t);
   if (t->kind == TyKind::Class && v->isObject() && v->type && types.unqualified(types.stripRef(v->type)) == t)
+    return v;
+  return std::nullopt;
+}
+
+auto GlobalScope::Impl::constMemberPointerTo(const ConstValue& v, const Ty* t) -> std::optional<ConstValue>
+{
+  // The null member pointer is the Int 0 of its type, as a null pointer is: nullptr given to one, and its type's
+  // value-initialization (`Data{}`, `Data()`, `D{}`: constEmpty). Until 2026-12-01 it was no constant, so neither was
+  // a call given one (Unreal's Projection: `if constexpr (TIsMemberPointerToFunction(DecayedInvocable0Type{}))`).
+  // One to a member, converted (a cast): the same member when the type is its own; another type's, which a cast may
+  // reinterpret it as, is no constant.
+  if (v.kind == ConstValue::Kind::Int && v.i == 0)
+    return ConstValue::integer(0, t);
+  if (v.isMemberPointer() && v.type && types.unqualified(types.stripRef(v.type)) == t)
     return v;
   return std::nullopt;
 }
@@ -634,7 +650,9 @@ auto GlobalScope::Impl::constAsDeclared(std::optional<ConstValue> v, const Ty* t
       return v;
     }
     case TyKind::MemberPointer:
-      return v->isMemberPointer() ? std::optional<ConstValue>(ConstValue::address(u, *v->target, ConstValue::Kind::MemberPointer)) : std::nullopt;
+      if (v->isMemberPointer())
+        return ConstValue::address(u, *v->target, ConstValue::Kind::MemberPointer);
+      return constMemberPointerTo(*v, u); // (the null one)
     case TyKind::Vector: // an SSE vector of this type (constVectorFrom's)
       return constIsObjectOf(*v, u) ? v : std::nullopt;
     case TyKind::Function: case TyKind::Void:
@@ -2495,6 +2513,8 @@ auto GlobalScope::Impl::constCall(CallExpr* c, const TypeContext& ctx, int depth
       return constEnumConstruct(to, {}, depth + 1); // `Dir()` of a kpp enum with constructors: its default one (kovarex, 2026-11-11)
     if (to && (to->isArithmetic() || to->kind == TyKind::Enum))
       return c->args.empty() ? constConverted(ConstValue::integer(0), to) : constConverted(constValue(c->args[0], ctx, depth + 1), to);
+    if (to && (to->kind == TyKind::Pointer || to->kind == TyKind::MemberPointer) && c->args.empty())
+      return constConverted(ConstValue::integer(0), to); // `Data()` of an alias of a (member) pointer type: the null one
     if (d && d->kind == NodeKind::EnumDecl)
       return std::nullopt; // an enumeration the checker cannot convert
   }
@@ -4319,7 +4339,7 @@ auto GlobalScope::Impl::constEmpty(const Ty* t, bool zero, int depth, const Cons
     return std::nullopt;
   if (t->kind == TyKind::Enum && enumWithConstructors(t))
     return constEnumConstruct(t, {}, depth + 1); // a kpp enum's default constructor makes it (kovarex, 2026-11-11), never the zero
-  if (t->isArithmetic() || t->kind == TyKind::Enum || t->kind == TyKind::Pointer)
+  if (t->isArithmetic() || t->kind == TyKind::Enum || t->kind == TyKind::Pointer || t->kind == TyKind::MemberPointer)
     return zero ? constConverted(ConstValue::integer(0), t) : std::optional<ConstValue>(ConstValue::unset(t));
   if (t->kind == TyKind::Vector)
     return zero ? constVectorFrom(t, {}, depth + 1) : std::optional<ConstValue>(ConstValue::unset(t)); // `__m128{}`: its lanes zero

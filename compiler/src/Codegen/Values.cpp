@@ -121,6 +121,14 @@ auto codegen::Emitter::callConversion(FunctionDecl* op, const Ty* objectTy, cons
   return keepReference ? result : callRvalue(result, at); // (keepReference: a reference's address, for a reference to bind)
 }
 
+auto codegen::Emitter::scalarZero(const Ty* t, Node* at) -> Value
+{
+  // (Until 2026-12-01 a pointer to a data member's was 0, one to the first member, silently: `Data()`, `T{}` of one.)
+  if (types.unqualified(t)->kind == TyKind::MemberPointer)
+    return convert(Value{"null", types.nullptrType()}, t, at);
+  return {t->kind == TyKind::Float ? "0.0" : t->kind == TyKind::Pointer ? "null" : "0", t};
+}
+
 auto codegen::Emitter::zeroIsNoPointer(Node* at) -> bool
 {
   if (!currentFile || currentFile->isImported)
@@ -1009,7 +1017,7 @@ auto codegen::Emitter::variableTemplateObject(NameExpr* n, VariableDecl* v, Node
     if (declaredNames.claim(name))
     {
       decls += "$" + name.substr(1) + " = comdat any\n";
-      decls += name + " = linkonce_odr global " + llType(t, at) + " " + (value ? value->text : "zeroinitializer") + ", comdat\n";
+      decls += name + " = linkonce_odr global " + llType(t, at) + " " + (value ? value->text : zeroImage(t, at)) + ", comdat\n";
     }
     return name;
   }

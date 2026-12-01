@@ -936,7 +936,7 @@ auto codegen::Emitter::callValue(CallExpr* c, const std::string& sret) -> Value
         Expr* pattern = static_cast<UnaryExpr*>(c->args[0])->operand;
         size_t count = packElementCount(pattern, c);
         if (count == 0)
-          return {t->kind == TyKind::Float ? "0.0" : t->kind == TyKind::Pointer ? "null" : "0", t};
+          return scalarZero(t, c);
         if (count != 1)
           unsupported(c, "a scalar built from a pack of several elements");
         Value v;
@@ -946,7 +946,7 @@ auto codegen::Emitter::callValue(CallExpr* c, const std::string& sret) -> Value
       if (c->args.size() == 1)
         return explicitConvert(rvalue(c->args[0]), t, c); // `uintptr_t(&x)` is the cast `(uintptr_t)&x`
       if (c->args.empty())
-        return {t->kind == TyKind::Float ? "0.0" : t->kind == TyKind::Pointer ? "null" : "0", t};
+        return scalarZero(t, c);
       unsupported(c, "this functional cast");
     }
   }

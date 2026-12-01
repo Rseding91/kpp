@@ -1716,6 +1716,16 @@ kpp/test_check_char_pointers_is_error.
   the pointer's type is written) has no counterpart: symbols do not depend on order, every class is
   known, so such a pointer has its class's size (the game's CommandWrapper::command, to a member
   function of CommandProcessor, is 8 bytes where the C++ build has 24).
+  Zero-initialization makes a pointer to a data member null, -1, wherever it zeroes one (C++'s
+  [dcl.init] 6.1, the null member pointer value): a value-initialized one (`Data d{};`, `Data()`,
+  `new Data()`, `new Data[n]()`, `T{}` and `T()` in a template), a member without an initializer or a
+  base of a zeroed class, an array's elements after its list, a union's first member, and a global's
+  or static local's image (storeZero's storeNullMemberPointers, constant data's
+  nullMemberPointerBytes). Until 2026-12-01 each was 0, the first member's offset, silently (spec
+  classes/value_initialized_data_member_pointer_is_null). The null member pointer is a constant, the
+  interpreter's Int 0 of its type as a null pointer's is: nullptr given to one and its type's
+  value-initialization (Unreal's Projection tests `TIsMemberPointerToFunction(DecayedInvocable0Type{})`
+  in an if constexpr; spec language/null_member_pointer_is_a_constant).
 - A bit field's value promotes by its width, as C++'s [conv.prom] 5 has it, on every target
   (kovarex 2026-11-05: "follow the standard here"; MSVC keeps the declared type): an operand of
   arithmetic, a comparison or `?:` that designates a bit field of an integer type is an int when

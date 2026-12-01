@@ -76,6 +76,10 @@
     // context: a class's conversion to bool, a condition's or a copy's (conversionOperator).
     Value convert(Value v, const Ty* to, Node* at, bool explicitCast = false, ConversionContext context = ConversionContext::Unknown);
 
+    // The value a scalar's value-initialization makes (`T()`, `T{}`): 0, 0.0 or null, and for a pointer to a member its
+    // null one (-1 for a data member's: convert's).
+    Value scalarZero(const Ty* t, Node* at);
+
     // Address of the `base` subobject inside the `derived` object at addr (false if not a base).
     // An explicit cast: what convert does, plus the downcast to a derived class (pointer or
     // reference) that an implicit conversion never makes.
