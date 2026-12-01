@@ -502,7 +502,11 @@ auto codegen::Emitter::basesOf(ClassDecl* c, const TemplateArgs& args, Node* at,
   std::vector<const Ty*> out;
   for (const ClassDecl::Base& b : c->bases)
   {
-    const Ty* bt = global.typeOfAstIn(b.type, c, args);
+    // (Around the class, as the checker's lookups have its bases: until 2026-12-01 in its own scope, where a base's member of
+    // the name was found first. `struct Both : Holder, Counter` with Holder's `using Counter = Wider;` laid Wider out as Both's
+    // base, sizeof(Both) 24 where C++ has 8 and its Counter at 8 where it is at 0, silently; OpenTTD's `struct Town :
+    // Pool<Town, TownId>::PoolItem<&_town_pool>`, whose PoolItem declares `typedef struct Pool<...> Pool;`, had no base.)
+    const Ty* bt = global.baseTypeIn(b.type, c, args);
     bool baseIsPublic = b.access == Access::Public || (b.access == Access::Default && c->keyword != Kw::class_);
     if (!b.isPack)
     {

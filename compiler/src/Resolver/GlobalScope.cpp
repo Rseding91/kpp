@@ -2037,13 +2037,13 @@ std::optional<std::string> GlobalScope::runBuild(std::string_view configuration,
 }
 
 // typeOfAstIn's and templateArgumentIn's context: the scope, parameters and aliases at node t written in context, under args.
-const Ty* GlobalScope::inTypeContextOf(Node* t, Decl* param, bool asArgument, Decl* context, const TemplateArgs& args)
+const Ty* GlobalScope::inTypeContextOf(Node* t, Decl* param, bool asArgument, Decl* context, const TemplateArgs& args, bool inClass)
 {
   Impl::DeclContext dc;
   impl->declContextFor(context, dc);
   // A type written inside a class (`super` in `using super::super;`, the base initializer of an
   // inherited constructor): its members and the injected names of its bases are in scope.
-  if (context && (context->kind == NodeKind::ClassDecl || context->kind == NodeKind::EnumDecl) && context->ownScope)
+  if (inClass && context && (context->kind == NodeKind::ClassDecl || context->kind == NodeKind::EnumDecl) && context->ownScope)
     dc.scope = context->ownScope;
   Subst s = toSubst(args);
   if (impl->instanceSubstOf(context))
@@ -2084,6 +2084,11 @@ const Ty* GlobalScope::inTypeContextOf(Node* t, Decl* param, bool asArgument, De
 const Ty* GlobalScope::typeOfAstIn(Type* t, Decl* context, const TemplateArgs& args)
 {
   return inTypeContextOf(t, nullptr, false, context, args);
+}
+
+const Ty* GlobalScope::baseTypeIn(Type* t, ClassDecl* c, const TemplateArgs& args)
+{
+  return inTypeContextOf(t, nullptr, false, c, args, false);
 }
 
 bool GlobalScope::methodDescriptorsOf(const Ty* cls, std::vector<const Ty*>& out)
