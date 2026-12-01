@@ -16275,7 +16275,7 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
         instance = int64_t(h ? h : 1);
       }
       const Ty* lambdaTy = types.lambda(result, Span<const Ty*>{params.data(), uint32_t(params.size())}, l->closure, instance);
-      if (generic)
+      if (generic && !closuresKept)
       {
         Impl::LambdaEnv env;
         env.lambda = l;

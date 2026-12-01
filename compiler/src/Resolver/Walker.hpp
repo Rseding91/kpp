@@ -1140,6 +1140,9 @@
     // code uses it (GlobalScope::instanceInitializer): its errors are the instance's once that uses it, reported as walked
     // (reportInInstance), the walk being made only then.
     bool usedMemberInitializer = false;
+    // A walk of a copy that keeps another walk's closures (InstanceCopier::keepClosures): a generic lambda's environment, which
+    // types its call operator for each call, stays that walk's (GlobalScope::instanceInitializer's check of one holding a lambda).
+    bool closuresKept = false;
     std::unordered_set<const Ty*> implicitDefaults; // the classes whose implicit default constructor's members were demanded
     bool insideConsteval() const;
     // Whether an immediate evaluation fails here (why: the evaluator's reason); not when it needs a

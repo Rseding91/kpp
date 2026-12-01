@@ -2432,40 +2432,51 @@ Expr* GlobalScope::instanceInitializer(VariableDecl* v, const TemplateArgs& args
   // ([class.base.init] 9, [temp.inst] 3, 7), so it is checked in this instance now, once, as walkDecl checks a plain class's
   // (Walker::checkInitialization), by a walk of a copy of its own, the one code generation reads typed as before. Until
   // 2026-12-01 none was: an instance's copy was typed alone, and `T held = 5;` or `static T shared = 5;` of a T that two
-  // constructors take equally well ran the first, silently. Not one holding a lambda (Impl::hasLambda): its closure is the
-  // class the instance's copy declares (indexLambdaBodies), which a second copy would declare again.
+  // constructors take equally well ran the first, silently.
   bool concrete = std::all_of(subst.pairs.begin(), subst.pairs.end(), [&](const Subst::Pair& p)
   {
     return p.type && p.type->isKnown() && !impl.types.isDependent(p.type) && !Impl::mentionsUnknown(p.type);
   });
-  if (used && concrete && !(v->flags & (DF_Typedef | DF_Extern)) && !Impl::hasLambda(v->init))
+  bool checks = used && concrete && !(v->flags & (DF_Typedef | DF_Extern));
+  // One holding a lambda is checked by a copy of the typed copy that keeps its closures (InstanceCopier::keepClosures), as
+  // privateInstance's is, once that is typed: its closures are the classes the typed copy declares (indexLambdaBodies), which a
+  // copy of v's initializer would declare again; and its generic lambdas' environments stay the typed copy's
+  // (Walker::closuresKept). (Until 2026-12-01 none was checked: `T held = [] { return 6; }();` ran Number(i64) silently.)
+  bool lambda = Impl::hasLambda(v->init);
+  auto check = [&](Expr* source, bool closuresKept)
   {
     // (keyed apart from the typing's record, which has no this type, by one of its own)
     bool producer = false;
     Impl::InstanceRecord* checked = impl.claimInstance(v, subst, impl.types.pointer(impl.types.voidType()), producer);
-    if (producer)
+    if (!producer)
+      return;
     {
+      RecordInto into(&checked->deps); // (its errors this record's: a compile server's next build forgets them with it)
+      InstanceCopier copier(impl.instanceArena());
+      copier.keepClosures = closuresKept;
+      Expr* copy = copier.expression(source);
+      ResolveStats scratch;
+      Impl::Walker w(impl, scratch, *v->file->tokens, v->file->text);
+      FileOfLookups walkedFile(v->file);
+      setUp(w);
+      if (closuresKept)
+        impl.indexLambdaBodies(copy, w.scope, &subst); // (the classes its lambdas' bodies declare: `struct Box { T a; };` in one)
+      w.file = v->file;
+      w.usedMemberInitializer = true;
+      w.closuresKept = closuresKept;
+      const Ty* initTy = w.walkExpr(copy);
+      const Ty* declared = impl.declaredTypeOf(v, &subst, 0);
+      if (declared && declared->isKnown() && !impl.containsAuto(declared) && !Impl::mentionsUnknown(declared))
       {
-        RecordInto into(&checked->deps); // (its errors this record's: a compile server's next build forgets them with it)
-        Expr* copy = InstanceCopier(impl.instanceArena()).expression(v->init);
-        ResolveStats scratch;
-        Impl::Walker w(impl, scratch, *v->file->tokens, v->file->text);
-        FileOfLookups walkedFile(v->file);
-        setUp(w);
-        w.file = v->file;
-        w.usedMemberInitializer = true;
-        const Ty* initTy = w.walkExpr(copy);
-        const Ty* declared = impl.declaredTypeOf(v, &subst, 0);
-        if (declared && declared->isKnown() && !impl.containsAuto(declared) && !Impl::mentionsUnknown(declared))
-        {
-          w.bindTemplateAddresses(copy, declared);
-          w.checkInitialization(v, copy, initTy, declared);
-        }
+        w.bindTemplateAddresses(copy, declared);
+        w.checkInitialization(v, copy, initTy, declared);
       }
-      checked->state.store(2, std::memory_order_release);
-      checked->state.notify_all();
     }
-  }
+    checked->state.store(2, std::memory_order_release);
+    checked->state.notify_all();
+  };
+  if (checks && !lambda)
+    check(v->init, false);
   bool producer;
   Impl::InstanceRecord* record = impl.claimInstance(v, subst, nullptr, producer);
   std::optional<RecordInto> into; // what typing the instance reads is its own
@@ -2476,6 +2487,8 @@ Expr* GlobalScope::instanceInitializer(VariableDecl* v, const TemplateArgs& args
     if (record->state.load(std::memory_order_acquire) != 2 && record->owner != std::this_thread::get_id())
       for (int seen = record->state.load(std::memory_order_acquire); seen != 2; seen = record->state.load(std::memory_order_acquire))
         record->state.wait(seen, std::memory_order_acquire); // blocks (C++20 atomic wait) instead of spinning on yield
+    if (checks && lambda && record->init && record->state.load(std::memory_order_acquire) == 2)
+      check(record->init, true); // (not while this thread types it: the copy so far)
     return record->init ? record->init : v->init; // (on the producing thread while it types: the copy so far)
   }
   InstanceCopier copier(impl.instanceArena());
@@ -2489,6 +2502,9 @@ Expr* GlobalScope::instanceInitializer(VariableDecl* v, const TemplateArgs& args
   w.walkExpr(copy);
   record->state.store(2, std::memory_order_release);
   record->state.notify_all();
+  into.reset();
+  if (checks && lambda)
+    check(copy, true);
   return copy;
 }
 
