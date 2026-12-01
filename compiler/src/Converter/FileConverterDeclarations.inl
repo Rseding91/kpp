@@ -126,6 +126,15 @@
           counts.add("aliases of a kpp number type by its own name removed (`typedef uint8_t u8;`)");
           continue;
         }
+        if (fmtFormatters && fmtFormatters->count(d))
+        {
+          // `struct fmt::formatter<T, Char> : fmt::formatter<typename T::BaseType> { ... };` (OpenTTD's core/format.hpp):
+          // the types it formats have its text as their appendTo (fmtTextMembers), an enumeration's field the rewrite's
+          // number (fmtKindOf)
+          removeDecl(d);
+          counts.add("{fmt} formatters of the program's types removed (each type's appendTo writes its text; an enumeration's field, its number)");
+          continue;
+        }
         if ((d->flags & DF_Friend) && (d->kind == NodeKind::ClassDecl || d->kind == NodeKind::FunctionDecl))
         {
           // kpp keeps friend (design.md "struct and class", kovarex 2026-11-01): a friend class or
@@ -225,6 +234,27 @@
           counts.add("generic std::variant code removed");
           continue;
         }
+        if (fmtTextMembers && d->endToken > d->token && d->endToken <= toks.size())
+          if (auto line = fmtTextMembers->find(d); line != fmtTextMembers->end())
+          {
+            // {fmt}'s formatter of this function's class (convertToKpp's pass, fmtFormatterShape): its text, the value of
+            // this function's call written as kpp's text writes it, is the class's appendTo, on the line after it
+            uint32_t at = endOffset(d->endToken - 1);
+            while (at < text.size() && text[at] != '\n')
+              ++at;
+            uint32_t lineStart = declStart(d);
+            while (lineStart > 0 && text[lineStart - 1] != '\n')
+              --lineStart;
+            uint32_t indentEnd = lineStart;
+            while (indentEnd < text.size() && (text[indentEnd] == ' ' || text[indentEnd] == '\t'))
+              ++indentEnd;
+            std::string written = std::string(text.substr(lineStart, indentEnd - lineStart)) + line->second;
+            if (at < text.size())
+              insertBefore(at + 1, written + "\n");
+            else
+              insertBefore(at, "\n" + written);
+            counts.add("appendTo written from the program's {fmt} formatter of its class (`out << this->base()`)");
+          }
         dropAllocatorParameters(d);
         switch (d->kind)
         {

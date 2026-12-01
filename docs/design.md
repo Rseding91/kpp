@@ -2729,6 +2729,22 @@ As converted, {fmt} (2026-11-30, for OpenTTD; kovarex chose pieces over porting 
   in OpenTTD: a chrono field, `{:02X}` of a char, a format of a macro and a literal, `{0}` read
   twice). 3 functions and 158 calls written (OpenTTD 5bf68af4); errors after the fix passes 3,652 to
   3,507. cppinput fmt_format_functions_take_text.
+- The program's formatters (OpenTTD's core/format.hpp: `struct fmt::formatter<T, Char> :
+  fmt::formatter<typename T::BaseType>` for each type of its concept ConvertibleThroughBase, and
+  `fmt::formatter<E, Char>` for every enumeration) are their types' text. One that writes a member's value
+  through its base formatter (`return parent::format(t.base(), ctx);`, its parse, if any, its base's)
+  gives each class it formats `void appendTo(std::String &out) const { out << this->base(); }` after
+  base(): the class a specialization names (`fmt::formatter<Label>`, the value a number or a text), or each
+  class whose own members meet the concept its parameter is constrained by (`typename T::BaseType`: a
+  member type; `{ a.base() } noexcept -> std::convertible_to<int64_t>`: a const noexcept member function
+  whose result is a number, or a type a parameter of the class gives, a number in each instance the
+  program names: {fmt} wrote an enumeration's value by its formatter, as its number, where kpp's text
+  writes its name). A class with no such function, or an appendTo of its own, gets none. The formatter
+  goes once it gave a class its appendTo, the enumerations' one always (their fields are their numbers,
+  above); one of another shape stays, an error ("'fmt' is not declared"). OpenTTD (kovarex/OpenTTD
+  7eb88e32's run.sh with md5 and Monocypher): both formatters, and the appendTo of StrongType::Typedef,
+  PoolID, BaseBitSet, OverflowSafeInt and DestinationID; errors after the fix passes 554 to 502.
+  cppinput fmt_formatter_of_a_type_as_its_append_to.
 
 ### 15. File-local names: `private` at file scope (decided 2026-11-01)
 
