@@ -7922,7 +7922,9 @@ namespace
         int prec = binaryPrecedence(tok(), isKeyword);
         if (prec < minPrec)
           return lhs;
-        if (noGreater && (at(P::GreaterEq) || at(P::ShrAssign)))
+        // (In a template argument list `>=` is an operator, as in C++, where only `>` and `>>` end the list:
+        // `Conditional<sizeof(From) >= sizeof(To), From, To>`, OpenTTD's math_func.hpp.)
+        if (noGreater && at(P::ShrAssign))
           return lhs;
         uint32_t opTok = pos;
         // `a bitand b` is `a & b` ([lex.digraph] 2: an alternative token is its primary one in all but
