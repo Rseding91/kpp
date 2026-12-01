@@ -7172,8 +7172,28 @@ auto GlobalScope::Impl::Walker::narrows(Expr* e, const Ty* from, const Ty* to, s
     const Ty* u = impl.declaredUnderlying(f);
     f = u && u->isKnown() && u->kind != TyKind::Enum ? types.unqualified(u) : types.intType(32);
   }
+  std::string target = types.toString(t, &impl.symbols);
+  if (t->kind == TyKind::Enum)
+  {
+    // An enumeration with a fixed underlying type U from a list's one value converts it to U, a narrowing conversion
+    // refused as one to U ([dcl.init.list] 3.8, C++17): `Feature{300}` of an `enum class Feature : u8` (until 2026-12-01
+    // built, 44). One without a fixed type takes no other type's value: code generation's error.
+    Decl* def = t->decl;
+    if (def && !def->ownScope)
+    {
+      Entry entry{def, nullptr};
+      if (Scope* s = impl.scopeOfEntry(entry, 0))
+        def = s->owner;
+    }
+    auto* d = def && def->kind == NodeKind::EnumDecl ? static_cast<EnumDecl*>(def) : nullptr;
+    const Ty* u = !d ? nullptr : d->underlying ? impl.declaredUnderlying(t) : d->isClass ? types.intType(32) : nullptr;
+    if (!u || !u->isKnown() || u->kind == TyKind::Enum)
+      return false;
+    t = types.unqualified(u);
+    target += " (" + types.toString(t, &impl.symbols) + ")";
+  }
   auto integral = [](const Ty* x) { return x->kind == TyKind::Int || x->kind == TyKind::Char || x->kind == TyKind::Bool; };
-  std::string source = types.toString(f, &impl.symbols), target = types.toString(t, &impl.symbols);
+  std::string source = types.toString(f, &impl.symbols);
   if ((f->kind == TyKind::Pointer || f->kind == TyKind::MemberPointer) && t->kind == TyKind::Bool)
   {
     why = source + " to bool";

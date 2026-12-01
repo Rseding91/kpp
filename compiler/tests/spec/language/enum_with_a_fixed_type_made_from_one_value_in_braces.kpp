@@ -1,0 +1,86 @@
+// spec: an enumeration with a fixed underlying type (written, or an enum class's int) is made from one value in braces as by a cast when the initialization is direct, C++17's [dcl.init.list] 3.8: `E e{v}`, `new E{v}`, a member initializer's `m{v}` and a default member initializer's `E m{v};`, in a template's body too; v an integer, a bool or an unscoped enumeration's value that converts to the underlying type without narrowing (of that type or a narrower one, or a constant that fits it: `Feature outside{u8(200)}` beside the enumerators); clang's and g++'s output
+// found by the OpenTTD thread (2026-12-01): code generation refused each, "a value of type uint8 does not convert to the enumeration GrfSpecFeature without a cast"
+// openttd: `GrfSpecFeature feature{buf.ReadByte()};` (newgrf_act0 to newgrf_act4 and newgrf_actd, an `enum class GrfSpecFeature : uint8_t`), and the like for FontSize, GRFParameterType, GRFLanguage, RailSpriteType and ClientID: 14 of its build's errors
+enum class Feature : u8
+{
+  Trains,
+  Road,
+  Ships,
+};
+
+enum class Wide
+{
+  WideA,
+  WideB,
+};
+
+enum Small : u8
+{
+  SmallA = 3,
+};
+
+enum class Toggle : bool
+{
+  Off,
+  On,
+};
+
+enum class Big : i64
+{
+  Zero,
+};
+
+class ByteReader
+{
+public:
+  u8 readByte() { return this.data[this.position++]; }
+
+private:
+  u8 data[2] = {2, 1};
+  i32 position = 0;
+};
+
+i32 readInt() { return -7; }
+i64 readLong() { return 1099511627776; }
+
+struct Holder
+{
+  Holder(u8 v) : g{v} {}
+
+  Feature f{1};
+  Feature g;
+};
+
+template<typename E>
+E make(u8 v)
+{
+  E e{v};
+  return e;
+}
+
+Feature global{2};
+
+i32 main()
+{
+  ByteReader buf;
+  Feature feature{buf.readByte()};
+  Feature constant{1};
+  Feature fromBool{true};
+  Wide wide{buf.readByte()};
+  Wide wideInt{readInt()};
+  Feature fromSmall{SmallA};
+  Small small{u8(9)};
+  Toggle toggle{true};
+  Big big{readLong()};
+  constexpr i32 two = 2;
+  Feature fromConstant{two};
+  const Feature constFeature{u8(2)};
+  Feature outside{u8(200)};
+  Feature* made = new Feature{u8(2)};
+  Holder holder(5);
+  std::println(u8(feature), " ", u8(constant), " ", u8(fromBool), " ", i32(wide), " ", i32(wideInt), " ", u8(fromSmall));
+  std::println(i32(small), " ", bool(toggle), " ", i64(big), " ", u8(fromConstant), " ", u8(constFeature), " ", u8(outside));
+  std::println(u8(*made), " ", u8(holder.f), " ", u8(holder.g), " ", u8(make<Feature>(4)), " ", i32(make<Wide>(6)), " ", u8(global));
+  delete made;
+  return 0;
+}

@@ -776,6 +776,24 @@ auto codegen::Emitter::enumConstructs(const Ty* t, Span<Expr*> args) -> bool
   return !a || !(a->isArithmetic() || a->kind == TyKind::Enum);
 }
 
+auto codegen::Emitter::valueMakesEnum(const Ty* t, Expr* value) -> bool
+{
+  t = t ? types.unqualified(types.stripRef(t)) : nullptr;
+  auto* d = t && t->kind == TyKind::Enum && t->decl && t->decl->kind == NodeKind::EnumDecl ? static_cast<EnumDecl*>(t->decl) : nullptr;
+  if (!d || d->isExplicitType || (!d->underlying && !d->isClass) || !value || !value->ty)
+    return false;
+  const Ty* v = withCurrentArgs(value->ty);
+  v = v && v->isKnown() && !types.isDependent(v) ? types.unqualified(types.stripRef(v)) : nullptr;
+  if (!v)
+    return false;
+  switch (v->kind)
+  {
+    case TyKind::Int: case TyKind::Char: case TyKind::Bool: case TyKind::Float: return true;
+    case TyKind::Enum: return v->decl && v->decl->kind == NodeKind::EnumDecl && !static_cast<EnumDecl*>(v->decl)->isClass;
+    default: return false;
+  }
+}
+
 auto codegen::Emitter::constructEnum(const std::string& addr, const Ty* t, Span<Expr*> args, Node* at) -> void
 {
   const Ty* e = types.unqualified(types.stripRef(t));
@@ -1324,6 +1342,8 @@ auto codegen::Emitter::initializeMembers(const std::string& addr, const Ty* t, S
           Value value = rvalue(one);
           if (isClass(value.ty) && !isClass(ft) && ft->kind != TyKind::Lambda && !ft->isReference())
             value = convert(value, ft, at, true);
+          else if (init->braced && valueMakesEnum(ft, one))
+            value = convert(value, ft, at, true, ConversionContext::Direct); // `feature{byte}`, as `Feature x{byte}` (initializeFrom)
           store(value, fieldAddr, ft, at);
         }); // `value(first, args...)`, args empty
       else
@@ -3596,7 +3616,11 @@ auto codegen::Emitter::initializeFrom(const std::string& addr, const Ty* t, Expr
   // class as the value itself would.
   // A direct-list-initialization's (`float x{object};`, not a copy-initialization) takes an explicit conversion
   // function to t too, as a direct-initialization does ([over.match.conv] 1.1; until 2026-11-08 only the implicit ones).
-  bool directList = false;
+  // So does an enumeration with a fixed underlying type's from a number or an unscoped enumeration, as by a cast
+  // (`GrfSpecFeature feature{buf.ReadByte()};`, [dcl.init.list] 3.8 since C++17; the checker refuses a narrowing one,
+  // and a copy-list-initialization, `E e = {1};`, is the error below). An explicit type is made from a number only by a
+  // cast (design.md 33): not here.
+  bool directList = false, enumValue = false;
   if (init && init->kind == NodeKind::BraceInitExpr && t->kind == TyKind::Vector && static_cast<BraceInitExpr*>(init)->designators.empty())
   {
     // `__m128 v = {x};`, `__m128 v{x, y};`: the lanes (vectorFromList), not one value as the vector.
@@ -3609,6 +3633,7 @@ auto codegen::Emitter::initializeFrom(const std::string& addr, const Ty* t, Expr
     {
       init = list->args[0];
       directList = context == ConversionContext::Direct && init->ty && init->ty->isKnown() && isClass(types.stripRef(init->ty));
+      enumValue = context == ConversionContext::Direct && valueMakesEnum(t, init);
     }
   // A literal 0 for a pointer (an error in kpp, design.md 4; a warning under --zero-null-warnings):
   // a brace list's member (`Heap hh = { 0, 0, 0 };`), which the walk reports too since 2026-11-30
@@ -3869,7 +3894,7 @@ auto codegen::Emitter::initializeFrom(const std::string& addr, const Ty* t, Expr
       unsupported(at, "this brace initializer");
     init = bi->args[0];
   }
-  if (directList)
+  if (directList || enumValue)
   {
     store(convert(rvalue(init), t, at, true, ConversionContext::Direct), addr, t, at);
     return;

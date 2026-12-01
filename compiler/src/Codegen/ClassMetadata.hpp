@@ -177,6 +177,10 @@
     // declaring them and args no conversion (one number or enumeration value: `Dir(2)`, `Dir{other}`). No args: its
     // default one.
     bool enumConstructs(const Ty* t, Span<Expr*> args);
+    // Whether `T x{value}` makes t from value as a cast would ([dcl.init.list] 3.8 since C++17): t an enumeration with a
+    // fixed underlying type (written, or an enum class's int) that is no explicit type, value a number or of an unscoped
+    // enumeration.
+    bool valueMakesEnum(const Ty* t, Expr* value);
     // The value of the kpp enum t at addr, made by the constructor args choose (none: its default one); an error when none
     // takes them.
     void constructEnum(const std::string& addr, const Ty* t, Span<Expr*> args, Node* at);

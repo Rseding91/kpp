@@ -1510,9 +1510,13 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
           storeZero(t, r, e); // `new int{}`: value-initialized, as `new int()` is
         else
         {
-          if (a->kind == NodeKind::BraceInitExpr)
+          bool list = a->kind == NodeKind::BraceInitExpr;
+          if (list)
             a = static_cast<BraceInitExpr*>(a)->args[0];
-          store(rvalue(a), r, t, e);
+          Value value = rvalue(a);
+          if (list && valueMakesEnum(t, a))
+            value = convert(value, t, e, true, ConversionContext::Direct); // `new Feature{byte}`, as `Feature x{byte}` (initializeFrom)
+          store(value, r, t, e);
         }
       }
       else
