@@ -688,6 +688,12 @@ std::vector<std::string> GlobalScope::checkerErrors(size_t instancesChecked)
         if (std::string text = shown.text(); !messages.count(text.substr(0, text.find(" (in "))))
           all.insert(std::move(text));
       }
+  // An instance's default argument where a call uses it (defaultArgumentUsed): not one a walk of plain code found too.
+  for (const auto& [p, errors] : impl->instanceDefaultErrors)
+    if (impl->used(p))
+      for (const CheckerError& e : errors)
+        if (std::string text = e.text(); !messages.count(text.substr(0, text.find(" (in "))))
+          all.insert(std::move(text));
   // A generic lambda's call operator's for a call's arguments: not one the lambda's walk where it is written found too, in
   // plain code or in the instance around it (`T inner = 9;` in its body is Holder<Number>'s, whatever the call's arguments),
   // whose instance is a beginning of this one's (`in T = Number` of `in T = Number, __auto_0 = int32`); the shorter first,
@@ -743,6 +749,12 @@ void GlobalScope::functionEmitted(const FunctionDecl* f)
 {
   std::lock_guard lock(impl->checkerErrorsMutex);
   impl->emittedFunctions.insert(f);
+}
+
+void GlobalScope::defaultArgumentUsed(const ParamDecl* p)
+{
+  std::lock_guard lock(impl->checkerErrorsMutex);
+  impl->usedDefaults.insert(p);
 }
 
 size_t GlobalScope::unusedFailedAsserts()
@@ -3226,6 +3238,7 @@ bool GlobalScope::recheckInstancesOf(const std::vector<FunctionDecl*>& sources, 
         impl->instanceAssertErrors.erase(r->body);
         impl->instanceNameErrors.erase(r->body);
         impl->instanceWarnings.erase(r->body);
+        impl->forgetDefaultErrors(r->body);
       }
       if (r->lambda)
         impl->instanceLambdaErrors.erase(r->lambda);
@@ -3285,6 +3298,7 @@ bool GlobalScope::recheckInstancesOf(const std::vector<FunctionDecl*>& sources, 
       impl->instanceAssertErrors.erase(r->body);
       impl->instanceNameErrors.erase(r->body);
       impl->instanceWarnings.erase(r->body);
+      impl->forgetDefaultErrors(r->body);
     }
     if (r->lambda)
     {
@@ -4312,6 +4326,7 @@ void GlobalScope::dropUnusedInstances(const std::vector<const void*>& instances,
         impl->instanceAssertErrors.erase(r->body);
         impl->instanceNameErrors.erase(r->body);
         impl->instanceWarnings.erase(r->body);
+        impl->forgetDefaultErrors(r->body);
       }
       if (r->lambda)
         impl->instanceLambdaErrors.erase(r->lambda);

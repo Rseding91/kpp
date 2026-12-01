@@ -354,6 +354,9 @@ public:
   // checkerErrors() has those functions' failed asserts. unusedFailedAsserts(): how many failed in
   // functions it never emitted (all of them, when no code is generated).
   void functionEmitted(const FunctionDecl* f);
+  // A default argument of a template instance's function (its copy's parameter, instanceBody's) that code generation evaluates
+  // for a call: its errors count from then (checkerErrors), as C++ instantiates a default argument only where a call uses it.
+  void defaultArgumentUsed(const ParamDecl* p);
   size_t unusedFailedAsserts();
   // Whether this build generated code (a compile server's kept program: the last build's code
   // generator emitted functions): when not, none counts as emitted, as in a build from scratch.

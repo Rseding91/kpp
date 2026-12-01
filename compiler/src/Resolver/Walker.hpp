@@ -1159,6 +1159,10 @@
     // copy): the file its generic lambdas' call operators are walked in for each call, where their errors count once code
     // generation emits them (lambdaCopy).
     const ParsedFile* lambdaFile = nullptr;
+    // A template instance's own parameter whose default argument is walked (walkParam, from walkDecl): the argument's errors,
+    // counting where a call of the instance uses it (reportInInstance; GlobalScope::defaultArgumentUsed), as C++ instantiates a
+    // default argument there alone, not with its function.
+    const ParamDecl* defaultArgumentOf = nullptr;
     std::unordered_set<const Ty*> implicitDefaults; // the classes whose implicit default constructor's members were demanded
     bool insideConsteval() const;
     // Whether an immediate evaluation fails here (why: the evaluator's reason); not when it needs a
@@ -1493,7 +1497,7 @@
     // alias's or a function's result (null: a declaration's, how `a * b;` reads).
     void checkTypeNamesNoVariable(Node* base, uint32_t token, const char* why = nullptr);
 
-    void walkParam(ParamDecl* p);
+    void walkParam(ParamDecl* p, bool instanceDefault = false);
 
     void pushTemplateParams(Span<Decl*> params);
     // A type-constraint (`template <C T>`, `C auto`, `{ e } -> C<X>`) names a concept ([temp.param] 2, [dcl.spec.auto.general]

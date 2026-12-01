@@ -721,13 +721,21 @@ auto GlobalScope::Impl::Walker::reportInInstance(uint32_t token, std::string mes
   // (a constructor's member initializers are its instance's as its body is: until 2026-12-01 none was reported, `: held(x)`
   // of a `T held` that two constructors take equally well, or `: small{y}` narrowing, ran silently)
   FunctionDecl* owner = bodyOf ? bodyOf : initializedBy;
-  if ((!owner && !usedMemberInitializer && !lambdaCopy) || undecidedBranches > 0)
+  if ((!owner && !usedMemberInitializer && !lambdaCopy && !defaultArgumentOf) || undecidedBranches > 0)
     return;
   // (not where the instance was asked for: the first request to claim it, which varies with the
   // threads' order, and the error is to be the same at every thread count)
   std::string instance = instanceDescription();
   if (!instance.empty())
     message += " (in " + instance + ")";
+  if (defaultArgumentOf)
+  {
+    // (an instance's default argument: until 2026-12-01 its walk had no owner, its errors going nowhere, and `T u = 5` with
+    // T = Number ran Number(i64) silently)
+    std::lock_guard lock(impl.checkerErrorsMutex);
+    impl.instanceDefaultErrors[defaultArgumentOf].push_back(CheckerError{file, token, message});
+    return;
+  }
   if (!owner && !lambdaCopy)
   {
     impl.reportCheckerError(file, token, message); // (a default member initializer's, walked where code generation uses it)
@@ -13703,7 +13711,7 @@ auto GlobalScope::Impl::Walker::checkTypeNamesNoVariable(Node* base, uint32_t to
                                              (why ? why : "`a * b;` and `a b;` declare b, `T f(a)` at namespace scope a function") + " (design.md 22)");
 }
 
-auto GlobalScope::Impl::Walker::walkParam(ParamDecl* p) -> void
+auto GlobalScope::Impl::Walker::walkParam(ParamDecl* p, bool instanceDefault) -> void
 {
   checkNotThis(p->name, p->token);
   checkNotNumberName(p->name, p->token, nullptr);
@@ -13714,11 +13722,15 @@ auto GlobalScope::Impl::Walker::walkParam(ParamDecl* p) -> void
   {
     bool outer = inDefaultArgument;
     inDefaultArgument = true;
+    const ParamDecl* outerDefault = defaultArgumentOf;
+    if (instanceDefault && p->defaultValue)
+      defaultArgumentOf = p; // (an instance's own parameter: its errors count where a call uses it)
     walkExpr(p->defaultValue);
     inDefaultArgument = outer;
     // `void f(Number n = 5)`: the value copy-initialises the parameter in each call leaving it out
     if (Expr* v = p->defaultValue; v && v->kind != NodeKind::BraceInitExpr && v->ty && v->ty->isKnown() && !types.isDependent(v->ty) && p->type)
       checkCopyAmbiguity(argumentType(v, v->ty, types), typeOf(p->type), v->token, v);
+    defaultArgumentOf = outerDefault;
   }
   locals.push(p->name, p);
 }
@@ -14199,7 +14211,8 @@ auto GlobalScope::Impl::Walker::walkDecl(Decl* d) -> void
       }
       for (Decl* p : f->params)
       {
-        walkParam(static_cast<ParamDecl*>(p));
+        // (an instance's own default arguments, outside any other function's body: their errors count where a call uses them)
+        walkParam(static_cast<ParamDecl*>(p), activeSubst && !bodyOf && !initializedBy);
         checkTypeNamesNoVariable(static_cast<ParamDecl*>(p)->type, p->token); // (a function's own: not a function type's, `gcd(P1::num, P2::num)`, which may be a call)
       }
       walkType(f->trailingReturn);
