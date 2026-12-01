@@ -529,11 +529,16 @@ auto codegen::Emitter::addressConstant(const ConstTarget& target, Node* at) -> s
     auto* f = static_cast<FunctionDecl*>(target.decl);
     if (!target.path.empty() || (global.owningClass(f) && !(f->flags & DF_Static)))
       return std::nullopt; // a member function's address is a member pointer
-    TemplateArgs args;
+    // A static member function of a class template instance (`&This::copy` in the initializer of a
+    // static member of `Held<T>`): its class's arguments, then its own (`&This::sizeOf<u8>`), as the
+    // address taken at run time has them (Expressions.cpp). (Until 2026-12-01 its own alone: the
+    // function was never instantiated, clang rejecting the module for its undefined name, or one of
+    // the function template's was without T, "codegen does not support this sizeof yet".)
+    TemplateArgs args = target.owner ? global.classArgsOf(canonicalClass(target.owner, at)) : TemplateArgs{};
     for (auto& p : target.args)
       args.pairs.push_back(p);
     refuseCAddress(f, f);
-    return useFunction(f, args, target.owner, at);
+    return useFunction(f, args, target.owner ? canonicalClass(target.owner, at) : nullptr, at);
   }
   if (target.decl->kind != NodeKind::VariableDecl || (target.decl->parent && target.decl->parent->kind == NodeKind::FunctionDecl))
     return std::nullopt; // a static local is laid out where its function is emitted
