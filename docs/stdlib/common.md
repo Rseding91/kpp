@@ -28,6 +28,13 @@ delete. A program may replace any of them, and new and delete then call them (de
 "Allocation functions"). *Difference from C++*: the library's containers and strings allocate with
 malloc, never through them, so a replacement does not see their memory.
 
+`Allocator<T>` (std::allocator, stdlib/core/Allocator.kpp) is the default allocator, for a program that keeps memory of
+its own: `allocate(n)` gives storage for n objects of T, not made yet, from `::operator new` (for a T aligned to more
+than malloc's 16 bytes, a block of T's alignment, as a container's are), and throws BadAlloc when n objects' bytes do
+not fit in a usize (C++'s bad_array_new_length, a bad_alloc); `deallocate(p, n)` gives back what `allocate(n)` gave.
+An allocator of one type converts to one of another, and two are equal. The library's containers take none: they
+have no allocator parameter (each container's page).
+
 Every element a container holds, and every element stableSort sets aside, is at an address of its
 type's alignment, as std::allocator's are: the blocks and nodes for a type aligned to more than
 malloc's 16 bytes (`struct alignas(64)`) are taken with that alignment, as a new-expression of the
