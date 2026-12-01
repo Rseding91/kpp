@@ -3147,10 +3147,23 @@ auto GlobalScope::Impl::constFreeFunction(uint32_t symbol, const std::vector<con
   for (const Ty* a : argTypes)
     if (const Ty* t = a ? types.stripRef(a) : nullptr; t && (t->kind == TyKind::Class || t->kind == TyKind::Enum) && t->decl)
     {
-      places.push_back(lexicalScopeOf(t->decl));
+      places.push_back(operandScopeOf(t->decl));
       associatedNamespaces(t, places); // (its bases' and its arguments' too, [basic.lookup.argdep] 2)
     }
   places.push_back(scope);
+  // The private operators of the file the code is written in (design.md 15), as the walk has them: that of the
+  // private scope, class or enum around scope (not the file a walk on this thread reads, which may call this
+  // function from another file).
+  Scope* own = nullptr;
+  for (Scope* s = scope; s && !own; s = s->parent)
+    if (s->privateTo)
+      own = s;
+    else if (s->owner && s->owner->kind != NodeKind::NamespaceDecl && s->owner->file)
+      own = s->owner->file->privateScope ? s->owner->file->privateScope : &root; // (&root: a file without private names)
+  if (own == &root)
+    own = nullptr;
+  if (own)
+    places.push_back(own);
   // Every place's functions ranked together, as C++ ranks argument-dependent lookup's and ordinary
   // lookup's (the walker's operatorFunction and GlobalScope::findFree do the same): from each place
   // the innermost scope declaring the name, and the friends.
@@ -3177,6 +3190,7 @@ auto GlobalScope::Impl::constFreeFunction(uint32_t symbol, const std::vector<con
       add(withNamespaceUsings(look, 0)); // (a namespace's `using ::operator==;`: the functions it names)
       break;
     }
+  hideGlobalsRedeclared(all, own);
   if (friends.decl)
     add(friends);
   if (all.empty())

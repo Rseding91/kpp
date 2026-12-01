@@ -10335,10 +10335,16 @@ auto GlobalScope::Impl::Walker::operatorFunction(P op, const Ty* lhs, const Ty* 
     for (const Ty* t : {l, types.stripRef(rhs)})
       if (t && (t->kind == TyKind::Class || t->kind == TyKind::Enum) && t->decl)
       {
-        places.push_back(impl.lexicalScopeOf(t->decl));
+        places.push_back(impl.operandScopeOf(t->decl));
         impl.associatedNamespaces(t, places); // (its bases' and its arguments' too, [basic.lookup.argdep] 2)
       }
     places.push_back(scope);
+    // The file's private operators (design.md 15), where the scopes around the code do not pass its private
+    // scope: a function's at the file's top level, in a namespace or out of its class's file (until 2026-12-01 none
+    // of them, "no operator==", and another file's of a class of that file: kpp/private_operators_of_two_files).
+    Scope* own = impl.privateScopeFor(scope, &locals);
+    if (own)
+      places.push_back(own);
     // Every place's operators ranked together, as C++ ranks argument-dependent lookup's and
     // ordinary lookup's ([over.match.oper] 3): from each place the innermost scope declaring the
     // name, and the operands' classes' friends. The first place with a viable one won:
@@ -10374,6 +10380,8 @@ auto GlobalScope::Impl::Walker::operatorFunction(P op, const Ty* lhs, const Ty* 
           add(look);
         break;
       }
+    impl.hideGlobalsRedeclared(all, own);
+    allInstances.entry.resize(all.size(), -1); // (none of them a friend yet)
     if (friends.decl && !friendInstances.empty())
     {
       // (each instance's friends, one declaration as often as the instances have it)

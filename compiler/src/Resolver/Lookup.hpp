@@ -27,6 +27,20 @@
 
   Scope* lexicalScopeOf(Decl* d);
 
+  // Where a free operator's lookup (the walk's operatorFunction, codegen's GlobalScope::findFree, the
+  // interpreter's constFreeFunction) starts from for an operand of the class or enum d: the scope around it
+  // (lexicalScopeOf), where a file's private names (design.md 15) stand for the global scope they hide
+  // unless d is private to that file, as a function's argument-dependent lookup has it
+  // (associatedNamespaces): another file's private operator is no candidate for d.
+  Scope* operandScopeOf(Decl* d);
+
+  // Takes from all the global functions that a function private to own's file (own: that file's private
+  // scope, design.md 15) declares again, of its parameters: a file's private operator hides the global one
+  // C++ would never declare in its translation unit (kpp/private_operators_of_two_files). The private
+  // operators are the file's beside the global ones otherwise, as C++ overloads a source file's static
+  // operator with those its headers declare.
+  void hideGlobalsRedeclared(std::vector<Entry>& all, Scope* own);
+
   // Resolves a type to the scope it denotes (class/enum/namespace scope), following aliases.
   Scope* scopeOfType(Type* type, Scope* context, const LocalStack* locals, int depth);
 

@@ -455,8 +455,9 @@
   // Whether two candidates are one function declared twice: a declaration and its definition, a
   // member declared in its class and defined outside it, a function declared in two places of its
   // namespace (of one name, scope, type and qualifiers), or a C function of one name and type, which
-  // a header and the library both declare.
-  bool sameFunction(FunctionDecl* a, FunctionDecl* b);
+  // a header and the library both declare. anyScope: wherever each is declared (a file's private function
+  // and the global one it declares again, hideGlobalsRedeclared).
+  bool sameFunction(FunctionDecl* a, FunctionDecl* b, bool anyScope = false);
 
   // A closure type's call operator as a member function ([expr.prim.lambda.closure] 4), so that a
   // member lookup finds it and overload resolution ranks it beside any other candidate (`using

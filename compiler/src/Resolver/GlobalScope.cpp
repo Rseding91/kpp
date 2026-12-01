@@ -964,10 +964,15 @@ FunctionDecl* GlobalScope::findFree(uint32_t symbol, const std::vector<const Ty*
   for (const Ty* a : argTypes)
     if (const Ty* t = a ? impl->types.stripRef(a) : nullptr; t && (t->kind == TyKind::Class || t->kind == TyKind::Enum) && t->decl)
     {
-      places.push_back(impl->lexicalScopeOf(t->decl));
+      places.push_back(impl->operandScopeOf(t->decl));
       impl->associatedNamespaces(t, places); // (its bases' and its arguments' too, [basic.lookup.argdep] 2)
     }
   places.push_back(impl->lexicalScopeOf(context));
+  // The private operators of the file context is written in (design.md 15), as the walk has them (the walk's
+  // privateScopeFor: an out-of-line member's file, not its class's).
+  Scope* own = context && context->file ? context->file->privateScope : nullptr;
+  if (own)
+    places.push_back(own);
   // Every place's functions ranked together, as C++ ranks argument-dependent lookup's and ordinary
   // lookup's: from each place the innermost scope declaring the name, and the friends (the walker's
   // operatorFunction does the same: language/operator_from_every_associated_namespace).
@@ -997,6 +1002,8 @@ FunctionDecl* GlobalScope::findFree(uint32_t symbol, const std::vector<const Ty*
         add(look);
       break;
     }
+  impl->hideGlobalsRedeclared(all, own);
+  allInstances.entry.resize(all.size(), -1); // (none of them a friend yet)
   if (friends.decl && !friendInstances.empty())
   {
     // (each instance's friends, one declaration as often as the instances have it)

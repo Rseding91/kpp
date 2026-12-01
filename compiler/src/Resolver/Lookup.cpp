@@ -121,6 +121,34 @@ auto GlobalScope::Impl::lexicalScopeOf(Decl* d) -> Scope*
   return &root;
 }
 
+auto GlobalScope::Impl::operandScopeOf(Decl* d) -> Scope*
+{
+  // (until 2026-12-01 the file's private scope for any class of it, so that another file's `item == 3` called that
+  // file's private operator==, silently: kpp/private_operators_of_two_files)
+  Scope* s = lexicalScopeOf(d);
+  return s && s->privateTo && d && !d->filePrivate && s->parent ? s->parent : s;
+}
+
+auto GlobalScope::Impl::hideGlobalsRedeclared(std::vector<Entry>& all, Scope* own) -> void
+{
+  if (!own || !own->parent || all.size() < 2)
+    return;
+  std::vector<FunctionDecl*> privates;
+  for (const Entry& e : all)
+    if (e.decl && e.decl->kind == NodeKind::FunctionDecl && e.decl->filePrivate && e.decl->file == own->privateTo)
+      privates.push_back(static_cast<FunctionDecl*>(e.decl));
+  if (privates.empty())
+    return;
+  all.erase(std::remove_if(all.begin(), all.end(), [&](const Entry& e) {
+              if (!e.decl || e.decl->kind != NodeKind::FunctionDecl || e.decl->filePrivate)
+                return false;
+              auto* f = static_cast<FunctionDecl*>(e.decl);
+              return homeScope(f) == own->parent &&
+                     std::any_of(privates.begin(), privates.end(), [&](FunctionDecl* p) { return sameFunction(p, f, true); });
+            }),
+            all.end());
+}
+
 auto GlobalScope::Impl::scopeOfType(Type* type, Scope* context, const LocalStack* locals, int depth) -> Scope*
 {
   if (!type || depth > 16)

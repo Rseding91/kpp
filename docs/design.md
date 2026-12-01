@@ -2732,6 +2732,25 @@ As built (thread A, 2026-11-01; specs `kpp/private_*`):
 - Two private declarations of one name in one file are the usual clash ("top-level names are
   global"); two files' never meet. Naming another file's private name is "'helper' is private to
   PATH".
+- A private operator function (`private bool operator==(const Item&, i32)`) is a candidate for its
+  file's operators only, wherever in the file they are written (a top-level function, a namespace's, a
+  member defined there out of its class's file, a global's initializer, a constant expression): beside the
+  global ones, as C++ overloads a source file's static operator with those its headers declare, and hiding
+  a global one of its parameters, which C++ never declares in the same translation unit (2026-12-01). Another
+  file's is no candidate, as a C++ static operator is none outside its translation unit, unless the operand
+  is a class or enum private to that file too, as a function's argument-dependent lookup has it: a library
+  template's instance sorts a private class by its file's private operator<. (Until then a class of a file
+  with private names took that file's private operators to every file's code, silently, and a file's own
+  were found from its top-level functions only: kpp/private_operators_of_two_files,
+  kpp/private_operator_from_another_file_is_error.)
+  Not yet: an instance made in a file does not see that file's private operator for a global class (C++
+  finds a source file's static operator from a point of instantiation in its translation unit,
+  [temp.dep.candidate]): the instance is one for the program, made from its template's file
+  (kpp/private_operator_of_a_global_class_in_an_instance_made_in_its_file, pending). OpenTTD's
+  newgrf_badge_gui.cpp sorts with its static operator<=> this way and script_priorityqueue.cpp's std::find
+  compares with its static operator==, both static and so global as converted until the converter writes a
+  .cpp's static operators private. Open question for kovarex: an instance of its own for a file with
+  private operators that makes it, or this kept as a difference from C++.
 - In the IR a private entity's symbols and types carry its file (`inflate.kpp@<its file's
   tag>::helper`), so two files' private functions, globals, classes, vtables and template
   instances of one name stay apart. The tag is the one that names the file's lambdas, a hash of
@@ -7300,6 +7319,16 @@ and before a body's `{` it keeps that brace on its own line under `braces = end-
   include directories; (2) a used library's build.kpp reads the command line's `--set`
   values: give it none? (3) The registry (none yet): pin each library by its content's hash in
   build.lock, and show what changed in a library's build.kpp and C imports when an update is taken?
+
+- **A file's private operators in a template's instance made in that file** (OpenTTD thread, 2026-12-01;
+  section 15): C++ finds a source file's static operator from a point of instantiation in its translation
+  unit (newgrf_badge_gui.cpp's `std::sort` of a header's class by the file's static operator<=>,
+  script_priorityqueue.cpp's `std::find` comparing by its static operator==). A kpp instance is one for the
+  program, made from its template's file, and sees the private operators of that file and of its arguments'
+  private classes only. Options: an instance of its own where a file with private operators makes it (its
+  symbols tagged with the file, as a private template's instances are), or the difference kept and the
+  converter leaving such operators global. Pending
+  kpp/private_operator_of_a_global_class_in_an_instance_made_in_its_file.
 
 ## Roadmap
 

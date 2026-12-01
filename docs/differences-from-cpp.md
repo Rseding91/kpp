@@ -93,7 +93,7 @@ const int limit = 2;   // error: top-level names are global
   namespace only; inside a namespace it is an error.
 - **Why:** one word for every kind of declaration, and C's many reused static names convert directly.
 - **See:** [design 15][d15]; specs `kpp/private_names_of_two_files_do_not_clash`,
-  `kpp/private_name_from_another_file_is_error`.
+  `kpp/private_name_from_another_file_is_error`, `kpp/private_operators_of_two_files`.
 
 ```cpp
 private int helper() { return 1; }   // another file may have its own helper

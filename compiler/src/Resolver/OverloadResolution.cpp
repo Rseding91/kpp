@@ -3193,7 +3193,7 @@ auto GlobalScope::Impl::closureCallOf(const FunctionDecl* f) -> ClosureCall*
   return it == closureCallsByDecl.end() ? nullptr : it->second;
 }
 
-auto GlobalScope::Impl::sameFunction(FunctionDecl* a, FunctionDecl* b) -> bool
+auto GlobalScope::Impl::sameFunction(FunctionDecl* a, FunctionDecl* b, bool anyScope) -> bool
 {
   if (a == b)
     return true;
@@ -3211,7 +3211,7 @@ auto GlobalScope::Impl::sameFunction(FunctionDecl* a, FunctionDecl* b) -> bool
   // A function declared `extern "C"` and then defined without it is one C function (C++
   // [dcl.link] 5: the later declaration takes the earlier one's linkage), as Lua's
   // lua_getnresults is in lua.kpp and ldebug.kpp.
-  if (!(isCFunction(a) && isCFunction(b)) && homeScope(a) != homeScope(b))
+  if (!anyScope && !(isCFunction(a) && isCFunction(b)) && homeScope(a) != homeScope(b))
     return false;
   // Two definitions of one signature that constraints tell apart are two overloads (`requires A<T>`
   // and `requires B<T>`, `template<Small T>` and `template<SmallInt T>`), never one function
