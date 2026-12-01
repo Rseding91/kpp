@@ -1659,6 +1659,7 @@ auto GlobalScope::Impl::matchPatterns(ClassDecl* c, Decl* primary, const std::ve
           if (isPackParam(args[j]))
             return false; // (partial ordering: another specialization's bare `Us...` is no `Box<Ts>`)
           Subst one;
+          one.ofSpecialization = true;
           for (const Subst::Pair& q : s.pairs)
             if (!isPack(q.param))
               one.pairs.push_back(q);
@@ -1709,6 +1710,7 @@ auto GlobalScope::Impl::matchPatterns(ClassDecl* c, Decl* primary, const std::ve
       // (T const int, then int). Until 2026-11-07 the first deduction stood and only the
       // substitution was compared, which a const already there absorbed.
       Subst one;
+      one.ofSpecialization = true;
       deduceArgument(pattern, args[i], one, 1);
       // `S<T, const T>` given S<int(char), int(char)>: deducing `const T` from the function fails,
       // though T from the first argument substitutes back to it (const on a function is dropped).

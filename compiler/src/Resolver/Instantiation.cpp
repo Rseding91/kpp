@@ -4109,7 +4109,8 @@ auto GlobalScope::Impl::deduce(const Ty* pattern, const Ty* arg, Subst& out, int
         // the primary template's arguments it stands for (Owner<int, Del<int>>).
         deduceClassArgs(pattern->args, Span<const Ty*>{given.data(), uint32_t(given.size())}, out, depth);
       }
-      else if (a->kind == TyKind::Class && a->decl && pattern->decl && pattern->decl->ownScope && !pattern->args.empty())
+      else if (a->kind == TyKind::Class && a->decl && pattern->decl && pattern->decl->ownScope && !pattern->args.empty() &&
+               !out.ofSpecialization)
       {
         // `const Opt<T>&` given a class derived from Opt<int>: T from that base, as C++ has it.
         // Of several bases of the template, direct or not (Holder<2, int>, Holder<1, double> of
