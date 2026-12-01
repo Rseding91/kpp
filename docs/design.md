@@ -264,6 +264,18 @@ builds win less unless machine code is cached per function.
   C++20 hold: a class with `operator<=>` has `<`, `>`, `<=` and `>=`; a defaulted one orders by
   its bases and members in turn and gives `==`; `a != b` is `!(a == b)` for every class.
   (Done 2026-10-25.)
+- The library's literal suffixes are C++'s, with no using-directive: `"text"sv` is a std::StringView and `"text"s` a
+  std::String (`L"text"s` a std::WString), the parser's call of `std::operator""sv` or `std::operator""s` with the
+  literal and its length, its zeros counted (core/StringView.kpp, String.kpp, WString.kpp). C++ finds them only after
+  `using namespace std::literals;`; kpp has no using-directive for a library (section 16), and converted code keeps
+  C++'s `"text"sv` (OpenTTD's 175). Any other suffix not starting with `_` is an error, as in C++, where no literal
+  operator has it, and so is a program's literal operator of one ([over.literal] 8: C++ reserves them for the
+  library); a program's own keep `_` (`operator""_km`). Until 2026-12-01 the lexer kept such a suffix in the
+  literal's token and everything after it read the literal without it, so `"text"sv` was the chars' array,
+  silently: `f("abc"sv)` called f(const char*) over f(std::StringView), `chars == "abc"s` compared addresses,
+  `"a\0b"sv` was one char long, and `"text"xyz` compiled. Specs language/string_literal_sv_suffix_is_a_string_view,
+  language/string_literal_s_suffix_is_a_string, language/string_literal_unknown_suffix_is_error,
+  language/literal_operator_suffix_without_underscore_is_error.
 - `a != b` is only ever `!(a == b)`: declaring an `operator!=` that returns bool is an error, a member or
   a free function, written, defaulted or a template (kovarex, 2026-11-09: it stops people and machines
   from writing bloat by habit; a written one can only repeat `==` or disagree with it). The converter

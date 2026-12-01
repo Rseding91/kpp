@@ -391,6 +391,17 @@ Container::value_type first(const Container& container) { return container[0]; }
 - **Why:** a reader expects text, and the program gets the wrong address silently.
 - **See:** [design 14][d14]; spec `language/string_literal_plus_integer_is_error`.
 
+### The library's literal suffixes need no using-directive (built)
+
+- **C++:** `"text"sv` and `"text"s` call the standard library's `operator""sv` and `operator""s`, found only after
+  `using namespace std::literals;` (or one of its inline namespaces).
+- **kpp:** they are a `std::StringView` and a `std::String` (`L"text"s` a `std::WString`) in every file, with no
+  using-directive, which kpp has none of for a library. Any other suffix that does not start with `_` is an error, as
+  in C++, and a program's literal operators keep the `_` (`operator""_km`).
+- **Why:** a library has no per-file imports (design 16), and converted code keeps C++'s `"text"sv`.
+- **See:** [design 4][d4]; specs `language/string_literal_sv_suffix_is_a_string_view`,
+  `language/string_literal_s_suffix_is_a_string`, `language/string_literal_unknown_suffix_is_error`.
+
 ### `T^` is `std::UniquePtr<T>` (built)
 
 - **C++:** `std::unique_ptr<T>`.

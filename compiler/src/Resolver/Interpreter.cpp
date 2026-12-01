@@ -1331,8 +1331,8 @@ auto GlobalScope::Impl::constValueIn(Expr* e, const TypeContext& ctx, int depth)
             {
               std::string pieceSpliced;
               std::string_view piece = tokenSpelling(text, (*toks)[i], pieceSpliced);
-              size_t quote = piece.find('"');
-              if (quote == std::string_view::npos || !decodeNarrowString(piece.substr(quote), bytes))
+              size_t quote = piece.find('"'), close = piece.rfind('"'); // (`L"text"s`: the units the quotes hold)
+              if (quote == std::string_view::npos || close == quote || !decodeNarrowString(piece.substr(quote, close + 1 - quote), bytes))
                 return std::nullopt; // (no constant: never the pointer's size)
             }
             int64_t units = 0;
@@ -4312,8 +4312,8 @@ auto GlobalScope::Impl::constString(LiteralExpr* l, const TypeContext& ctx) -> s
   }
   for (size_t i = l->token; i < toks->size() && (*toks)[i].getKind() == TokenKind::String; ++i)
   {
-    // `"type"sv`: the chars the quotes hold, as the walk types the literal (a suffix names no
-    // operator it calls).
+    // `"type"sv`: the chars the quotes hold (the literal is the argument of std::operator""sv, which
+    // the parser calls for the suffix).
     std::string spliced;
     std::string_view spelled = tokenSpelling(text, (*toks)[i], spliced);
     if (unitBits || prefixU8)

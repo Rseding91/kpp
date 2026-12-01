@@ -32,7 +32,8 @@ own suffixes; until 2026-11-01 it was the largest `int`, then briefly the larges
 Construction: `String()` (empty), from a zero-terminated `const char*`, from `(const char*, count)`,
 from a `[first, last)` pair of `const char*`, `(count, c)` (count copies of c), from a StringView,
 `(other, pos, count)` and `(other, pos)` (up to count bytes of other from pos, all the rest without count;
-OutOfRange when pos > other.size()).
+OutOfRange when pos > other.size()). `"text"s` is a String of the literal's bytes, its zeros too (C++'s
+`operator""s`, found with no `using namespace std::literals`, which kpp has none of).
 Copy and move as in common.md.
 
 Access:
@@ -120,7 +121,7 @@ invalidated as String's are.
 Members, as String's of the same name but in units of wchar_t:
 - Construction: `WString()`, from a zero-terminated `const wchar_t*` (implicit), from
   `(const wchar_t*, count)`, from a `[first, last)` pair of `const wchar_t*`, `(count, c)`; copy
-  and move; assignment from a WString or a `const wchar_t*`.
+  and move; assignment from a WString or a `const wchar_t*`. `L"text"s` is a WString of the literal's units.
 - Access: `size()`, `length()`, `empty()`, `operator[](i)`, `at(i)` (throws OutOfRange), `front()`,
   `back()`, `data()`, `c_str()`, `begin()`, `end()`, `rbegin()`, `rend()`. `data()` and `c_str()`
   are never null: an empty WString's point at its terminator.
@@ -146,7 +147,8 @@ game, and Filesystem's path).
 std::string_view's interface: a borrowed slice of bytes (`data()`, `size()`), not owning them and not
 zero-terminated, valid while what it was made from is. From nothing (no bytes: `data()` is null), a
 `const char*` (its zero-terminated text; a null pointer gives an empty view), `(text, count)` or a
-String; `String(view)` copies it. Member types as common.md's, with `iterator` and `const_iterator`
+String; `String(view)` copies it. `"text"sv` is a view of the literal's bytes, its zeros too (C++'s
+`operator""sv`, as `"text"s` above). Member types as common.md's, with `iterator` and `const_iterator`
 `const char*`; `npos`, the largest size.
 
 - `size()`, `length()`, `empty()`, `max_size()`, `data()`; `[i]`, `front()`, `back()` (references to the
