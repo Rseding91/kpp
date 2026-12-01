@@ -1535,7 +1535,7 @@ auto codegen::Emitter::directInitialize(const std::string& addr, const Ty* t, Sp
   }
   Expr* arg = args.size() == 1 && !braced ? args[0] : nullptr;
   const Ty* argTy = arg && arg->ty && arg->ty->isKnown() ? withCurrentArgs(types.unqualified(types.stripRef(arg->ty))) : nullptr;
-  if (argTy && isClass(argTy) && !types.isDependent(argTy) && classKey(argTy) != classKey(t) && !baseInstantiation(argTy, classDef(t->decl, at), at) &&
+  if (argTy && isClass(argTy) && !types.isDependent(argTy) && classKey(argTy) != classKey(t) && !isOrDerivesFrom(argTy, t, at) &&
       !constructorFor(t, args, at) && !global.converts(argumentType(arg, arg->ty, types), types.unqualified(t)))
   {
     // The operator gives the class (`operator AchievementId()`) or a reference to it (`operator

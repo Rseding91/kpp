@@ -1,0 +1,48 @@
+// spec: a class converts to another instance of a template it derives from through the target's converting constructor, as in C++: an instance of a recursive template (`Tuple<H, T...>` derived from `Tuple<T...>`, `Level<N>` from `Level<N - 1>`) has bases that are other instances of its template, which codegen took for "derived from the target class", so a by-value parameter was "codegen does not support a conversion from std::Tuple<int32&, std::String&> to std::Tuple<int32, const std::String&> yet" and an assignment "assigning an unrelated class": std::forwardAsTuple's tuple for a `Tuple<i32, const String&>` by value, by const reference and through a pack, a variable and an assignment of it; `Level<3>` for a `Level<5>` the same four ways (`7 34 7`, `3 four 9 four`, `103 103 103 103`)
+// openttd: command_func.h's CommandHelper::Post, `return InternalPost(err_message, callback, true, false, std::forward_as_tuple(args...));` into InternalPost's `std::tuple<Targs...> args`: 483 of the build's errors
+i32 total(std::Tuple<i32, const std::String&> t) { return t.get<0>() + i32(t.get<1>().size()); }
+i32 totalOf(const std::Tuple<i32, const std::String&>& t) { return t.get<0>() * 10 + i32(t.get<1>().size()); }
+
+template<typename... Args>
+i32 post(Args... args)
+{
+  return total(std::forwardAsTuple(args...));
+}
+
+template<i32 N>
+struct Level : Level<N - 1>
+{
+  i32 depth = N;
+
+  Level() {}
+  template<i32 M>
+  implicit Level(const Level<M>& other) : depth(other.depth + 100) {}
+};
+
+template<>
+struct Level<0>
+{
+  i32 depth = 0;
+};
+
+i32 deepest(Level<5> level) { return level.depth; }
+i32 deepestOf(const Level<5>& level) { return level.depth; }
+
+i32 main()
+{
+  i32 a = 3;
+  std::String s = "four";
+  std::println(total(std::forwardAsTuple(a, s)), " ", totalOf(std::forwardAsTuple(a, s)), " ", post<i32, const std::String&>(a, s));
+  std::Tuple<i32&, std::String&> refs(a, s);
+  std::Tuple<i32, const std::String&> copy = refs;
+  a = 9;
+  std::Tuple<i32, std::String> values;
+  values = std::forwardAsTuple(a, s);
+  std::println(copy.get<0>(), " ", copy.get<1>(), " ", values.get<0>(), " ", values.get<1>());
+  Level<3> three;
+  Level<5> five = three;
+  Level<5> other;
+  other = three;
+  std::println(deepest(three), " ", deepestOf(three), " ", five.depth, " ", other.depth);
+  return 0;
+}

@@ -33,6 +33,12 @@ auto codegen::Emitter::baseInstantiation(const Ty* derived, Decl* baseDecl, Node
   return nullptr;
 }
 
+auto codegen::Emitter::isOrDerivesFrom(const Ty* derived, const Ty* base, Node* at) -> bool
+{
+  std::vector<std::pair<std::string, uint32_t>> path;
+  return basePath(derived, base, path, at);
+}
+
 auto codegen::Emitter::addressedTemplateArgs(FunctionDecl* f, NameExpr* n, Expr* e, TemplateArgs& fargs) -> void
 {
   const NamePart& last = n->name.last();
@@ -3058,7 +3064,7 @@ auto codegen::Emitter::binary(BinaryExpr* b) -> Value
         assignObject(l.text, tmp, l.ty, b, true);
         return l;
       }
-      if (rt0 && isClass(rt0) && classKey(rt0) != classKey(lt0) && !baseInstantiation(rt0, classDef(lt0->decl, b), b) &&
+      if (rt0 && isClass(rt0) && classKey(rt0) != classKey(lt0) && !isOrDerivesFrom(rt0, lt0, b) &&
           (conversionOperator(rt0, lt0, b) || findConstructor(lt0, {argumentType(b->rhs, b->rhs->ty, types)}, b) ||
            global.converts(argumentType(b->rhs, b->rhs->ty, types), lt0)))
       {
