@@ -167,6 +167,9 @@ IndexSequence (std::index_sequence, tuple.md) is a class of its own, of i32 cons
 an integer_sequence of size_t: a function template that takes an `IntegerSequence<T, I...>` deduces nothing from an
 IndexSequence (an error), and `IndexSequence<...>::size()` is an i32 (2026-12-01).
 
+`<charconv>` has fromChars of an integer alone (std::from_chars, string.md; 2026-12-01): from_chars of a floating
+value, to_chars and chars_format are not in the library (a converted call to them is undeclared).
+
 Not in the library by decision: `<regex>`. Its one user is cxxopts, whose five fixed patterns are
 hand-written matchers in the conversion's overrides (docs/path-to-factorio.md, "cxxopts"); a
 library Regex comes with a second user.

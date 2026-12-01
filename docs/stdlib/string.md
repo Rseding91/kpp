@@ -110,6 +110,14 @@ null, gets the index of the first byte not converted. No conversion throws Inval
 ("stoi argument out of range"), the C++ runtime's messages; idx is then left as it was. long is
 int's size, as MSVC's.
 
+`fromChars(first, last, value, base = 10)` (std::from_chars of an integer, core/StringConvert.kpp) reads an
+integer of any integer type but bool from the characters `[first, last)` without throwing: a `-` for a signed type,
+then digits of the base (2 to 36; after 9 the letters, of either case) and nothing else (no whitespace, `+` or
+`0x`). It returns a `FromCharsResult` (std::from_chars_result: `ptr`, `ec`, and `==`): ptr is the first character
+after the digits and ec `Errc()`, and value the number; with no digit ptr is first and ec `Errc::invalid_argument`;
+with a number the type cannot hold ptr is after the digits and ec `Errc::result_out_of_range`. value changes only
+with `Errc()`. A base outside 2 to 36 asserts.
+
 # WString
 
 A sequence of `wchar_t` (UTF-16 code units on Windows, not checked), what `std::wstring` converts

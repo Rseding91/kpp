@@ -653,6 +653,7 @@
     {"gmtime", "::gmtime"}, {"strftime", "::strftime"},
     // string conversion → global
     {"stoi", "std::stoi"}, {"stod", "std::stod"}, {"stoul", "std::stoul"}, {"stoull", "std::stoull"}, {"stof", "std::stof"}, {"stoll", "std::stoll"},
+    {"from_chars", "std::fromChars"}, {"from_chars_result", "std::FromCharsResult"},
     {"iterator_traits", "std::IteratorTraits"}, {"make_move_iterator", "std::makeMoveIterator"},
     {"to_wstring", "std::toWString"}, {"getline", "std::getline"},
     // algorithms → global (camelCase)
