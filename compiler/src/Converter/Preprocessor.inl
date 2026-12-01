@@ -724,6 +724,7 @@
     {"bidirectional_iterator_tag", "std::BidirectionalIteratorTag"},
     {"random_access_iterator_tag", "std::RandomAccessIteratorTag"},
     {"output_iterator_tag", "std::OutputIteratorTag"},
+    {"default_sentinel_t", "std::DefaultSentinel"}, {"default_sentinel", "std::defaultSentinel"},
     // misc
     {"greater", "std::Greater"}, {"greater_equal", "std::GreaterEqual"},
     {"as_const", "std::asConst"}, {"to_address", "std::toAddress"},

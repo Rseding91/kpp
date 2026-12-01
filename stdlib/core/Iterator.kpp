@@ -6,6 +6,12 @@ struct ForwardIteratorTag : InputIteratorTag {};
 struct BidirectionalIteratorTag : ForwardIteratorTag {};
 struct RandomAccessIteratorTag : BidirectionalIteratorTag {};
 
+// The end of a range whose iterator knows itself where the range ends (std::default_sentinel_t): the
+// range's end() returns a DefaultSentinel, and the iterator's `bool operator==(DefaultSentinel) const`
+// says whether it is at the end, which a range-for asks of it.
+struct DefaultSentinel {};
+const DefaultSentinel defaultSentinel;
+
 // What an iterator type yields (std::iterator_traits): a pointer's from the pointer, an iterator
 // class's from its value_type, difference_type and the rest.
 template<typename It>

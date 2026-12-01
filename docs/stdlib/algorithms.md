@@ -21,6 +21,10 @@ pointers; Deque's are random access; Map, Set, MultiMap, MultiSet, List, FastMap
 are bidirectional; HashMap, HashSet and ForwardList's are forward; `backInserter(c)` and
 `inserter(c, it)` give output iterators (BackInsertIterator and InsertIterator, with std's
 `container_type` and prefix and postfix `++`, both doing nothing, so that `*out++ = x` appends).
+`DefaultSentinel` (std::default_sentinel_t), and `defaultSentinel` its value, is the end of a range
+whose iterator knows itself where the range ends: the range's `end()` returns one, and the
+iterator's `bool operator==(const DefaultSentinel&) const` says whether it is at the end, which a
+range-for asks, as do `it != defaultSentinel` and `defaultSentinel == it`.
 
 `ReverseIterator<It>` (std::reverse_iterator) walks a bidirectional iterator It (a pointer, or a
 class's iterator) backwards. `ReverseIterator(it)` refers to the element before it, so a range's
