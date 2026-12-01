@@ -663,8 +663,16 @@ auto GlobalScope::Impl::functionArgument(const Lookup& l, Decl* param, int depth
   // `template<auto F>` given one function: a pointer to it, noexcept as it is; given a member function that is not
   // static (`registerRead<&Train::weight>`), a pointer to that member, `R (C::*)(Args...)` const as the function is
   // (until 2026-11-23 a pointer to a function, `double()*`, so that decltype(F) matched no member pointer pattern
-  // and `(obj->*F)()` was "a member pointer of unknown type").
-  if (pt && pt->kind == TyKind::Auto && l.decl && l.decl->kind == NodeKind::FunctionDecl && (!l.overloads || l.overloads->size() <= 1) && l.decl->templateParams.empty())
+  // and `(obj->*F)()` was "a member pointer of unknown type"). One function declared more than once is one function: a
+  // C function a program's import declares beside the library's declaration of it (stdio.h's fclose and clib's), as
+  // sameFunction has them; until 2026-12-01 no argument, so OpenTTD's `AutoRelease<FILE, fclose> f;`, a std::UniquePtr
+  // whose deleter calls the argument, had an unknown type, and so did every class holding a FileHandle.
+  bool oneFunction = !l.overloads || l.overloads->size() <= 1;
+  if (!oneFunction && l.decl && l.decl->kind == NodeKind::FunctionDecl)
+    oneFunction = std::all_of(l.overloads->begin(), l.overloads->end(), [&](const Entry& e) {
+      return e.decl && e.decl->kind == NodeKind::FunctionDecl && sameFunction(static_cast<FunctionDecl*>(l.decl), static_cast<FunctionDecl*>(e.decl));
+    });
+  if (pt && pt->kind == TyKind::Auto && l.decl && l.decl->kind == NodeKind::FunctionDecl && oneFunction && l.decl->templateParams.empty())
     if (const Ty* t = declaredTypeOf(l.decl, nullptr, depth + 1); t && t->kind == TyKind::Function)
     {
       const Ty* named = namedFunctionType(l.decl, t, nullptr);
