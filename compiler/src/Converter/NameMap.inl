@@ -6,6 +6,17 @@
   // (`std::atomic<bool>` is std::Atomic<bool>).
   std::string mapStdText(std::string value)
   {
+    // `std::source_location::current()`, the default of a declaration that goes (OpenTTD's stdafx.h declares
+    // `[[noreturn]] void NOT_REACHED(const std::source_location location = std::source_location::current());`, error.cpp
+    // defines it): the caller's location, `caller`, as the token pass writes it where it is written (design.md 7). Until
+    // 2026-12-01 carried as `std::CallerLocation::current()`, which kpp's CallerLocation has no member of: "std::CallerLocation
+    // has no member 'current'", and each of the 410 functions calling NOT_REACHED refused by codegen.
+    std::string bare;
+    for (char c : value)
+      if (!isspace((unsigned char)c))
+        bare += c;
+    if (bare == "std::source_location::current()")
+      return "caller";
     for (size_t at = value.find("std::"); at != std::string::npos; at = value.find("std::", at))
     {
       size_t nameEnd = at + 5;
