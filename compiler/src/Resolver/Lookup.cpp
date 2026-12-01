@@ -1180,7 +1180,46 @@ auto GlobalScope::Impl::hiddenFriends(const Ty* t, uint32_t symbol, std::vector<
     hiddenFriends(a, symbol, out, depth + 1, visited);
 }
 
-auto GlobalScope::Impl::hiddenFriendLookup(uint32_t symbol, const std::vector<const Ty*>& argTypes, Subst& subst, std::string* conflict) -> Lookup
+auto GlobalScope::Impl::InstanceArgs::conflicting() const -> bool
+{
+  for (size_t i = 0; i < substs.size(); ++i)
+    for (size_t j = i + 1; j < substs.size(); ++j)
+      for (const Subst::Pair& p : substs[i].pairs)
+        if (const Ty* other = substs[j].find(p.param); other && other != p.type)
+          return true;
+  return false;
+}
+
+auto GlobalScope::Impl::EntrySubsts::build(const InstanceArgs* instances, const Subst* shared) -> EntrySubsts*
+{
+  chosen = nullptr;
+  chosenClass = nullptr;
+  if (!instances || instances->empty())
+    return nullptr;
+  storage.clear();
+  storage.reserve(instances->substs.size()); // (perEntry points into it)
+  for (const Subst& own : instances->substs)
+  {
+    Subst s = own;
+    if (shared)
+      for (const Subst::Pair& p : shared->pairs)
+        if (!s.find(p.param))
+          s.pairs.push_back(p);
+    storage.push_back(std::move(s));
+  }
+  perEntry.clear();
+  classes.clear();
+  for (int32_t k : instances->entry)
+  {
+    bool own = k >= 0 && size_t(k) < storage.size();
+    perEntry.push_back(own ? &storage[k] : nullptr);
+    classes.push_back(own && size_t(k) < instances->classes.size() ? instances->classes[k] : nullptr);
+  }
+  return this;
+}
+
+auto GlobalScope::Impl::hiddenFriendLookup(uint32_t symbol, const std::vector<const Ty*>& argTypes, Subst& subst, std::string* conflict,
+                                           InstanceArgs* instances) -> Lookup
 {
   Lookup out;
   std::vector<HiddenFriends> sets;
@@ -1188,6 +1227,47 @@ auto GlobalScope::Impl::hiddenFriendLookup(uint32_t symbol, const std::vector<co
     hiddenFriends(a, symbol, sets);
   if (sets.empty())
     return out;
+  if (instances)
+  {
+    // Each set's friends with its class's arguments (InstanceArgs), where two classes bind one parameter to two types: one
+    // set of candidates, made here, the arguments the classes share in subst and the others bound to no type there.
+    InstanceArgs found;
+    for (const HiddenFriends& h : sets)
+    {
+      found.substs.push_back(substFor(h.cls));
+      found.classes.push_back(h.cls);
+    }
+    if (found.conflicting())
+    {
+      found.owned = std::make_shared<std::vector<Entry>>();
+      for (size_t k = 0; k < sets.size(); ++k)
+        for (const Entry& e : *sets[k].entries)
+        {
+          found.owned->push_back(e);
+          found.entry.push_back(int32_t(k));
+        }
+      for (const Subst& s : found.substs)
+        for (const Subst::Pair& p : s.pairs)
+          if (const Ty* had = subst.find(p.param); !had)
+            subst.pairs.push_back(p);
+          else if (had != p.type)
+            for (Subst::Pair& q : subst.pairs)
+              if (q.param == p.param)
+                q.type = types.unknown();
+      out.found = Found::Global;
+      out.decl = found.owned->front().decl;
+      out.overloads = found.owned.get();
+      Scope* own = classScopeOf(sets[0].cls);
+      for (Scope* sc = own ? own->parent : nullptr; sc; sc = sc->parent)
+        if (sc->kind == ScopeKind::Namespace)
+        {
+          out.foundIn = sc;
+          break;
+        }
+      *instances = std::move(found);
+      return out;
+    }
+  }
   for (const HiddenFriends& h : sets)
     for (const Subst::Pair& p : substFor(h.cls).pairs)
       if (const Ty* had = subst.find(p.param); !had)

@@ -475,6 +475,7 @@ Expr* InstanceCopier::expr(const Expr* e)
       c->callee = expr(c->callee);
       c->args = exprs(c->args);
       c->templateArgCount = 0;
+      c->calleeClass = nullptr;
       out = c;
       break;
     }

@@ -2713,7 +2713,13 @@ auto GlobalScope::Impl::constCall(CallExpr* c, const TypeContext& ctx, int depth
   // instance it is named through); a parameter left unbound decides nothing.
   Subst bound;
   LocalStack params;
-  if (callee->name.parts.size() > 1)
+  // (the instance the walk chose among the functions of several instances of one class template, CallExpr::calleeClass:
+  // `Overloads<i32, f64>::size(2.5)` of `using Base<Ts>::size...;` is Base<f64>'s, where the qualifier's first base
+  // instance gave Base<i32>'s)
+  const Ty* instance = c->calleeClass && !types.isDependent(c->calleeClass) ? c->calleeClass : nullptr;
+  if (instance && f->parent)
+    bound = memberSubst(instance, f->parent->ownScope, depth + 1);
+  else if (callee->name.parts.size() > 1)
     bound = qualifierSubst(callee->name, ctx, depth + 1, lexicalScopeOf(f));
   for (const Subst::Pair& p : bound.pairs)
     params.push(static_cast<TemplateParamDecl*>(p.param)->name, p.param);
@@ -2738,10 +2744,20 @@ auto GlobalScope::Impl::constCall(CallExpr* c, const TypeContext& ctx, int depth
   // `A::f()`, `super::update()` (named with its class): that function, run on the object's part of
   // its class, no virtual call ([class.virtual] 16).
   bool qualified = callee->name.parts.size() > 1;
-  if (qualified && object && object->isObject() && object->type && f->parent)
+  if ((qualified || instance) && object && object->isObject() && object->type && f->parent)
   {
     const Ty* holder = object->type;
-    std::vector<size_t> path = constQualifierPath(holder, callee->name, ctx, depth);
+    std::vector<size_t> path;
+    if (instance)
+    {
+      std::optional<std::vector<size_t>> to = constBasePath(holder, instance, depth + 1);
+      if (!to)
+        return std::nullopt;
+      path = std::move(*to);
+      holder = instance;
+    }
+    else
+      path = constQualifierPath(holder, callee->name, ctx, depth);
     std::vector<size_t> rest;
     const Ty* owner = constBaseDeclaring(holder, f->parent, rest, 0);
     path.insert(path.end(), rest.begin(), rest.end());
@@ -2900,7 +2916,11 @@ auto GlobalScope::Impl::constMemberCall(CallExpr* c, const TypeContext& ctx, int
     if (q && q->kind == TyKind::Class && q->isKnown() && !types.isDependent(q) && !mentionsUnknown(q))
       qualifierTy = q;
   }
-  Subst bound = memberSubst(qualifierTy ? qualifierTy : object, qualified ? (f->parent ? f->parent->ownScope : nullptr) : l.foundIn, depth + 1);
+  // (`o.width(2.5)` of `using Base<Ts>::width...;`: the instance the walk chose, CallExpr::calleeClass, as a qualifier)
+  const Ty* instance = !qualifierTy && c->calleeClass && !types.isDependent(c->calleeClass) ? c->calleeClass : nullptr;
+  if (instance)
+    qualifierTy = instance;
+  Subst bound = memberSubst(qualifierTy ? qualifierTy : object, qualified || instance ? (f->parent ? f->parent->ownScope : nullptr) : l.foundIn, depth + 1);
   LocalStack params;
   for (const Subst::Pair& p : bound.pairs)
     params.push(static_cast<TemplateParamDecl*>(p.param)->name, p.param);
@@ -2978,7 +2998,7 @@ auto GlobalScope::Impl::constMemberCall(CallExpr* c, const TypeContext& ctx, int
     held.reset();
   if (!held)
     return constRun(f, values, fctx, depth, nullptr, &places, &categories); // what the object's type decides (Array::size of a run-time array)
-  if (qualified && held->type && f->parent)
+  if ((qualified || instance) && held->type && f->parent)
   {
     // (the qualifier's part first, the part declaring f within it: `object.Pair<2, short>::own()`)
     std::vector<size_t> path;

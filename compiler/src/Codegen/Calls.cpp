@@ -481,6 +481,17 @@ auto codegen::Emitter::friendClass(FunctionDecl* f, const std::vector<const Ty*>
   return canonicalClass(cls, at);
 }
 
+auto codegen::Emitter::calleeInstance(CallExpr* c, Node* at) -> const Ty*
+{
+  if (!c || !c->calleeClass)
+    return nullptr;
+  const Ty* t = withCurrentArgs(types.unqualified(c->calleeClass));
+  if (!t || !isClass(t) || types.isDependent(t))
+    unsupported(at, "a call of a function of one of several instances of a class template (" + types.toString(c->calleeClass, &symbols) +
+                        "), the instance not known here");
+  return canonicalClass(t, at);
+}
+
 auto codegen::Emitter::calleeArgs(FunctionDecl* f, const Ty* classTy, CallExpr* call, Node* at) -> TemplateArgs
 {
   TemplateArgs args;

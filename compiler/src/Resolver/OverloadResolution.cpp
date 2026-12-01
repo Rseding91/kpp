@@ -3667,7 +3667,7 @@ auto GlobalScope::Impl::chooseByType(const std::vector<FunctionDecl*>& candidate
   return chosen;
 }
 
-auto GlobalScope::Impl::chooseAmong(const std::vector<FunctionDecl*>& candidates, const std::vector<const Ty*>& argTypes, const Subst* classSubst, const Ty* objectTy, bool& ambiguous, const std::function<bool(FunctionDecl*, Subst&)>* bindExplicit, const std::vector<bool>* nullConstants, std::vector<FunctionDecl*>* tiedOut, const std::vector<const Ty*>* bitFieldPromotions) -> FunctionDecl*
+auto GlobalScope::Impl::chooseAmong(const std::vector<FunctionDecl*>& candidates, const std::vector<const Ty*>& argTypes, const Subst* sharedSubst, const Ty* objectTy, bool& ambiguous, const std::function<bool(FunctionDecl*, Subst&)>* bindExplicit, const std::vector<bool>* nullConstants, std::vector<FunctionDecl*>* tiedOut, const std::vector<const Ty*>* bitFieldPromotions, const std::vector<const Subst*>* candidateSubsts, size_t* chosenIndex) -> FunctionDecl*
 {
   bool argsConcrete = true;
   for (const Ty* at : argTypes)
@@ -3683,8 +3683,11 @@ auto GlobalScope::Impl::chooseAmong(const std::vector<FunctionDecl*>& candidates
   // `f() &` no rvalue. A plain T: not known, every one is a candidate as before.
   bool objectLvalue = objectTy && objectTy->kind == TyKind::LRef, objectRvalue = objectTy && objectTy->kind == TyKind::RRef;
   bool single = candidates.size() == 1; // One candidate: arity decides, no ranking needed.
-  for (FunctionDecl* f : candidates)
+  for (size_t index = 0; index < candidates.size(); ++index)
   {
+    FunctionDecl* f = candidates[index];
+    // (its own class arguments, or the call's)
+    const Subst* classSubst = candidateSubsts && index < candidateSubsts->size() && (*candidateSubsts)[index] ? (*candidateSubsts)[index] : sharedSubst;
     if (isFunctionSpecialization(f))
       continue; // `template<> ForceID parse<ForceID>(...)`: its template is the candidate
     size_t required = 0, total = f->params.size();
@@ -3708,6 +3711,8 @@ auto GlobalScope::Impl::chooseAmong(const std::vector<FunctionDecl*>& candidates
     if (argTypes.size() < required || (!variadic && textAt == SIZE_MAX && argTypes.size() > total))
       continue;
     Candidate c{f, {}, 0, {}};
+    c.subst = classSubst;
+    c.index = index;
     bool constMethod = (f->flags & DF_Const) != 0;
     if (objectTy && !(f->flags & DF_Static) && !single)
     {
@@ -3912,7 +3917,7 @@ auto GlobalScope::Impl::chooseAmong(const std::vector<FunctionDecl*>& candidates
   }
   ambiguous = false;
   if (viable.empty())
-    return byType && argsConcrete ? chooseByType(candidates, argTypes, classSubst, objectTy, ambiguous, bindExplicit) : nullptr;
+    return byType && argsConcrete && !candidateSubsts ? chooseByType(candidates, argTypes, sharedSubst, objectTy, ambiguous, bindExplicit) : nullptr;
   auto better = [&](const Candidate& a, const Candidate& b)
   {
     bool someBetter = false;
@@ -4174,6 +4179,11 @@ auto GlobalScope::Impl::chooseAmong(const std::vector<FunctionDecl*>& candidates
       return b.emptyText;
     if (!someBetter && a.f->templateParams.empty() && !b.f->templateParams.empty())
       return true;
+    // (the tie-breakers below compare two declarations under one class's arguments: of candidates typed with others, two
+    // instances' members, neither is the better by them)
+    if (a.subst != b.subst)
+      return someBetter;
+    const Subst* classSubst = a.subst;
     if (!someBetter && !a.f->templateParams.empty() && !b.f->templateParams.empty() &&
         moreSpecialized(a.f, b.f, argTypes.size(), classSubst))
       return true; // `f(Vector<T>)` over `f(T&)`: C++'s partial ordering of function templates
@@ -4200,7 +4210,11 @@ auto GlobalScope::Impl::chooseAmong(const std::vector<FunctionDecl*>& candidates
       if (j != i && !(beats[i * n + j] = better(viable[i], viable[j])))
         best = false;
     if (best)
+    {
+      if (chosenIndex)
+        *chosenIndex = viable[i].index;
       return viable[i].f;
+    }
   }
   // No candidate better than all the others: those that no other beats, which may be one
   // function declared twice (sameFunction), then one candidate; otherwise the call is
@@ -4219,8 +4233,8 @@ auto GlobalScope::Impl::chooseAmong(const std::vector<FunctionDecl*>& candidates
       tied.push_back(&c); // each beaten by another, around a circle: all of them
   std::vector<const Candidate*> distinct;
   for (const Candidate* c : tied)
-    if (std::none_of(distinct.begin(), distinct.end(), [&](const Candidate* d) { return sameFunction(c->f, d->f); }))
-      distinct.push_back(c);
+    if (std::none_of(distinct.begin(), distinct.end(), [&](const Candidate* d) { return c->subst == d->subst && sameFunction(c->f, d->f); }))
+      distinct.push_back(c); // (one declaration under two instances' arguments: two functions)
   // A literal 0 is no pointer in kpp (design.md 4): of candidates C++ finds alike, one that would
   // take it as a pointer is none while another remains (`take(0)` with take(u64) and take(const
   // char*) is take(u64), the two conversions alike in C++, the call ambiguous). One that C++
@@ -4253,6 +4267,8 @@ auto GlobalScope::Impl::chooseAmong(const std::vector<FunctionDecl*>& candidates
         pick = c;
         break;
       }
+  if (chosenIndex)
+    *chosenIndex = pick->index;
   return pick->f;
 }
 

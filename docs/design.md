@@ -4457,14 +4457,20 @@ template argument, of an enumeration or a class nested in it (C++'s associated c
 class's private and static members and member types). Names and operators alike, unary ones
 included; the candidates join the namespaces' functions of the name in one overload set. A class
 template's friend is its instance's, one function per instance, and so is the friend of a class nested
-in one (`RectangleUnionLogic<P>::IntervalPoint`'s operator<); a call whose arguments are of two
-instances of one template, both with friends of the name, is an error ("not supported in one
-call"), not one instance's friend chosen. A defaulted friend comparison (`friend bool
-operator==(const C&, const C&) = default;`, `<=>` too) is the defaulted member comparison. Specs
-classes/hidden_friend_functions, hidden_friend_lookup, hidden_friend_without_class_argument_is_error,
-hidden_friends_of_two_instances_is_error, defaulted_friend_comparison, hidden_friend_of_nested_enum,
-hidden_friend_in_nested_class_of_template; expressions/free_unary_operator
-(a free unary operator was not emitted before, namespace ones included).
+in one (`RectangleUnionLogic<P>::IntervalPoint`'s operator<); the friends of two instances of one
+template that a call's arguments reach are two functions each, ranked each with its instance's
+arguments, and the call runs the instance chosen, as C++ has it (OpenTTD's StrongType::Typedef, whose
+bases Compatible<i32>::mixin and Compatible<i64>::mixin each declare `operator==(const TType&,
+TCompatibleType)`; until 2026-12-01 such a call was an error, "not supported in one call"). The checker
+records the instance on a call (CallExpr::calleeClass), as it does for the functions using-declarations
+bring from two instances of one template (`using Base<Ts>::size...;`); for an operator, code generation
+ranks the instances declaring its friend again (GlobalScope::hiddenFriendClass). A defaulted friend
+comparison (`friend bool operator==(const C&, const C&) = default;`, `<=>` too) is the defaulted member
+comparison. Specs classes/hidden_friend_functions, hidden_friend_lookup,
+hidden_friend_without_class_argument_is_error, hidden_friends_of_two_instances_is_error,
+hidden_friends_of_two_instances_of_one_template, defaulted_friend_comparison, hidden_friend_of_nested_enum,
+hidden_friend_in_nested_class_of_template; templates/using_declarations_of_two_instances_of_one_template;
+expressions/free_unary_operator (a free unary operator was not emitted before, namespace ones included).
 
 **The question** (kovarex): why are the standard library's types structs (`struct String`), and
 what do two keywords buy when the only difference is that a struct starts public? He uses

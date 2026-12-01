@@ -917,22 +917,34 @@ bool GlobalScope::isLibraryClass(const Ty* t, std::string_view name)
 FunctionDecl* GlobalScope::findFree(uint32_t symbol, const std::vector<const Ty*>& argTypes, Decl* context)
 {
   // The arguments' classes' friend functions are candidates beside the namespaces' (hiddenFriendClass
-  // gives the class instance of the one chosen).
+  // gives the class instance of the one chosen); those of several instances of one class template each with its
+  // instance's arguments, as the walk's operatorFunction has them (InstanceArgs).
   Subst friendArgs;
-  Lookup friends = impl->hiddenFriendLookup(symbol, argTypes, friendArgs);
+  Impl::InstanceArgs friendInstances;
+  Lookup friends = impl->hiddenFriendLookup(symbol, argTypes, friendArgs, nullptr, &friendInstances);
+  Impl::InstanceArgs allInstances; // (friendInstances as entries of `all`, below)
+  allInstances.substs = friendInstances.substs;
+  allInstances.classes = friendInstances.classes;
   auto choose = [&](const Lookup& look) -> FunctionDecl*
   {
+    Impl::EntrySubsts entrySubsts;
+    const std::vector<const Subst*>* each = entrySubsts.build(allInstances.empty() ? nullptr : &allInstances, &friendArgs) ? &entrySubsts.perEntry : nullptr;
     std::vector<FunctionDecl*> candidates;
+    std::vector<const Subst*> substs;
     if (look.overloads)
     {
-      for (const Entry& e : *look.overloads)
-        if (e.decl && e.decl->kind == NodeKind::FunctionDecl)
+      for (size_t i = 0; i < look.overloads->size(); ++i)
+        if (const Entry& e = (*look.overloads)[i]; e.decl && e.decl->kind == NodeKind::FunctionDecl)
+        {
           candidates.push_back(static_cast<FunctionDecl*>(e.decl));
+          substs.push_back(each && i < each->size() ? (*each)[i] : nullptr);
+        }
     }
     else
       candidates.push_back(static_cast<FunctionDecl*>(look.decl));
     bool ambiguous = false;
-    return impl->chooseAmong(candidates, argTypes, friendArgs.empty() ? nullptr : &friendArgs, nullptr, ambiguous);
+    return impl->chooseAmong(candidates, argTypes, friendArgs.empty() ? nullptr : &friendArgs, nullptr, ambiguous, nullptr, nullptr, nullptr, nullptr,
+                             each && substs.size() == candidates.size() ? &substs : nullptr);
   };
   std::vector<Scope*> places;
   for (const Ty* a : argTypes)
@@ -956,6 +968,7 @@ FunctionDecl* GlobalScope::findFree(uint32_t symbol, const std::vector<const Ty*
     }
     else if (look.decl && look.decl->kind == NodeKind::FunctionDecl && seen.insert(look.decl).second)
       all.push_back(Entry{look.decl, nullptr});
+    allInstances.entry.resize(all.size(), -1);
   };
   for (Scope* place : places)
     for (Scope* s = place; s; s = s->parent)
@@ -970,7 +983,17 @@ FunctionDecl* GlobalScope::findFree(uint32_t symbol, const std::vector<const Ty*
         add(look);
       break;
     }
-  if (friends.decl)
+  if (friends.decl && !friendInstances.empty())
+  {
+    // (each instance's friends, one declaration as often as the instances have it)
+    for (size_t i = 0; i < friends.overloads->size(); ++i)
+      if (const Entry& e = (*friends.overloads)[i]; e.decl && e.decl->kind == NodeKind::FunctionDecl && !seen.count(e.decl))
+      {
+        all.push_back(e);
+        allInstances.entry.push_back(i < friendInstances.entry.size() ? friendInstances.entry[i] : -1);
+      }
+  }
+  else if (friends.decl)
     add(friends);
   if (all.empty())
     return nullptr;
@@ -988,16 +1011,27 @@ const Ty* GlobalScope::hiddenFriendClass(FunctionDecl* f, const std::vector<cons
   uint32_t symbol = impl->functionSymbol(f->name);
   for (const Ty* a : argTypes)
     impl->hiddenFriends(a, symbol, sets);
-  const Ty* out = nullptr;
+  std::vector<const Ty*> classes; // the instances declaring f
   for (const Impl::HiddenFriends& h : sets)
     for (const Entry& e : *h.entries)
-      if (e.decl == f)
-      {
-        if (out && out != h.cls)
-          return nullptr; // (two instances: the resolver said so)
-        out = h.cls;
-      }
-  return out;
+      if (e.decl == f && std::find(classes.begin(), classes.end(), h.cls) == classes.end())
+        classes.push_back(h.cls);
+  if (classes.size() < 2)
+    return classes.empty() ? nullptr : classes[0];
+  // Two instances of one class template declare it (Compatible<i32>::mixin's and Compatible<i64>::mixin's operator==): the
+  // one whose function overload resolution prefers for these arguments, as the walk ranked each with its own (InstanceArgs);
+  // none when neither is (the walk said so). Until 2026-12-01 none: the walk did not take the call either.
+  std::vector<Subst> substs;
+  for (const Ty* cls : classes)
+    substs.push_back(impl->substFor(cls));
+  std::vector<const Subst*> each;
+  for (const Subst& own : substs)
+    each.push_back(&own);
+  std::vector<FunctionDecl*> candidates(classes.size(), f);
+  bool ambiguous = false;
+  size_t chosen = SIZE_MAX;
+  FunctionDecl* best = impl->chooseAmong(candidates, argTypes, nullptr, nullptr, ambiguous, nullptr, nullptr, nullptr, nullptr, &each, &chosen);
+  return best && !ambiguous && chosen < classes.size() ? classes[chosen] : nullptr;
 }
 
 const Ty* GlobalScope::scalarConversionOf(const Ty* classType) { return impl->scalarConversionOf(classType); }
