@@ -262,6 +262,16 @@
           {
             auto* n = static_cast<NamespaceDecl*>(d);
             std::string name = !n->nested.empty() ? nameText(n->nested, symbols) : n->name == UINT32_MAX ? std::string() : std::string(symbols.name(n->name));
+            // The program's own namespace std (kpp's std is the library's, which a program does not add to: "'std' is the
+            // name of the library std", design.md 16) when it holds stand-ins for the library's functions alone: gone,
+            // and the library's stand.
+            if (!in.c && prefix.empty() && name == "std" && !n->decls.empty() &&
+                std::all_of(n->decls.begin(), n->decls.end(), [&](Decl* m) { return standsInForLibraryFunction(m); }))
+            {
+              removeDecl(n);
+              counts.add("namespace std blocks of stand-ins for the library's functions removed (the library's stand)");
+              break;
+            }
             if (!in.c && name.empty() && prefix.empty() && !isHeader() && !n->isInline && cUnwrapAnonymousNamespace(n))
             {
               // its declarations private, each (convertDecls with the prefix "::")
@@ -2090,6 +2100,42 @@
         bool afterScope = k > 0 && toks[k - 1].is(P::ColonColon);
         replace(toks[k].offset, toks[k].length, afterScope ? alias.last : alias.written);
       }
+    }
+
+    // A function template of the program's that stands in for the library's, in its own namespace std (OpenTTD's
+    // bitmath_func.hpp: `namespace std { template <typename T> constexpr enable_if_t<is_integral_v<T>, T> byteswap(T x)
+    // noexcept {...} }`, "Custom implementation of std::byteswap; remove once we build with C++23"): a name the library
+    // has (stdNames), and parameters of the template's own types or built-in ones, through const, references and
+    // pointers, so no overload for a type of the program's (`void swap(Box<T>& a, Box<T>& b)`).
+    bool standsInForLibraryFunction(Decl* d) const
+    {
+      if (d->kind != NodeKind::FunctionDecl || d->templateParams.empty())
+        return false;
+      auto* f = static_cast<FunctionDecl*>(d);
+      if (f->params.empty() || f->name.parts.size() != 1 || f->name.parts[0].symbol == UINT32_MAX || f->name.parts[0].special != 0)
+        return false;
+      auto mapped = stdNames.find(std::string(symbols.name(f->name.parts[0].symbol)));
+      if (mapped == stdNames.end() || mapped->second.compare(0, 5, "std::") != 0)
+        return false;
+      for (Decl* p : f->params)
+      {
+        Type* t = static_cast<ParamDecl*>(p)->type;
+        while (t && (t->kind == NodeKind::ConstType || t->kind == NodeKind::LRefType || t->kind == NodeKind::RRefType || t->kind == NodeKind::PointerType))
+          t = t->kind == NodeKind::ConstType ? static_cast<ConstType*>(t)->inner
+            : t->kind == NodeKind::LRefType  ? static_cast<LRefType*>(t)->referenced
+            : t->kind == NodeKind::RRefType  ? static_cast<RRefType*>(t)->referenced
+                                             : static_cast<PointerType*>(t)->pointee;
+        if (t && t->kind == NodeKind::BuiltinType)
+          continue;
+        if (!t || t->kind != NodeKind::NamedType)
+          return false;
+        const QualifiedName& n = static_cast<NamedType*>(t)->name;
+        if (n.parts.size() != 1 || n.parts[0].hasTemplateArgs || n.parts[0].symbol == UINT32_MAX ||
+            std::none_of(f->templateParams.begin(), f->templateParams.end(),
+                         [&](Decl* tp) { return static_cast<TemplateParamDecl*>(tp)->name == n.parts[0].symbol; }))
+          return false;
+      }
+      return true;
     }
 
     void removeDecl(Decl* d)
