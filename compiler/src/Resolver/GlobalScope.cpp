@@ -156,6 +156,32 @@ void GlobalScope::finishIndex()
       impl->indexDecl(d, l.scope);
     }
   }
+  // A qualified definition whose scope nothing declares (`template<> struct fmt::formatter<Label> { ... }` without fmt,
+  // `struct Missing::Inner { ... }`) is an error naming the first part of its qualifier that names no scope. Until
+  // 2026-12-01 it stayed unattached and unreported: a partial specialization's went silently, and code generation stopped
+  // at a member function's body ("fatal: unknown exception").
+  for (auto& [d, context] : impl->deferredQualified)
+  {
+    if (!d->file || d->file->isLibrary || d->file->isImported)
+      continue;
+    FileOfLookups ofFile(d->file);
+    const QualifiedName& name = d->kind == NodeKind::ClassDecl ? static_cast<ClassDecl*>(d)->name : static_cast<EnumDecl*>(d)->name;
+    std::string written = name.global ? "::" : "";
+    for (uint32_t k = 0; k < name.parts.size(); ++k)
+      written += (k ? "::" : "") + std::string(name.parts[k].symbol != UINT32_MAX ? impl->symbols.name(name.parts[k].symbol) : "");
+    QualifiedName prefix = name;
+    std::string spelled = name.global ? "::" : "";
+    for (uint32_t k = 1; k < name.parts.size(); ++k)
+    {
+      prefix.parts.count = k;
+      spelled += (k > 1 ? "::" : "") + std::string(name.parts[k - 1].symbol != UINT32_MAX ? impl->symbols.name(name.parts[k - 1].symbol) : "");
+      if (!impl->lookupQualified(prefix, context, nullptr, 0).scope)
+      {
+        impl->reportCheckerError(d->file, d->token, "'" + spelled + "' is not declared (a definition of " + written + " names it as its scope)");
+        break;
+      }
+    }
+  }
   // Attach out-of-line member function definitions to their class scope.
   std::vector<FunctionDecl*> attached; // to a class: each must match a declaration (checked below)
   impl->attachOutOfLine(attached);

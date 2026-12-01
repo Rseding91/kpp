@@ -152,7 +152,22 @@ auto codegen::Emitter::emitFunction(FunctionDecl* original, const TemplateArgs& 
   currentClassTy = classTy;
   if (!currentClassTy)
     if (Decl* cls = global.owningClass(f))
-      currentClassTy = cls->kind == NodeKind::EnumDecl ? types.enumType(cls) : canonicalClass(types.classType(cls, {}), f);
+    {
+      // (a class whose layout fails reported why, in this function, and its member functions fail with it: one the
+      // resolver attached to no scope, `struct Missing::Inner`, until 2026-12-01 stopped the build, "fatal: unknown
+      // exception")
+      currentContext = displayFunctionName(original, args, classTy);
+      try
+      {
+        currentClassTy = cls->kind == NodeKind::EnumDecl ? types.enumType(cls) : canonicalClass(types.classType(cls, {}), f);
+      }
+      catch (Unsupported&)
+      {
+        failedFunctions.push_back(nameOverride.empty() ? functionName(original, args, classTy) : nameOverride);
+        currentArgs = nullptr;
+        return;
+      }
+    }
   // The type callers see: the template's own declaration under args. An `auto` instantiation's
   // return type is the one its body (the copy emitted here) deduced; asking for the copy's type
   // would type a copy of the copy, whose lambdas are other closure types than the body's.
