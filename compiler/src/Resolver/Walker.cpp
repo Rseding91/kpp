@@ -7932,12 +7932,17 @@ auto GlobalScope::Impl::Walker::checkArgumentCount(const Span<Decl*>* params, co
     if (a && a->kind == NodeKind::UnaryExpr && static_cast<UnaryExpr*>(a)->postfix && P(static_cast<UnaryExpr*>(a)->op) == P::Ellipsis)
       return false; // (`f(rest...)`: as many as the pack's elements)
   size_t total = 0, required = 0;
-  if (params)
+  if (params && std::any_of(params->begin(), params->end(), [](Decl* p) { return static_cast<ParamDecl*>(p)->isPack; }))
+  {
+    // A pack of the class's, as many arguments as its elements (classPackArity; until 2026-12-01 any number, those short
+    // of its elements read where none was passed); a function template's own pack takes any number.
+    if (variadic || !impl.classPackArity(*params, fnTy, required, total))
+      return false;
+  }
+  else if (params)
     for (Decl* p : *params)
     {
       auto* pd = static_cast<ParamDecl*>(p);
-      if (pd->isPack)
-        return false;
       ++total;
       required += !pd->defaultValue;
     }

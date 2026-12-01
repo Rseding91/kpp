@@ -748,6 +748,9 @@ auto GlobalScope::Impl::constructorTakes(FunctionDecl* f, const std::vector<cons
   if (!takesArgumentCount(f, argTypes.size()))
     return false;
   const Ty* ft = declaredTypeOf(f, s.pairs.empty() ? nullptr : &s, 0);
+  if (size_t least = 0, most = 0; !(f->flags & DF_Variadic) && classPackArity(f->params, ft, least, most) && (argTypes.size() < least || argTypes.size() > most) &&
+                                  std::none_of(argTypes.begin(), argTypes.end(), [](const Ty* t) { return t && t->kind == TyKind::Pack; }))
+    return false; // (a pack of the class's: as many as its elements, chooseAmong)
   if (!f->templateParams.empty() && ft)
   {
     Subst d = s;
@@ -3303,6 +3306,39 @@ auto GlobalScope::Impl::namesDependentMember(const Ty* t, int depth) -> bool
   return false;
 }
 
+auto GlobalScope::Impl::classPackArity(Span<Decl*> params, const Ty* ft, size_t& least, size_t& most) -> bool
+{
+  if (!ft || ft->kind != TyKind::Function || ft->variadic)
+    return false;
+  size_t plain = 0, packs = 0; // (the parameters that are no pack, and the packs)
+  for (Decl* p : params)
+    (static_cast<ParamDecl*>(p)->isPack ? packs : plain) += 1;
+  if (packs == 0 || ft->args.size() < plain)
+    return false;
+  for (const Ty* t : ft->args)
+    if (!t || t->kind == TyKind::Pack || packParamOf(t))
+      return false; // (an element that is a pack of another template's: as many as that one has)
+  most = ft->args.size();
+  // The parameters at the end that have a default may be left out: those after the last pack with elements (an empty pack
+  // is no parameter; several packs, some of them empty: those after the last pack, which takes fewer than C++ allows).
+  size_t elements = most - plain, defaults = 0;
+  for (size_t k = params.size(); k-- > 0;)
+  {
+    auto* param = static_cast<ParamDecl*>(params[k]);
+    if (param->isPack)
+    {
+      if (elements > 0)
+        break;
+      continue;
+    }
+    if (!param->defaultValue)
+      break;
+    ++defaults;
+  }
+  least = most - defaults;
+  return true;
+}
+
 auto GlobalScope::Impl::candidateRejection(FunctionDecl* f, const std::vector<const Ty*>& argTypes, const Subst* classSubst) -> std::string
 {
   // (chooseAmong's steps for this one candidate)
@@ -3314,6 +3350,9 @@ auto GlobalScope::Impl::candidateRejection(FunctionDecl* f, const std::vector<co
   bool plain = f->templateParams.empty();
   if (plain && f->isTemplate)
     return {}; // (an explicit specialization's: its template is the candidate)
+  if (size_t least = 0, most = 0; classPackArity(f->params, declaredTypeOf(f, classSubst, 0), least, most) && (argTypes.size() < least || argTypes.size() > most))
+    return "it takes " + (least == most ? std::to_string(most) : std::to_string(least) + " to " + std::to_string(most)) +
+           (most == 1 ? " argument" : " arguments") + ", its parameter pack the elements its class's arguments give";
   // A function parameter pack last (`template<typename... A> make(A&&... a)`, a union enum class's creator) takes the
   // arguments from its position on; any other pack is not this.
   size_t packTemplateParams = 0;
@@ -3669,9 +3708,12 @@ auto GlobalScope::Impl::chooseByType(const std::vector<FunctionDecl*>& candidate
 
 auto GlobalScope::Impl::chooseAmong(const std::vector<FunctionDecl*>& candidates, const std::vector<const Ty*>& argTypes, const Subst* sharedSubst, const Ty* objectTy, bool& ambiguous, const std::function<bool(FunctionDecl*, Subst&)>* bindExplicit, const std::vector<bool>* nullConstants, std::vector<FunctionDecl*>* tiedOut, const std::vector<const Ty*>* bitFieldPromotions, const std::vector<const Subst*>* candidateSubsts, size_t* chosenIndex) -> FunctionDecl*
 {
-  bool argsConcrete = true;
+  bool argsConcrete = true, argPack = false;
   for (const Ty* at : argTypes)
+  {
     argsConcrete = argsConcrete && at && at->isKnown() && !types.isDependent(at);
+    argPack = argPack || (at && at->kind == TyKind::Pack);
+  }
   bool byType = argumentsByTypeAllowed; // (this call's alone: what it asks inside is matched by position)
   AllowArgumentsByType inside(false);
   std::vector<Candidate> viable;
@@ -3728,6 +3770,15 @@ auto GlobalScope::Impl::chooseAmong(const std::vector<FunctionDecl*>& candidates
         c.refRank = 1;
     }
     const Ty* ft = declaredTypeOf(f, classSubst, 0);
+    // A parameter pack of its class's (`static bool Post(StringID err_message, Targs... args)` of CommandHelper<...,
+    // StationID>, `Caller(i32 first, Ts... ts)` of Caller<i32, i32>) has the elements the class's arguments give, f's type
+    // a parameter per element: the call gives that many arguments, as C++ has it. Until 2026-12-01 such a pack took any
+    // number, so an argument short of its elements was read where none was passed (`Caller<i32, i32>::call(1)`, `Caller<i32,
+    // i32> g(1, 2)`) and one past them was dropped, silently, and OpenTTD's `Command<Commands::OpenCloseAirport>::Post(
+    // window_number)` was ambiguous between Post(StationID) and Post(StringID, StationID).
+    if (variadic && argsConcrete && !argPack)
+      if (size_t least = 0, most = 0; !(f->flags & DF_Variadic) && classPackArity(f->params, ft, least, most) && (argTypes.size() < least || argTypes.size() > most))
+        continue;
     Subst deduced = classSubst ? *classSubst : Subst{};
     if (bindExplicit && !(*bindExplicit)(f, deduced))
       continue;

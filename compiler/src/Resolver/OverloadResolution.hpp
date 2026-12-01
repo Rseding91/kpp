@@ -530,6 +530,12 @@
   // any other reason, or one not known (a pack, a Text or C ellipsis, an argument whose type is not known or a brace
   // list).
   std::string candidateRejection(FunctionDecl* f, const std::vector<const Ty*>& argTypes, const Subst* classSubst);
+  // How many arguments a function of these parameters takes, least and most, where each of its parameter packs has the
+  // elements its class's arguments give (`static bool Post(StringID err_message, Targs... args)` of CommandHelper<...,
+  // StationID>, `Box(Ts... ts)` of Box<i32, i32>): ft, its type under them, has a parameter per element and is no variadic
+  // one. False where it has no pack, where a pack is still one (a function template's own, which the call deduces) and for
+  // the C ellipsis (the caller's to say).
+  bool classPackArity(Span<Decl*> params, const Ty* ft, size_t& least, size_t& most);
   // candidateSubsts, when given, has one entry per candidate: the class arguments that candidate is typed with, where it
   // is not classSubst (null: classSubst). Two candidates of one declaration with other arguments are two functions, as
   // C++ has the members two instances of one class template bring (`using Base<Ts>::size...;` over Base<i32> and
