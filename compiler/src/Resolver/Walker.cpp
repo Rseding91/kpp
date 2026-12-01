@@ -409,6 +409,8 @@ auto GlobalScope::Impl::Walker::alternativeOf(const Ty* descriptor, size_t& inde
 
 GlobalScope::Impl::Walker::Walker(Impl& impl, ResolveStats& stats, const std::vector<Token>& tokens, std::string_view text) : impl(impl), types(impl.types), stats(stats), symbols(impl.symbols), tokens(tokens), text(text), scope(&impl.root), tokenScope(&tokens, text)
 {
+  outerOnStack = walkOnStack;
+  walkOnStack = this;
 }
 
 auto GlobalScope::Impl::Walker::spelling(uint32_t token) const -> std::string_view
@@ -746,6 +748,26 @@ auto GlobalScope::Impl::Walker::reportInInstance(uint32_t token, std::string mes
     impl.instanceLambdaErrors[lambdaCopy].push_back(CheckerError{file, token, message}); // (a generic lambda's for a call)
   else
     impl.instanceNameErrors[owner].push_back(CheckerError{file, token, message});
+}
+
+auto GlobalScope::Impl::Walker::constAsker() const -> ConstAsker
+{
+  for (const Walker* w = this; w; w = w->outerOnStack)
+  {
+    if (w->probing)
+      continue;
+    if (w->undecidedBranches > 0)
+      return {};
+    if (!w->activeSubst || w->plainElementWalks > 0 || w->usedMemberInitializer)
+      return {nullptr, true};
+    if (w->defaultArgumentOf)
+      return {w->defaultArgumentOf, false};
+    if (const FunctionDecl* owner = w->bodyOf ? w->bodyOf : w->initializedBy)
+      return {owner, false};
+    if (w->lambdaCopy)
+      return {w->lambdaCopy, false};
+  }
+  return {nullptr, true};
 }
 
 auto GlobalScope::Impl::Walker::reportWarning(uint32_t token, const std::string& message) -> void

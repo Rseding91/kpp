@@ -749,12 +749,14 @@ void GlobalScope::functionEmitted(const FunctionDecl* f)
 {
   std::lock_guard lock(impl->checkerErrorsMutex);
   impl->emittedFunctions.insert(f);
+  impl->constCountedStale = true;
 }
 
 void GlobalScope::defaultArgumentUsed(const ParamDecl* p)
 {
   std::lock_guard lock(impl->checkerErrorsMutex);
   impl->usedDefaults.insert(p);
+  impl->constCountedStale = true;
 }
 
 size_t GlobalScope::unusedFailedAsserts()
@@ -1463,6 +1465,7 @@ thread_local std::vector<GlobalScope::Impl::ValueInProgress> GlobalScope::Impl::
 thread_local bool GlobalScope::Impl::constCallPlaceRan = false;
 thread_local CallExpr* GlobalScope::Impl::constSiteCall = nullptr;
 thread_local const FunctionDecl* GlobalScope::Impl::constBodyOf = nullptr;
+thread_local GlobalScope::Impl::Walker* GlobalScope::Impl::walkOnStack = nullptr;
 thread_local const GlobalScope::Impl::TypeContext* GlobalScope::Impl::constSiteCtx = nullptr;
 thread_local const GlobalScope::Impl::ConstDefaultRun* GlobalScope::Impl::constDefaultRun = nullptr;
 thread_local const GlobalScope::Impl::EnumeratorValues* GlobalScope::Impl::enumeratorValues = nullptr;
@@ -2704,6 +2707,7 @@ const Ty* GlobalScope::lambdaInstance(const Ty* lambdaTy, const TemplateArgs& ow
   {
     std::lock_guard lock(impl->checkerErrorsMutex);
     impl->emittedLambdas.insert(copy);
+    impl->constCountedStale = true;
   }
   if (fullArgs)
   {
@@ -3361,6 +3365,7 @@ bool GlobalScope::recheckInstancesOf(const std::vector<FunctionDecl*>& sources, 
       }
       if (r->lambda)
         impl->instanceLambdaErrors.erase(r->lambda);
+      impl->forgetConstRuns(r->body, r->lambda);
     }
   }
   std::sort(stale.begin(), stale.end());
@@ -3423,6 +3428,10 @@ bool GlobalScope::recheckInstancesOf(const std::vector<FunctionDecl*>& sources, 
     {
       std::lock_guard lock(impl->checkerErrorsMutex);
       impl->instanceLambdaErrors.erase(r->lambda); // (a generic lambda's call operator: its new copy's walk reports them)
+    }
+    {
+      std::lock_guard lock(impl->checkerErrorsMutex);
+      impl->forgetConstRuns(r->body, r->lambda);
     }
     const Ty* deducedBefore = r->deducedReturn;
     Impl::InstanceRecord::Recheck& rc = *r->recheck;
@@ -4449,6 +4458,7 @@ void GlobalScope::dropUnusedInstances(const std::vector<const void*>& instances,
       }
       if (r->lambda)
         impl->instanceLambdaErrors.erase(r->lambda);
+      impl->forgetConstRuns(r->body, r->lambda);
     }
 }
 

@@ -58,12 +58,35 @@ auto GlobalScope::Impl::ranBody(const FunctionDecl* def) -> void
 {
   if (const ConstHooks* h = constHooks(); h && h->ran)
     h->ran(def);
+  else if (def->instanceMark) // (an instance's copy, run for the checker)
+    ranInChecker(def);
   recordUse(USE_RanBody, def); // (and into a cached answer's collection)
   if (!recordingInto && recordingDependencies && !constHooks())
   {
     std::lock_guard lock(ranOutsideMutex);
     ranOutside.insert(def);
   }
+}
+
+auto GlobalScope::Impl::ranInChecker(const FunctionDecl* copy) -> void
+{
+  // For the walk that asked, the innermost on this thread; outside any walk (a class instance's static_assert, checked after
+  // the walks), as plain code's.
+  Walker::ConstAsker asker = walkOnStack ? walkOnStack->constAsker() : Walker::ConstAsker{nullptr, true};
+  if (!asker.plain && !asker.in)
+    return; // (an `if constexpr` branch the walk could not decide, which may be the discarded one)
+  std::lock_guard lock(checkerErrorsMutex);
+  if (asker.plain)
+  {
+    std::vector<const void*>& units = constRanPlain[copy];
+    if (std::find(units.begin(), units.end(), reportingUnit) == units.end())
+    {
+      units.push_back(reportingUnit);
+      constCountedStale = true;
+    }
+  }
+  else if (constRanIn[asker.in].insert(copy).second)
+    constCountedStale = true;
 }
 
 auto GlobalScope::Impl::forgetCachedAnswers(const std::function<bool(const CollectedUse&)>& changed) -> void

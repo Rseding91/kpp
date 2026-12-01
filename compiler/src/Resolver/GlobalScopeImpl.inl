@@ -236,6 +236,60 @@
   // some that C++ never makes: a primary template's body for arguments an explicit specialization takes).
   std::unordered_map<const FunctionDecl*, std::vector<CheckerError>> instanceWarnings;
   std::unordered_set<const FunctionDecl*> emittedFunctions;
+  // (under checkerErrorsMutex) Template instances' copies a constant evaluation of the checker ran (ranInChecker), counting as
+  // emitted functions do, as C++ instantiates a function a constant expression calls: for code whose errors count wherever
+  // (plain code's walk, a used member initializer's, the checks outside any walk), by the units whose walks asked (a compile
+  // server's edit takes a unit's back with its errors: forgetErrorsOf); for an instance's walk, by what that walk's errors
+  // belong to (an instance's function, a generic lambda's copy for a call, an instance's parameter for its default argument),
+  // counting where that does.
+  std::unordered_map<const FunctionDecl*, std::vector<const void*>> constRanPlain;
+  std::unordered_map<const void*, std::unordered_set<const FunctionDecl*>> constRanIn;
+  void forgetConstRuns(const FunctionDecl* body, const LambdaExpr* lambda) // (an instance's record dropped or typed again)
+  {
+    if (body)
+    {
+      constRanIn.erase(body);
+      for (Decl* p : body->params)
+        constRanIn.erase(p);
+    }
+    if (lambda)
+      constRanIn.erase(lambda);
+    constCountedStale = true;
+  }
+  // The copies those count (countedByConstant), computed again once they or what code generation emitted changed.
+  mutable std::unordered_set<const FunctionDecl*> constCounted;
+  mutable bool constCountedStale = true;
+  const std::unordered_set<const FunctionDecl*>& countedByConstant() const
+  {
+    if (!constCountedStale)
+      return constCounted;
+    constCountedStale = false;
+    constCounted.clear();
+    std::vector<const void*> counting; // (what counts: the copies its walks' evaluations ran count too)
+    auto count = [&](const FunctionDecl* f)
+    {
+      if (constCounted.insert(f).second)
+        counting.push_back(f);
+    };
+    for (const auto& [f, units] : constRanPlain)
+      if (!units.empty())
+        count(f);
+    if (!constRanIn.empty())
+    {
+      counting.insert(counting.end(), emittedFunctions.begin(), emittedFunctions.end());
+      counting.insert(counting.end(), emittedLambdas.begin(), emittedLambdas.end());
+      counting.insert(counting.end(), usedDefaults.begin(), usedDefaults.end());
+    }
+    while (!counting.empty())
+    {
+      const void* in = counting.back();
+      counting.pop_back();
+      if (auto it = constRanIn.find(in); it != constRanIn.end())
+        for (const FunctionDecl* f : it->second)
+          count(f);
+    }
+    return constCounted;
+  }
   GlobalScope* outer = nullptr; // the GlobalScope this is the Impl of (its findFreeOperator: implicitEqualityOf)
   bool codeGenerated = true; // GlobalScope::setCodeGenerated: false, none of emittedFunctions counts
   bool converting = false;   // GlobalScope::setConverting: both branches of a plain function's if constexpr walked
@@ -247,7 +301,7 @@
   std::mutex frontLayoutsMutex;
   std::unordered_map<const Ty*, std::pair<int64_t, int64_t>> frontLayouts;                     // size, alignment
   std::map<std::pair<const Ty*, const Decl*>, int64_t> frontOffsets;                          // a data member's offset
-  bool emitted(const FunctionDecl* f) const { return codeGenerated && emittedFunctions.count(f); }
+  bool emitted(const FunctionDecl* f) const { return codeGenerated && (emittedFunctions.count(f) || countedByConstant().count(f)); }
   bool emitted(const LambdaExpr* l) const { return codeGenerated && emittedLambdas.count(l); }
   bool used(const ParamDecl* p) const { return codeGenerated && usedDefaults.count(p); }
   std::atomic<size_t> scopes{1};

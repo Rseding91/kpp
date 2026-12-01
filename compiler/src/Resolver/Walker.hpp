@@ -188,7 +188,9 @@
     static ClassDecl* alternativeOf(const Ty* descriptor, size_t& index);
 
     TokenScope tokenScope; // this walker's file is where literals are read from, lookups included
+    Walker* outerOnStack = nullptr; // the walk this one is nested in on its thread (walkOnStack)
     Walker(Impl& impl, ResolveStats& stats, const std::vector<Token>& tokens, std::string_view text);
+    ~Walker() { walkOnStack = outerOnStack; }
 
     std::string_view spelling(uint32_t token) const;
     // A literal's spelling, from the file it was parsed from (the walk may be another file's).
@@ -220,6 +222,17 @@
     // the walk could not decide may be the discarded one, and a member of a class template's
     // instance that nothing calls is never instantiated in C++: Array<const char, N>::fill).
     void reportInInstance(uint32_t token, std::string message);
+    // Where an instance's copy a constant evaluation of the checker runs for this walk counts (ranInChecker), as an error
+    // reported here would (reportInInstance): plain code's (plain, counting), with what an instance's walk's errors belong to
+    // (in: its function, a generic lambda's copy for a call, its parameter for a default argument), or nowhere (neither: an
+    // `if constexpr` branch the walk could not decide). A probe asks for the walk it probes for, and an instance's walk with
+    // nothing of its own yet (a class's members' types, an initializer typed for its value) for the one that asked for it.
+    struct ConstAsker
+    {
+      const void* in = nullptr;
+      bool plain = false;
+    };
+    ConstAsker constAsker() const;
     void checkTestStatementName(const AssertStmt* a);
     // `check(a == b)`, `require(a < b)` in a test: the runner's __kppEqual (Less...) compares, so a comparison of no
     // operator fails in its body, at the runner's text (`<tests>.kpp`). Its error is the check's, at its operator.

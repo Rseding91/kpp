@@ -3434,6 +3434,12 @@ auto GlobalScope::Impl::forgetErrorsOf(const std::unordered_set<const void*>& un
       ++it;
   }
   std::erase_if(layoutAsserts, [&](const LayoutAssert& a) { return a.unit && units.count(a.unit); });
+  for (auto it = constRanPlain.begin(); it != constRanPlain.end();)
+  {
+    std::erase_if(it->second, [&](const void* u) { return u && units.count(u); });
+    it = it->second.empty() ? constRanPlain.erase(it) : std::next(it);
+  }
+  constCountedStale = true;
 }
 
 auto GlobalScope::Impl::forgetUnitsOf(const Decl* d) -> void
