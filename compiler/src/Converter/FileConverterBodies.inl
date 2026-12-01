@@ -1038,6 +1038,30 @@
         return;
       }
     }
+    // `std::array<T, N>({a, b})`: C++ copies the array that the braces make, braces that kpp would have name their type
+    // (an argument's), so the converter writes them as the array's own, `std::Array<T, N>{{a, b}}` (the inner braces the
+    // elements', the outer the Array's): the same array, std::array being an aggregate whose only constructors are its
+    // copy and move. OpenTTD's strings_func.h, MakeParameters: `return std::array<StringParameter, sizeof...(args)>(
+    // {std::forward<StringParameter>(args)...});`, which the checker could not name for each of its instances ("the
+    // braces of a function argument name their type, here std::Array<StringParameter, 1>{...}, another in another
+    // instance, so no fix fits the line").
+    void arrayOfBracesWrittenAsBraces(CallExpr* call)
+    {
+      if (!call->callee || call->callee->kind != NodeKind::NameExpr || call->args.size() != 1 || !call->args[0] ||
+          call->args[0]->kind != NodeKind::BraceInitExpr)
+        return;
+      const QualifiedName& n = static_cast<NameExpr*>(call->callee)->name;
+      if (n.parts.size() != 2 || n.parts[0].symbol == UINT32_MAX || n.parts[1].symbol == UINT32_MAX || !n.parts[1].hasTemplateArgs ||
+          symbols.name(n.parts[0].symbol) != "std" || symbols.name(n.parts[1].symbol) != "array")
+        return;
+      uint32_t open = call->token, close = open < toks.size() && toks[open].is(P::LParen) ? closingParenToken(open) : UINT32_MAX;
+      if (close == UINT32_MAX)
+        return;
+      replace(toks[open].offset, 1, "{");
+      replace(toks[close].offset, 1, "}");
+      counts.add("std::array<T, N>({...}) written as the array's braces, std::Array<T, N>{{...}}");
+    }
+
     // Whether the body walked is a static member function's (its in-class declaration's `static`, which an out-of-line
     // definition takes): it has no object, so a member it names bare gets no `this->`, a function there being a static one of
     // the name's overloads, which C++ calls without an object. The name's first declaration, which the walk's NameExpr
@@ -1089,6 +1113,7 @@
         {
           auto* call = static_cast<CallExpr*>(e);
           parenthesizeCastOperand(call);
+          arrayOfBracesWrittenAsBraces(call);
           if (variants && call->callee->kind == NodeKind::NameExpr && !call->args.empty())
           {
             // std::get<T>(x), std::visit(f, x)...: which variant x is declared as, for the rewrite in run().
