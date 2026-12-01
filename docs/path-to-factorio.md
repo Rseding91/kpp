@@ -870,7 +870,11 @@ own, so its `#if` lines do not see what its includer defined before including it
 depends on that). Its macro uses do where one source file includes it: they expand the function-like
 macros that file defines before the include and those of the headers it includes before it, as the
 C++ build compiles the header's text there (OpenTTD's table headers: table/heightmap_colours.h uses
-smallmap_gui.cpp's MKCOLOUR, the settings table saveload.h's SLE_OBJECT_ADDRESS). An `#if` on a name that no build flag and no converted file defines, outside the list of
+smallmap_gui.cpp's MKCOLOUR, the settings table saveload.h's SLE_OBJECT_ADDRESS). An object-like macro whose body reads
+a member or an element (`a.b`, `p->b`, `a[i]`) is no constant: it is written out at its uses, with the object macros its
+text names that hold there, as the preprocessor rescans it (OpenTTD's Squirrel: sqvm.h's `#define TARGET
+_stack._vals[_stackbase+arg0]`, sqvm.cpp's `#define arg0 (_i_._arg0)`, `_i_` its interpreter loop's instruction, which
+`const auto arg0 = (_i_._arg0);` at the file's scope did not see; 2026-12-01). An `#if` on a name that no build flag and no converted file defines, outside the list of
 names undefined on purpose (`undefinedOnPurpose`: other platforms, compilers and build types, and
 the debug switches the sources keep commented out), gets a TODO saying it was taken as undefined;
 on this tree there is none. The front end lexes each file with the same branches

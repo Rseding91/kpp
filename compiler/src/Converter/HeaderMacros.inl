@@ -171,14 +171,17 @@ std::map<std::string, std::pair<std::vector<std::string>, std::string>> readHead
               body = literals;
           if (!isStringLiterals(body) && !isQualifiedName(body) && isSplicedMacroBody(body) && objects)
             body = splicedMacroText(body, *objects);
-          // One that calls a function (callsFunction) is written out too.
+          // One that calls a function (callsFunction) is written out too, and one that reads a member or an element
+          // (readsMemberOrElement).
           if (functionMacroNames && objects && !isStringLiterals(body) && callsFunction(body, *functionMacroNames))
+            body = splicedMacroText(body, *objects);
+          else if (objects && !isStringLiterals(body) && readsMemberOrElement(body))
             body = splicedMacroText(body, *objects);
           // (An alias of a function-like macro, lobject.h's `#define setobj2s setobj`, is that macro, above.)
           if (isStringLiterals(body) || isQualifiedName(body) || isSplicedMacroBody(body) ||
               (writtenOut && (writtenOut->count("*") || writtenOut->count(line.substr(p, nameEnd - p)))) ||
               (isAliasMacro(line.substr(p, nameEnd - p), body) && !macros.count(body)) ||
-              (functionMacroNames && callsFunction(body, *functionMacroNames)))
+              (functionMacroNames && callsFunction(body, *functionMacroNames)) || readsMemberOrElement(body))
           {
             if (objects)
               (*objects)[line.substr(p, nameEnd - p)] = body;

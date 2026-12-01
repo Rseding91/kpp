@@ -948,6 +948,57 @@
       }
       return out;
     }
+    // C++: an object macro that reads a member or an element (readsMemberOrElement) written out at a use as the
+    // preprocessor rescans it there: the object macros its text names that hold at the use, and a function-like one's
+    // call expanded (Squirrel's sqvm.h `#define TARGET _stack._vals[_stackbase+arg0]`, used in sqvm.cpp below its
+    // `#define arg0 (_i_._arg0)`; sqvm.cpp's `#define COND_LITERAL (arg3!=0?ci->_literals[arg1]:STK(arg1))`).
+    // (expanding: the macros being written out, which the preprocessor does not expand again inside their own text)
+    std::string cppWrittenOutObject(const std::string& body, uint32_t offset, std::vector<std::string> expanding, int depth = 0)
+    {
+      std::string out;
+      for (size_t i = 0; i < body.size();)
+      {
+        char c = body[i];
+        if (c == '"' || (c == '\'' && !isDigitSeparator(body, i)))
+        {
+          size_t e = i + 1;
+          while (e < body.size() && body[e] != c)
+            e += body[e] == '\\' ? 2 : 1;
+          e = std::min(e + 1, body.size());
+          out.append(body, i, e - i);
+          i = e;
+          continue;
+        }
+        if (!(isalpha((unsigned char)c) || c == '_'))
+        {
+          out += c;
+          ++i;
+          continue;
+        }
+        size_t e = i;
+        while (e < body.size() && isIdentChar(body[e]))
+          ++e;
+        std::string name = body.substr(i, e - i);
+        i = e;
+        size_t p = out.find_last_not_of(" \t");
+        bool member = p != std::string::npos && (out[p] == '.' || (p > 0 && out[p] == '>' && out[p - 1] == '-') || (p > 0 && out[p] == ':' && out[p - 1] == ':'));
+        bool active = std::find(expanding.begin(), expanding.end(), name) != expanding.end();
+        const std::string* inner = member || active || depth >= 8 ? nullptr : objectMacroUseAt(name, offset);
+        if (inner && !cNamedConstant(name))
+        {
+          expanding.push_back(name);
+          out += cppWrittenOutObject(*inner, offset, expanding, depth + 1);
+          expanding.pop_back();
+        }
+        else
+          out += name;
+      }
+      if (depth > 0)
+        return out;
+      // (a function-like macro's expansion names object macros in turn, once more)
+      std::string rescanned = rescanMacros(out, offset);
+      return renameGameClasses(rescanned == out ? out : cppWrittenOutObject(rescanned, offset, expanding, 1));
+    }
     // The game's classes whose names the library uses, renamed in text that never was tokens; in C,
     // and this file's renamed statics and private names (cStaticRenames) too: trio's math.c names
     // its ieee_double_shape_type in its EXTRACT_WORDS macros, whose expansions are such text.
@@ -3159,7 +3210,10 @@
           if (const std::string* body = objectMacroUseAt(std::string(spelling(i)), t.offset); body && !cNamedConstant(std::string(spelling(i))))
           {
             std::string name(spelling(i));
-            std::string written = in.c ? rescanMacros(cExpandedObject(*body, t.offset), t.offset) : scopedQualified(*body);
+            bool readsMember = !in.c && readsMemberOrElement(*body) && !isSplicedMacroBody(*body); // (not a member's path alone)
+            std::string written = in.c          ? rescanMacros(cExpandedObject(*body, t.offset), t.offset)
+                                  : readsMember ? cppWrittenOutObject(*body, t.offset, {name})
+                                                : scopedQualified(*body);
             // Marked (--convert-marks) as a macro's use is, with the literals it joins: a string
             // macro may be defined otherwise on another platform or configuration (InputState's
             // `"left-" WIN_KEY_NAME`, "windows" or "super"), and the merge chooses between the whole
@@ -3214,6 +3268,7 @@
             replace(t.offset, t.length, written);
             counts.add(isStringLiterals(*body)                                 ? "string macros written out"
                        : isQualifiedName(*body) || isAliasMacro(name, *body) ? "name macros written out"
+                       : readsMember                                         ? "macros reading a member or an element written out"
                                                                              : "spliced macros written out");
             continue;
           }

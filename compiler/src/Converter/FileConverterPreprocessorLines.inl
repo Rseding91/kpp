@@ -437,10 +437,10 @@
           (isStringLiterals(objectMacros.at(name)) || isSplicedMacroBody(objectMacros.at(name))))
         body = objectMacros.at(name);
       if (!functionLike && (isSplicedMacroBody(body) || (isAliasMacro(name, body) && !localMacroAt(body, offset)) ||
-                            (functionMacroNames && callsFunction(body, *functionMacroNames))))
+                            (functionMacroNames && callsFunction(body, *functionMacroNames)) || (!in.c && readsMemberOrElement(body))))
       {
         // Written out at its uses (convertTokens, objectMacros): declarations, a type, storage words,
-        // another name.
+        // another name, a member or an element read (cppWrittenOutObject).
         counts.add("spliced macros");
         // (its name alone: the text, the body, may be another on another platform, FileOperations'
         // `#define ftello64 _ftelli64` or `ftello`, where the converted files are to be the same;
