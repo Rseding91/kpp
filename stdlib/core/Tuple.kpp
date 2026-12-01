@@ -270,6 +270,7 @@ struct Ignore
   template<typename T>
   const Ignore& operator=(const T&) const noexcept { return this; }
 };
+
 const Ignore ignore;
 
 // A Tuple of references to the arguments as they were passed, lvalue or rvalue
