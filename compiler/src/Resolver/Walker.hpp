@@ -981,10 +981,14 @@
     // no template arguments by its namespaces and classes; else empty (a printed type is not always kpp:
     // `int32`).
     std::string spelledParameterType(ParamDecl* p, const Ty* to);
-    // A type as kpp code writes it (`Pair<BlueprintRecordID, f32>`, `geo::Point*`), or empty where it cannot
-    // (a specialization's own arguments, a class template's member, a function type); and the namespaces and
+    // A type as kpp code writes it (`Pair<BlueprintRecordID, f32>`, `geo::Point*`, `Timer<Calendar>::Trigger`), or
+    // empty where it cannot (a partial specialization's own arguments, a function type); and the namespaces and
     // classes before a name declared in d (`CircuitNetworkHelper::`), none where they cannot be written.
     std::string kppSpelling(const Ty* t, int depth = 0);
+    // Class or enumeration d of an instance with these arguments (as a Ty's, effectiveParams'), as kpp code writes it:
+    // a member of a class template's instance after that instance (`game::Timer<i32>::Box<f64>`, the enclosing
+    // instance's arguments first), a full specialization by its template and the arguments it writes (`Order<void>`).
+    std::string kppDeclSpelling(Decl* d, const std::vector<const Ty*>& args, int depth);
     std::optional<std::string> scopePath(Decl* d);
     // An explicit check's error: as reportHere while converting, otherwise in template code too, a
     // template's own walk reporting it at once (the check's types are not dependent: every instance would say

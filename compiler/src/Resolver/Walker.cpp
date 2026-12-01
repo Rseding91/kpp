@@ -7604,32 +7604,8 @@ auto GlobalScope::Impl::Walker::kppSpelling(const Ty* t, int depth) -> std::stri
     case TyKind::Class:
     case TyKind::Enum:
     {
-      Decl* d = t->decl;
-      if (!d || (d->flags & DF_Specialization) || (d->kind != NodeKind::ClassDecl && d->kind != NodeKind::EnumDecl))
-        return {}; // (a specialization's arguments are its own, not the name's)
-      const QualifiedName& n = d->kind == NodeKind::ClassDecl ? static_cast<ClassDecl*>(d)->name : static_cast<EnumDecl*>(d)->name;
-      std::optional<std::string> path = scopePath(d->parent);
-      if (n.empty() || n.last().symbol == UINT32_MAX || !path)
-        return {};
-      std::string s = *path + std::string(symbols.name(n.last().symbol));
-      if (!t->args.empty())
-      {
-        s += "<";
-        for (size_t i = 0; i < t->args.size(); ++i)
-        {
-          const Ty* a = t->args[i];
-          std::string arg;
-          if (a && a->kind == TyKind::Value && !a->isObjectValue() && !a->decl)
-            arg = a->inner && a->inner->kind == TyKind::Bool ? (a->value ? "true" : "false") : std::to_string(int64_t(a->value));
-          else
-            arg = kppSpelling(a, depth + 1);
-          if (arg.empty())
-            return {};
-          s += (i ? ", " : "") + arg;
-        }
-        s += ">";
-      }
-      return cv + s;
+      std::string s = kppDeclSpelling(t->decl, std::vector<const Ty*>(t->args.begin(), t->args.end()), depth);
+      return s.empty() ? std::string() : cv + s;
     }
     case TyKind::MemberPointer:
     {
@@ -7642,6 +7618,108 @@ auto GlobalScope::Impl::Walker::kppSpelling(const Ty* t, int depth) -> std::stri
     default:
       return {}; // (a function, an array, a member function's pointer, a closure: no name to write before braces)
   }
+}
+
+auto GlobalScope::Impl::Walker::kppDeclSpelling(Decl* d, const std::vector<const Ty*>& args, int depth) -> std::string
+{
+  if (!d || depth > 8 || (d->kind != NodeKind::ClassDecl && d->kind != NodeKind::EnumDecl))
+    return {};
+  const QualifiedName& n = d->kind == NodeKind::ClassDecl ? static_cast<ClassDecl*>(d)->name : static_cast<EnumDecl*>(d)->name;
+  if (n.empty() || n.last().symbol == UINT32_MAX || (d->kind == NodeKind::ClassDecl && static_cast<ClassDecl*>(d)->lambda))
+    return {};
+  if (d->flags & DF_Specialization)
+  {
+    // A full specialization (`template<> struct Order<void>`, std::Less<void>) by its template and the arguments it
+    // writes, found as the checker matches it (matchSpecialization); a partial one's arguments are its own parameters',
+    // not the name's (`Describe<T*>`'s T).
+    auto* c = static_cast<ClassDecl*>(d);
+    if (d->kind != NodeKind::ClassDecl || !d->templateParams.empty() || !args.empty() || c->name.parts.size() != 1)
+      return {};
+    Scope* scope = impl.lexicalScopeOf(c);
+    const std::vector<Entry>* entries = scope ? scope->find(n.last().symbol) : nullptr;
+    Decl* primary = entries ? Impl::primaryOf(*entries) : nullptr;
+    if (!primary || primary == d || (primary->flags & DF_Specialization))
+      return {};
+    TypeContext sctx{scope, nullptr, nullptr, c->file ? c->file->tokens : nullptr, c->file ? c->file->text : std::string_view()};
+    std::vector<const Ty*> written;
+    for (size_t i = 0; i < n.last().templateArgs.size(); ++i)
+      written.push_back(impl.templateArgument(n.last().templateArgs[i], Impl::parameterFor(primary, i), sctx, 0));
+    return kppDeclSpelling(primary, written, depth + 1);
+  }
+  // The arguments of the class templates around d first (effectiveParams), then d's own: `Timer<T>::Trigger` has its
+  // Timer's, `Timer<T>::Box<U>` Timer's and its own (ClassDecl::instanceParams).
+  size_t own = 0;
+  bool inTemplate = false;
+  if (d->kind == NodeKind::ClassDecl && !static_cast<ClassDecl*>(d)->instanceParams.empty())
+  {
+    own = Impl::enclosingParamCount(d);
+    inTemplate = true;
+  }
+  else if (d->templateParams.empty() && !Impl::effectiveParams(d).empty())
+  {
+    own = args.size();
+    inTemplate = true;
+  }
+  if (own > args.size())
+    return {};
+  // As many of its own as it has parameters, or fewer where the rest have defaults (a full specialization's written
+  // ones); a pack, its last, takes any number.
+  size_t count = args.size() - own, params = d->templateParams.size();
+  for (size_t i = 0; i < params; ++i)
+    if (d->templateParams[i]->kind != NodeKind::TemplateParamDecl ||
+        (static_cast<TemplateParamDecl*>(d->templateParams[i])->isPack && i + 1 != params))
+      return {};
+  bool pack = params && static_cast<TemplateParamDecl*>(d->templateParams[params - 1])->isPack;
+  if (pack ? count + 1 < params : count > params || (count < params && !impl.templateDefaultHolder(d, count)))
+    return {};
+  std::string s;
+  if (inTemplate)
+  {
+    // (a pack of the templates around it: its elements are among the arguments, which no count splits)
+    Decl* parent = d->parent;
+    if (!parent || parent->kind != NodeKind::ClassDecl)
+      return {};
+    for (Decl* p : Impl::effectiveParams(parent))
+      if (p->kind != NodeKind::TemplateParamDecl || static_cast<TemplateParamDecl*>(p)->isPack)
+        return {};
+    s = kppDeclSpelling(parent, std::vector<const Ty*>(args.begin(), args.begin() + own), depth + 1);
+    if (s.empty())
+      return {};
+    s += "::";
+  }
+  else if (d->parent && d->parent->kind == NodeKind::ClassDecl)
+  {
+    // (a class of no template around it, or a full specialization: `Order<void>::Inner`)
+    s = kppDeclSpelling(d->parent, {}, depth + 1);
+    if (s.empty())
+      return {};
+    s += "::";
+  }
+  else if (std::optional<std::string> path = scopePath(d->parent))
+    s = *path;
+  else
+    return {};
+  s += symbols.name(n.last().symbol);
+  if (count == 0)
+    return s;
+  s += "<";
+  for (size_t i = own; i < args.size(); ++i)
+  {
+    const Ty* a = args[i];
+    std::string arg;
+    if (a && a->kind == TyKind::Value && !a->isObjectValue() && !a->decl)
+    {
+      if (a->inner && a->inner->kind == TyKind::Float)
+        return {}; // (a float's value is its bits, which no number written says: `V<0.5>` was `V<4602678819172646912>`)
+      arg = a->inner && a->inner->kind == TyKind::Bool ? (a->value ? "true" : "false") : std::to_string(int64_t(a->value));
+    }
+    else
+      arg = kppSpelling(a, depth + 1);
+    if (arg.empty())
+      return {};
+    s += (i > own ? ", " : "") + arg;
+  }
+  return s + ">";
 }
 
 auto GlobalScope::Impl::Walker::spelledParameterType(ParamDecl* p, const Ty* to) -> std::string

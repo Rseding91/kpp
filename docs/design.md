@@ -7284,7 +7284,10 @@ and before a body's `{` it keeps that brace on its own line under `braces = end-
     out-of-class member definition got the bare name when its callee's class was walked after it);
   - else (a class template's member alias, a template parameter, a template argument written by a name its
     namespaces or classes qualify) the type in kpp's spelling (`Pair<BlueprintRecordID, f32>`, `Vector<i32>`,
-    `Vector<agui::AreaAlign>` for a parameter's `Vector<AreaAlign>`; `Box<int>` stays as written);
+    `Vector<agui::AreaAlign>` for a parameter's `Vector<AreaAlign>`; `Box<int>` stays as written), a type declared in
+    a class template's instance after that instance (`Timer<Calendar>::Trigger`, `Timer<i32>::Box<f64>::Lid`) and a
+    full specialization by its template and the arguments it writes (`FlatSet<IndustryID, std::Less<void>>`; until
+    2026-12-01 neither had a fix, OpenTTD's `TimerManager<TimerGameCalendar>::Elapsed({})` named `Trigger<Calendar>`);
   - a function's local class by its bare name in that function, where the name is visible (`UpgradeCount{...}`);
   - for an aggregate of one part that is an aggregate itself, given two or more values, the braces brace elision
     dropped (`Array<C, 5>({ {1, 2}, {3, 4} })`, C++20's parenthesized initialization of Array's member: write
