@@ -737,5 +737,11 @@
     // Unreal Engine's Core (2026-11-29: TIsImplicitlyConstructible)
     {"is_aggregate_v", "std::isAggregate"},
     // the standard's names of the traits of Unreal's `__is_pod` (2026-11-30: TIsPODType)
-    {"is_pod_v", "std::isPod"}, {"is_standard_layout_v", "std::isStandardLayout"}, {"is_trivial_v", "std::isTrivial"}};
+    {"is_pod_v", "std::isPod"}, {"is_standard_layout_v", "std::isStandardLayout"}, {"is_trivial_v", "std::isTrivial"},
+    // <bit>, <numeric> and <iterator> functions the library has (OpenTTD, 2026-12-01: `std::byteswap(x)` and
+    // `std::bit_cast<SQFloat>(arg1)` lost their `std::`, "'byteswap' is not declared; did you mean std::byteswap?")
+    {"bit_cast", "std::bitCast"}, {"byteswap", "std::byteswap"}, {"rotl", "std::rotl"}, {"popcount", "std::popcount"},
+    {"countl_zero", "std::countlZero"}, {"countl_one", "std::countlOne"}, {"countr_zero", "std::countrZero"}, {"countr_one", "std::countrOne"},
+    {"bit_width", "std::bitWidth"}, {"bit_ceil", "std::bitCeil"}, {"bit_floor", "std::bitFloor"}, {"has_single_bit", "std::hasSingleBit"},
+    {"iota", "std::iota"}, {"reduce", "std::reduce"}, {"cbegin", "std::cbegin"}, {"cend", "std::cend"}};
 
