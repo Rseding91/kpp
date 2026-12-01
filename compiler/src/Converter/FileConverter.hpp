@@ -1758,6 +1758,10 @@
     // The functions this source file defines at the global namespace's scope beside a private one of the same name, which
     // no other file names (convertToKpp's privateOverloads): written private too, overloading it as in C++.
     std::set<std::string> privateOverloads;
+    // This source file's own names (its statics at the global namespace's scope, its anonymous namespaces' names) that a
+    // header only it includes names and no other file spells (convertToKpp's headerSharedNames): global, not private,
+    // so that the header, a file of its own in kpp, sees them as C++ compiles its text in this file.
+    std::set<std::string> headerSharedNames;
     // The casts `(T)(x)` whose postfix chain parenthesizeCastOperand wrote in parentheses (once, at its outermost node).
     std::set<Expr*> castOperandsParenthesized;
     // Where this file's own #define of a name holds: from the #define to its #undef (a header's,

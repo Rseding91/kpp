@@ -541,6 +541,95 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
           privateOverloads[files[0]].insert(name);
     }
   }
+  // C++: a source file's own names, its `static` functions and variables at the global namespace's scope and what its
+  // anonymous namespaces there declare, that a header only it includes names (FileConverter::headerSharedNames). C++
+  // compiles the header's text in the file; in kpp the header is a file of its own, from which the file's private
+  // names are hidden (design.md 15). So they stay global, as the header's own statics do, where no other input spells
+  // them: no other file's lookup can find them then, or overload them with its own. (OpenTTD's table/settings.h, the
+  // settings table that settings_table.cpp alone includes, declares and names its callbacks, `static void
+  // TownFoundingChanged(int32_t new_value);`; table/newgrf_debug_data.h calls newgrf_debug_gui.cpp's
+  // GetInspectWindowNumber.) A name another input spells stays private, and the header's use of it an error.
+  std::map<const ConvertInput*, std::set<std::string>> headerSharedNames;
+  {
+    auto isSource = [&](size_t k)
+    {
+      std::string ext = inputs[k].path.extension().string();
+      return !inputs[k].c && (ext == ".cpp" || ext == ".cc" || ext == ".cxx");
+    };
+    std::vector<std::set<size_t>> includers(inputs.size());
+    for (size_t k = 0; k < inputs.size(); ++k)
+      for (size_t inc : includedInputs[k])
+        if (inc != k)
+          includers[inc].insert(k);
+    // (Not the file's own header, Foo.h beside Foo.cpp: the two are one file in kpp, which sees its private names.)
+    auto withoutExtension = [&](size_t k) { return std::filesystem::path(inputs[k].path).replace_extension().generic_string(); };
+    std::map<size_t, std::set<size_t>> ownHeaders; // a C++ source file -> the C++ headers that it alone includes
+    for (size_t h = 0; h < inputs.size(); ++h)
+      if (!inputs[h].c && !isSource(h) && includers[h].size() == 1)
+        if (size_t k = *includers[h].begin();
+            isSource(k) && inputs[k].parsed && !inputs[k].parsed->isImported && withoutExtension(h) != withoutExtension(k))
+          ownHeaders[k].insert(h);
+    std::map<std::string, std::vector<size_t>, std::less<>> owners; // a name -> the source files that keep one of it
+    for (const auto& [k, headers] : ownHeaders)
+    {
+      std::set<std::string> own;
+      auto add = [&](uint32_t symbol)
+      {
+        if (symbol != UINT32_MAX)
+          own.insert(std::string(symbols.name(symbol)));
+      };
+      for (Decl* d : inputs[k].parsed->decls)
+      {
+        if ((d->kind == NodeKind::FunctionDecl || d->kind == NodeKind::VariableDecl) && (d->flags & DF_Static))
+        {
+          const QualifiedName& name =
+            d->kind == NodeKind::FunctionDecl ? static_cast<FunctionDecl*>(d)->name : static_cast<VariableDecl*>(d)->name;
+          if (name.parts.size() == 1)
+            add(name.last().symbol);
+        }
+        auto* n = static_cast<NamespaceDecl*>(d);
+        if (d->kind != NodeKind::NamespaceDecl || n->name != UINT32_MAX || !n->nested.empty() || n->isInline)
+          continue;
+        for (Decl* inner : n->decls)
+          if (inner->kind == NodeKind::FunctionDecl && static_cast<FunctionDecl*>(inner)->name.parts.size() == 1)
+            add(static_cast<FunctionDecl*>(inner)->name.last().symbol);
+          else if (inner->kind == NodeKind::VariableDecl && static_cast<VariableDecl*>(inner)->name.parts.size() == 1)
+            add(static_cast<VariableDecl*>(inner)->name.last().symbol);
+          else if (inner->kind == NodeKind::ClassDecl && static_cast<ClassDecl*>(inner)->name.parts.size() == 1)
+            add(static_cast<ClassDecl*>(inner)->name.last().symbol);
+          else if (inner->kind == NodeKind::EnumDecl && static_cast<EnumDecl*>(inner)->name.parts.size() == 1)
+            add(static_cast<EnumDecl*>(inner)->name.last().symbol);
+          else if (inner->kind == NodeKind::UsingAliasDecl)
+            add(static_cast<UsingAliasDecl*>(inner)->name);
+      }
+      for (const std::string& name : own)
+        owners[name].push_back(k);
+    }
+    if (!owners.empty())
+    {
+      std::map<std::string, std::set<size_t>, std::less<>> spelledBy;
+      for (size_t k = 0; k < inputs.size(); ++k)
+        if (inputs[k].tokens)
+          for (const Token& t : *inputs[k].tokens)
+            if (t.getKind() == TokenKind::Identifier)
+              if (auto o = owners.find(inputs[k].text.substr(t.offset, t.length)); o != owners.end())
+                spelledBy[o->first].insert(k);
+      for (const auto& [name, files] : owners)
+      {
+        if (files.size() != 1)
+          continue;
+        const std::set<size_t>& headers = ownHeaders[files[0]];
+        bool inHeader = false, elsewhere = false;
+        for (size_t k : spelledBy[name])
+          if (headers.count(k))
+            inHeader = true;
+          else if (k != files[0])
+            elsewhere = true;
+        if (inHeader && !elsewhere)
+          headerSharedNames[&inputs[files[0]]].insert(name);
+      }
+    }
+  }
   // C: every macro constant of a C library is written out at its uses, in the files that see it,
   // as the preprocessor does. A C macro holds in one translation unit, a kpp constant is a name of
   // the whole program: gzguts.h's `#define COPY 1` met inflate.h's enumerator COPY, inftrees.h's
@@ -1263,6 +1352,8 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     fc.programNames = &programNames;
     if (auto overloads = privateOverloads.find(&in); overloads != privateOverloads.end())
       fc.privateOverloads = overloads->second;
+    if (auto shared = headerSharedNames.find(&in); shared != headerSharedNames.end())
+      fc.headerSharedNames = shared->second;
     fc.macroClasses = &macroClasses;
     fc.bitfieldMacro = &bitfieldMacro;
     fc.braceableClasses = &braceableClasses;

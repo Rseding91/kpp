@@ -2751,6 +2751,15 @@ As converted (thread C, 2026-11-02; the C libraries' harnesses byte-identical):
   too where no other file spells the name, so the file's calls see both (Unreal's UnrealNames.cpp:
   the templates GenerateLowerCaseHash and BatchLoadNameWithHash beside their static overloads,
   2026-11-29).
+- A source file's own name, a `static` or an anonymous namespace's, that a header only it includes names stays
+  global, its `static` gone, where no other file spells it (2026-12-01): C++ compiles the header's text in the
+  file, and in kpp the header is a file of its own, from which a private name is hidden. OpenTTD's table/settings.h,
+  the settings table that settings_table.cpp alone includes, declares and names its callbacks (`static void
+  TownFoundingChanged(int32_t new_value);`), and table/newgrf_debug_data.h calls newgrf_debug_gui.cpp's
+  GetInspectWindowNumber: 72 errors "'SettingHelpWallclock' is private to settings_table.kpp", 44 names kept global
+  (OpenTTD 5bf68af4). Not for the file's own header (Foo.h beside Foo.cpp: one file in kpp, which sees its private
+  names), nor for a name another file spells, which stays private, its use in the header an error: global, it would
+  meet that file's name, or overload it, where C++ keeps the two apart.
 - Not yet: such a function that another file names (a header declares it), which stays global, so
   its file's calls of it find the private overload alone, an error.
 - Not yet: declarations the converter's parse does not read (zstd_compress.c's

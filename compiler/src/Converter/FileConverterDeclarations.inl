@@ -134,10 +134,16 @@
         // C++: a source file's names of its own, a `static` at the global namespace's scope and what
         // an anonymous namespace there declares, are `private` (design.md 15: a file's names; not in
         // a named namespace, where private is no kpp, nor in a header, which other files include).
+        // One that a header only this file includes names stays global, its `static` gone (headerSharedNames).
         if (!in.c && namespaceScope && !isHeader() && (d->flags & DF_Static) && prefix.empty() &&
             (d->kind == NodeKind::VariableDecl || d->kind == NodeKind::FunctionDecl) && cDeclName(d).size() &&
             !(d->kind == NodeKind::FunctionDecl && static_cast<FunctionDecl*>(d)->name.parts.size() > 1))
-          writePrivate(d, &decls, index);
+        {
+          if (headerSharedNames.count(cDeclName(d)))
+            writeShared(d);
+          else
+            writePrivate(d, &decls, index);
+        }
         // (and a function beside it of the same name that no other file names, which C++ overloads with it, privateOverloads)
         else if (!in.c && namespaceScope && !isHeader() && prefix.empty() && d->kind == NodeKind::FunctionDecl &&
                  static_cast<FunctionDecl*>(d)->body && static_cast<FunctionDecl*>(d)->name.parts.size() == 1 &&
@@ -150,7 +156,16 @@
             (d->kind == NodeKind::FunctionDecl || d->kind == NodeKind::VariableDecl || d->kind == NodeKind::ClassDecl ||
              d->kind == NodeKind::EnumDecl || d->kind == NodeKind::UsingAliasDecl) &&
             !(d->kind == NodeKind::FunctionDecl && static_cast<FunctionDecl*>(d)->name.parts.size() > 1))
-          writePrivate(d);
+        {
+          auto* alias = static_cast<UsingAliasDecl*>(d);
+          std::string name = d->kind != NodeKind::UsingAliasDecl ? cDeclName(d)
+                             : alias->name != UINT32_MAX     ? std::string(symbols.name(alias->name))
+                                                             : std::string();
+          if (!name.empty() && headerSharedNames.count(name))
+            writeShared(d);
+          else
+            writePrivate(d);
+        }
         if (namespaceScope && (d->flags & DF_Static) && (d->kind == NodeKind::VariableDecl || d->kind == NodeKind::FunctionDecl) && isHeader() &&
             !cGivenHeader)
         {
