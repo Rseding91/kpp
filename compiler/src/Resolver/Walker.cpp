@@ -7809,12 +7809,16 @@ auto GlobalScope::Impl::Walker::refuseBracedArgument(BraceInitExpr* b, const Ty*
         elided = part->kind == TyKind::Array || (inner && !inner->isTypedUnion && impl.aggregateTakes(part, inner, {}));
       }
     }
-    if (!elided)
+    // A long list, whose `{` alone the fix replaces, keeps its braces where no value is a list itself: named, the type's
+    // braces give the part the values by brace elision, as C++'s copy of the list did (`Array<i32, 256>{ 8, 7, ... }`,
+    // OpenTTD's 26 CheckPartialPixelZ tests); a list of lists would need a `}` more, which no fix of the `{` writes.
+    bool lists = std::any_of(b->args.begin(), b->args.end(), [](Expr* a) { return a && a->kind == NodeKind::BraceInitExpr; });
+    if (!elided || (!whole && !lists))
       fix = type + replaced;
     else if (whole)
       fix = type + "{" + old + "}";
     else
-      unfixed = type + "{{...}}"; // (a long list's `{` alone has no fix: its `}` would need one more too)
+      unfixed = type + "{{...}}"; // (a long list of lists: its `}` would need one more too)
   }
   std::string message = "the braces of a function argument name their type";
   if (!fix.empty())

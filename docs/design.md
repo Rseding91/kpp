@@ -7289,6 +7289,10 @@ and before a body's `{` it keeps that brace on its own line under `braces = end-
   - for an aggregate of one part that is an aggregate itself, given two or more values, the braces brace elision
     dropped (`Array<C, 5>({ {1, 2}, {3, 4} })`, C++20's parenthesized initialization of Array's member: write
     `Array<C, 5>{{ {1, 2}, {3, 4} }}`, as `Array<C, 5>{ {1, 2}, {3, 4} }` has more values than Array has members);
+    a long or multi-line list, whose fix names its `{` alone, gets the type there where no value is a list itself,
+    brace elision giving the part the values as C++'s copy of the list did (`std::Array<i32, 256>{` for OpenTTD's
+    `CheckPartialPixelZ(SLOPE_N, { 8, 7, ... })`, 2026-12-01), and no fix where one is, as its `}` would need a
+    second one too (`Array<C, 5>{{...}}` named);
   - for a pointer `nullptr`, or the value of `{p}`;
   - in template code, as its instances decide: one error where they agree, and where the type differs by instance
     (`ScriptObjectHelper<T>::SelectAction({a, b})`, a specialization's parameter each) no fix, each instance naming its
