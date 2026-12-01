@@ -13,6 +13,15 @@ constexpr i32 tupleSize = TupleSize<E>::value;
 // The type of element I of a tuple-like type E (std::tuple_element).
 template<i32 I, typename E>
 struct TupleElement {};
+template<i32 I, typename E>
+using TupleElementType = typename TupleElement<I, E>::Type;
+
+// A const tuple-like type is one too (std::tuple_size<const T>, std::tuple_element<I, const T>): as many
+// elements, each const, as `tupleSize<decltype(table)>` asks of a `constexpr auto table = makeTuple(...)`.
+template<typename E> requires requires { TupleSize<E>::value; }
+struct TupleSize<const E> { static constexpr i32 value = TupleSize<E>::value; };
+template<i32 I, typename E> requires requires { typename TupleElement<I, E>::Type; }
+struct TupleElement<I, const E> { using Type = const typename TupleElement<I, E>::Type; };
 
 // One element of a Tuple, which is one of the Tuple's bases: I counts from the last element, so
 // that the leaves of a Tuple differ.
