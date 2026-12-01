@@ -6054,6 +6054,44 @@ auto GlobalScope::Impl::Walker::bindTemplateAddress(Expr* a, const Ty* target) -
       return;
     f = only;
   }
+  if (!n->name.last().hasTemplateArgs)
+  {
+    // A name of plain functions and function templates: the plain function of the target's type, a template's instance
+    // only where no plain function has it ([over.over] 4). The walk resolved the name to the set's first function: a
+    // template first was taken for its instance where a plain function of the target's type follows it (`i32 (*p)(i32)
+    // = thrice;` called the template's thrice<i32>, silently, until 2026-12-01), and a plain function first, of another
+    // type, stayed where the template's instance has the type (codegen's "does not convert ... without a cast").
+    Lookup l = lookupHere(n->name);
+    if (l.found == Found::Global)
+      l = impl.withNamespaceUsings(l, 0);
+    FunctionDecl* onlyTemplate = nullptr;
+    size_t plains = 0, templates = 0;
+    if (l.overloads)
+      for (const Entry& entry : *l.overloads)
+        if (entry.decl && entry.decl->kind == NodeKind::FunctionDecl)
+        {
+          if (entry.decl->templateParams.empty())
+            ++plains;
+          else
+          {
+            onlyTemplate = static_cast<FunctionDecl*>(entry.decl);
+            ++templates;
+          }
+        }
+    const Ty* pt = types.unqualified(types.stripRef(target));
+    const Ty* want = pt && (pt->kind == TyKind::Pointer || pt->kind == TyKind::MemberPointer) ? pt->inner : pt;
+    if (plains && templates && want && want->kind == TyKind::Function && want->isKnown() && !types.isDependent(want))
+    {
+      OverloadSetArgument set{0, n, address, l};
+      if (setHasFunctionOf(set, want))
+      {
+        bindOverloadSet(set, target);
+        return;
+      }
+      if (templates == 1)
+        f = onlyTemplate; // (of several templates the name's first, as before: the most specialized is [over.over] 5's)
+    }
+  }
   if (f->templateParams.empty())
   {
     // `AreaFn f = Shape::area;` beside an area(int): of the name's functions, the one of the pointer's type, as for
@@ -6210,6 +6248,14 @@ auto GlobalScope::Impl::Walker::bindOverloadSet(const OverloadSetArgument& s, co
     const Ty* ot = impl.namedFunctionType(e.decl, impl.declaredTypeOf(e.decl, qs.empty() ? activeSubst : &qs, 0), qs.empty() ? activeSubst : &qs);
     if (ot != target && !impl.losesNoexcept(ot, target))
       continue;
+    // Declarations of one function (`extern "C" int luaopen_base(lua_State*);` beside its definition) are one function
+    // of the type: the one the name resolved to, when it is one of them.
+    if (chosen && ot == chosenTy)
+    {
+      if (e.decl == s.name->resolved)
+        chosen = static_cast<FunctionDecl*>(e.decl);
+      continue;
+    }
     several = several || chosen;
     chosen = static_cast<FunctionDecl*>(e.decl);
     chosenTy = ot;

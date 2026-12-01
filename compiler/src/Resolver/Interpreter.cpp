@@ -676,16 +676,20 @@ auto GlobalScope::Impl::constInitValue(Expr* init, const TypeContext& ctx, int d
   if (const Ty* d = declared ? types.unqualified(types.stripRef(declared)) : nullptr;
       d && d->kind == TyKind::Pointer && d->inner && d->inner->kind == TyKind::Function && init)
   {
+    const Ty* function = d->inner;
     Expr* x = init->kind == NodeKind::BraceInitExpr && static_cast<BraceInitExpr*>(init)->args.size() == 1 ? static_cast<BraceInitExpr*>(init)->args[0] : init;
     while (x && x->kind == NodeKind::ParenExpr)
       x = static_cast<ParenExpr*>(x)->inner;
     auto* u = x && x->kind == NodeKind::UnaryExpr ? static_cast<UnaryExpr*>(x) : nullptr;
     std::optional<P> op = u ? constOperator(u->op, u->isKeyword) : std::nullopt;
     if (op && *op == P::Amp && !u->postfix)
-      return constAddressOf(u->operand, ctx, depth + 1, d->inner);
+      return constAddressOf(u->operand, ctx, depth + 1, function);
+    auto* named = x && x->kind == NodeKind::NameExpr ? static_cast<NameExpr*>(x) : nullptr;
+    if (std::optional<std::optional<ConstValue>> chosen = named ? constOverloadOfType(named, function, ctx, depth) : std::nullopt)
+      return *chosen; // of several functions, the one of the target's type
     if (x && x->kind == NodeKind::NameExpr)
       if (Decl* f = static_cast<NameExpr*>(x)->resolved; f && f->kind == NodeKind::FunctionDecl && !f->templateParams.empty() && !constLocal(x, ctx))
-        return constFunctionAddress(static_cast<FunctionDecl*>(f), static_cast<NameExpr*>(x)->name, ctx, depth + 1, d->inner);
+        return constFunctionAddress(static_cast<FunctionDecl*>(f), static_cast<NameExpr*>(x)->name, ctx, depth + 1, function);
   }
   if (init && init->kind == NodeKind::BraceInitExpr)
   {
@@ -5945,6 +5949,50 @@ auto GlobalScope::Impl::constFunctionAddress(FunctionDecl* f, const QualifiedNam
   return ConstValue::address(types.pointer(ft), std::move(target));
 }
 
+auto GlobalScope::Impl::constOverloadOfType(NameExpr* n, const Ty* want, const TypeContext& ctx, int depth)
+  -> std::optional<std::optional<ConstValue>>
+{
+  // The walk of an initializer alone (constInitializerOf's copy) has no target to choose by, and took the set's first
+  // function: until 2026-12-01 `constexpr f64 (*f)(f64) = thrice;` beside an i32 thrice(i32) declared first was no
+  // constant, and a template declared first beside a plain function of the type was taken for its instance.
+  if (!n || n->name.empty() || n->name.last().hasTemplateArgs || !want || want->kind != TyKind::Function || types.isDependent(want) ||
+      constLocal(n, ctx))
+    return std::nullopt;
+  Lookup l = lookupQualified(n->name, ctx.scope, ctx.locals, depth + 1, ctx.subst, ctx.elementPacks, ctx.elementIndex);
+  if (!l.overloads || l.overloads->size() < 2)
+    return std::nullopt;
+  // The plain functions of want's type are one function, however many declarations it has (`extern "C" int
+  // luaopen_base(lua_State*);` beside its definition: Lua's loadedlibs, constant data): the one the name resolved to
+  // when it is one of them, else its first.
+  std::optional<ConstValue> plain, instance;
+  int instances = 0;
+  for (const Entry& e : *l.overloads)
+  {
+    if (!e.decl || e.decl->kind != NodeKind::FunctionDecl)
+      continue;
+    auto* f = static_cast<FunctionDecl*>(e.decl);
+    std::optional<ConstValue> a = constFunctionAddress(f, n->name, ctx, depth + 1, want);
+    const Ty* at = a && a->isAddress() && a->type ? types.unqualified(a->type) : nullptr;
+    const Ty* ft = at && at->kind == TyKind::Pointer && at->inner ? types.unqualified(at->inner) : nullptr;
+    if (!ft || (ft != want && types.withNoexcept(ft, false) != want))
+      continue;
+    if (!f->templateParams.empty())
+    {
+      ++instances;
+      instance = a;
+    }
+    else if (!plain || f == n->resolved)
+      plain = a;
+  }
+  if (plain)
+    return plain;
+  if (instances == 1)
+    return instance;
+  if (instances == 0)
+    return std::nullopt;
+  return std::optional<ConstValue>(); // several instances: the most specialized template's ([over.over] 5), not yet
+}
+
 auto GlobalScope::Impl::constAddressOf(Expr* operand, const TypeContext& ctx, int depth, const Ty* want) -> std::optional<ConstValue>
 {
   Expr* x = operand;
@@ -5970,6 +6018,9 @@ auto GlobalScope::Impl::constAddressOf(Expr* operand, const TypeContext& ctx, in
           return std::nullopt; // which overload is the target type's to choose
       }
     }
+    if (d && d->kind == NodeKind::FunctionDecl && want) // `&thrice` of several functions: the one of want's type
+      if (std::optional<std::optional<ConstValue>> chosen = constOverloadOfType(n, want, ctx, depth))
+        return *chosen;
     if (d && d->kind == NodeKind::FunctionDecl)
       return constFunctionAddress(static_cast<FunctionDecl*>(d), n->name, ctx, depth, want);
     if (d && d->kind == NodeKind::VariableDecl && d->parent && d->parent->kind == NodeKind::ClassDecl && !(d->flags & (DF_Static | DF_Typedef)))
