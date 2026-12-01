@@ -476,6 +476,7 @@ Expr* InstanceCopier::expr(const Expr* e)
       c->args = exprs(c->args);
       c->templateArgCount = 0;
       c->calleeClass = nullptr;
+      c->callOperator = nullptr; // decided by the copy's own walk
       out = c;
       break;
     }
@@ -484,6 +485,7 @@ Expr* InstanceCopier::expr(const Expr* e)
       auto* c = raw(static_cast<const IndexExpr*>(e));
       c->base = expr(c->base);
       c->args = exprs(c->args);
+      c->callee = nullptr; // decided by the copy's own walk
       out = c;
       break;
     }
