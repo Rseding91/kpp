@@ -8181,13 +8181,14 @@ namespace
       advance();
       Type* t = parseType();
       bool type = t && at(P::RParen) && (t->kind != NodeKind::NamedType || isTemplateTypeName(t) || isLocalTypeName(t));
-      // Or a parenthesised name that a name, literal, `!` or `~` follows, which only a cast can be
-      // followed by: `(uint32)(uint8)Pos[1]` (Unreal's Utf8Iterator.cpp) is `(uint32)((uint8)Pos[1])`.
+      // Or a parenthesised name that a name, literal, `!`, `~` or `::` follows, which only a cast can be
+      // followed by: `(uint32)(uint8)Pos[1]` (Unreal's Utf8Iterator.cpp) is `(uint32)((uint8)Pos[1])`, and OpenTTD's
+      // `(ScriptRoad::RoadType)(uint)::RoadVehInfo(engine_id)->roadtype` casts `(uint)::RoadVehInfo(...)`.
       if (t && !type && at(P::RParen))
       {
         advance();
         type = atIdent() || at(TokenKind::Number) || at(TokenKind::String) || at(TokenKind::Char) || at(P::Bang) || at(P::Tilde) ||
-               at(Kw::this_) || at(Kw::true_) || at(Kw::false_) || at(Kw::nullptr_);
+               at(Kw::this_) || at(Kw::true_) || at(Kw::false_) || at(Kw::nullptr_) || at(P::ColonColon);
       }
       restore(save);
       scratch.resize(mark);
