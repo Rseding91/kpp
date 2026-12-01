@@ -870,7 +870,12 @@ own, so its `#if` lines do not see what its includer defined before including it
 depends on that). Its macro uses do where one source file includes it: they expand the function-like
 macros that file defines before the include and those of the headers it includes before it, as the
 C++ build compiles the header's text there (OpenTTD's table headers: table/heightmap_colours.h uses
-smallmap_gui.cpp's MKCOLOUR, the settings table saveload.h's SLE_OBJECT_ADDRESS). An object-like macro whose body reads
+smallmap_gui.cpp's MKCOLOUR, the settings table saveload.h's SLE_OBJECT_ADDRESS). A header that several files include,
+or a header includes, gets the function-like macros it calls (and those their text calls) that every source file
+reaching it has read in another file to its end before including it first, where the macro is defined once in the
+program and never `#undef`ined, so that no file can give it another meaning (OpenTTD's Squirrel: sqclosure.h, which
+eight .cpp files include after sqvm.h, calls its `_ss`; sqobject.h, which sqpcheader.h includes after squirrel.h, calls
+its ISREFCOUNTED; OpenTTD's headers call stdafx.h's lengthof; 2026-12-01). An object-like macro whose body reads
 a member or an element (`a.b`, `p->b`, `a[i]`) is no constant: it is written out at its uses, with the object macros its
 text names that hold there, as the preprocessor rescans it (OpenTTD's Squirrel: sqvm.h's `#define TARGET
 _stack._vals[_stackbase+arg0]`, sqvm.cpp's `#define arg0 (_i_._arg0)`, `_i_` its interpreter loop's instruction, which
