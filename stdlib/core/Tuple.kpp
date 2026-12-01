@@ -1,6 +1,6 @@
 // kpp standard library: Tuple, one or more values of any types together (what std::tuple converts
-// to), and what goes with it: get<I>, TupleSize, TupleElement, makeTuple, tie, forwardAsTuple, and
-// IndexSequence (std::index_sequence). Specified in docs/stdlib/tuple.md.
+// to), and what goes with it: get<I>, TupleSize, TupleElement, makeTuple, tie, ignore, forwardAsTuple,
+// and IndexSequence (std::index_sequence). Specified in docs/stdlib/tuple.md.
 
 // The number of elements of a tuple-like type E (std::tuple_size): specialized for one, it says that
 // `auto [a, b] = e` binds a and b to get<0>(e) and get<1>(e) rather than to e's data members
@@ -262,6 +262,15 @@ Tuple<Args&...> tie(Args&... args)
 {
   return Tuple<Args&...>(args...);
 }
+
+// What std::ignore is: an object every value can be assigned to, keeping none of them, so that
+// `tie(cost, ignore, tile) = command()` assigns the first and third elements alone.
+struct Ignore
+{
+  template<typename T>
+  const Ignore& operator=(const T&) const noexcept { return this; }
+};
+const Ignore ignore;
 
 // A Tuple of references to the arguments as they were passed, lvalue or rvalue
 // (std::forward_as_tuple): the arguments of a piecewise construction.

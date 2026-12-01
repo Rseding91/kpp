@@ -48,6 +48,9 @@ Functions:
   is an rvalue; a `ref(x)` argument makes a reference element.
 - `tie(a1, ..., an)`: a Tuple of references to the variables, `Tuple<A1&, ..., An&>`; assigning a
   Tuple or a Pair to it assigns the variables.
+- `ignore` (std::ignore): a const object of the type `Ignore`, which any value can be assigned to,
+  keeping none of it (the value is not moved from). In a tie it stands for an element that is not
+  wanted: `tie(cost, ignore, tile) = command()` assigns cost and tile alone.
 - `forwardAsTuple(a1, ..., an)`: a Tuple of references to the arguments as they were passed, an
   lvalue reference for an lvalue and an rvalue reference for an rvalue; for passing arguments on
   (Pair's piecewise constructor). It refers to temporaries that end with the full expression.
