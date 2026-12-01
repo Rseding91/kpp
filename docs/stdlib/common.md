@@ -203,4 +203,7 @@ std::is_convertible and std::negation: isEnum, isConvertible and `!B::value` so,
 IsAssignable (std::is_assignable_v and std::is_assignable: whether `declval<T>() = declval<U>()` is well-formed, a
 requires-expression), InvokeResult (std::invoke_result_t: invoke's result type), AddVolatile, conjunction and
 disjunction (std::conjunction_v, disjunction_v) and CommonType (std::common_type_t: `c ? a : b`'s type, decayed); core/UtilityExt.kpp addressOf (std::addressof: past a class's unary
-operator&) and launder.
+operator&) and launder. core/Stubs.kpp has the concepts ConvertibleTo and EqualityComparable (std::convertible_to:
+isConvertible<From, To>; std::equality_comparable: `a == b` and `a != b` well-formed), which a type-constraint names
+(`{ a.base() } -> std::ConvertibleTo<i64>`, `template <std::EqualityComparable T>`): concepts since 2026-12-01, variable
+templates before, which a type-constraint may not name.

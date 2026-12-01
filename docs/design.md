@@ -150,7 +150,14 @@ builds win less unless machine code is cached per function.
   `Small<decltype(V)>` ([temp.param] 4), as a type parameter's against its own (2026-11-29, Unreal's
   UnifiedError; templates/constrained_auto_template_parameter); one anywhere else (a variable's, a
   result's) is an error until it is checked (templates/constrained_auto_parameter,
-  templates/constrained_auto_variable_is_not_supported_yet).
+  templates/constrained_auto_variable_is_not_supported_yet). A type-constraint names a concept
+  ([temp.param] 2, [expr.prim.req.compound] 1.3): one naming a variable template, a function or, in a
+  compound requirement, a type is an error, as C++'s "expected concept name" (2026-12-01: such a
+  parameter took every argument and such a requirement was false, silently, the library's
+  ConvertibleTo being a variable template; templates/type_constraint_naming_no_concept_is_error); a
+  template parameter's type name is a constant parameter of that type (`template<Mode M>`). The
+  library's ConvertibleTo and EqualityComparable are concepts
+  (library/convertible_to_and_equality_comparable_are_concepts).
 - Deduction from several arguments (2026-11-05): a template parameter that two arguments deduce
   gets the same type from each, else the template is no candidate ([temp.deduct.type] 2): `f(1,
   2.5)` of `template<class T> f(T, T)` takes another overload or has none. The first deduction stood

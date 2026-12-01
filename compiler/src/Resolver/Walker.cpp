@@ -12938,9 +12938,41 @@ auto GlobalScope::Impl::Walker::pushTemplateParams(Span<Decl*> params) -> void
       walkType(constraint);
     else
       walkType(p->valueType);
+    if (!probing && !activeSubst && file && !file->isImported)
+      reportConstraintNotConcept(file, Impl::constraintWritten(p), true);
     walkNode(p->defaultArg);
     locals.push(p->name, p);
   }
+}
+
+auto GlobalScope::Impl::Walker::reportConstraintNotConcept(const ParsedFile* in, NamedType* t, bool parameter) -> void
+{
+  if (!in || in->isImported || !t || t->name.empty() || !t->resolved || Impl::conceptOf(t->resolved))
+    return;
+  Decl* d = t->resolved;
+  bool templ = !d->templateParams.empty();
+  bool type = d->kind == NodeKind::ClassDecl || d->kind == NodeKind::EnumDecl || d->kind == NodeKind::UsingAliasDecl ||
+              (d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef)) ||
+              (d->kind == NodeKind::TemplateParamDecl && static_cast<TemplateParamDecl*>(d)->isType);
+  // A template parameter's type name is a constant parameter of that type, which the parser cannot tell from a constraint
+  // and the index makes one where it classifies a declaration's parameters (classifyTemplateParam): not yet a lambda's, a
+  // local class's or a friend's (`[]<typename T, T V>()`), whose walk takes the argument as before.
+  if (parameter && type)
+    return;
+  std::string what;
+  switch (d->kind)
+  {
+    case NodeKind::VariableDecl: what = (d->flags & DF_Typedef) ? "a type" : templ ? "a variable template" : "a variable"; break;
+    case NodeKind::ClassDecl: what = templ ? "a class template" : "a class"; break;
+    case NodeKind::EnumDecl: what = "an enumeration"; break;
+    case NodeKind::UsingAliasDecl: what = templ ? "an alias template" : "a type"; break;
+    case NodeKind::FunctionDecl: what = templ ? "a function template" : "a function"; break;
+    case NodeKind::NamespaceDecl: what = "a namespace"; break;
+    case NodeKind::TemplateParamDecl: what = "a template parameter"; break;
+    default: what = "something else"; break;
+  }
+  std::string name(symbols.name(t->name.last().symbol));
+  impl.reportCheckerError(in, t->token, "'" + name + "' is " + what + ", not a concept: a type-constraint names a concept");
 }
 
 auto GlobalScope::Impl::Walker::semanticScopeFor(const Decl* d, const QualifiedName& name) -> Scope*
@@ -15633,6 +15665,16 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
         dependent = dependent || (ty && impl.types.isDependent(ty));
         resultTypes.push_back(ty ? argumentType(copy, ty, impl.types) : nullptr);
       }
+      // The compound requirements' result constraints name concepts (reportConstraintNotConcept), in the walk that reports
+      // what the requirements name: an undeclared name is the replay's below.
+      if (probe.undeclaredSink)
+        for (Type* t : r->resultConstraints)
+          if (t && t->kind == NodeKind::NamedType)
+          {
+            auto* copy = static_cast<NamedType*>(copier.typeAlone(t));
+            probe.walkType(copy);
+            reportConstraintNotConcept(file ? file : probedFile, copy, false);
+          }
       // The compound requirements' result constraints and the nested requirements (requirementsExtraHold).
       if (satisfied && !dependent && (!r->nested.empty() || std::any_of(r->resultConstraints.begin(), r->resultConstraints.end(), [](Type* t) { return t != nullptr; })))
       {

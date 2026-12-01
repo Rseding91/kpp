@@ -1383,6 +1383,12 @@
     void walkParam(ParamDecl* p);
 
     void pushTemplateParams(Span<Decl*> params);
+    // A type-constraint (`template <C T>`, `C auto`, `{ e } -> C<X>`) names a concept ([temp.param] 2, [dcl.spec.auto.general]
+    // 2, [expr.prim.req.compound] 1.3): t, which the walk resolved, naming something else (a variable template, a function;
+    // a class in a compound requirement) is an error, as clang's "expected concept name". Until 2026-12-01 such a parameter
+    // took every argument and such a requirement was false, silently. parameter: a template parameter's, where a type's
+    // name is a constant parameter of that type (`template <Mode M>`).
+    void reportConstraintNotConcept(const ParsedFile* in, NamedType* t, bool parameter);
 
     // Scope in which the body of a (possibly out-of-line) member d, named name, is resolved: an out-of-line member of a
     // specialisation, full or partial, is in the specialisation's (specializationMembers).

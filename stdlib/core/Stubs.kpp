@@ -68,9 +68,10 @@ struct WStringConvert
   }
 };
 
-// Concepts (std::convertible_to, std::equality_comparable).
-template<typename From, typename To> constexpr bool ConvertibleTo = isConvertible<From, To>;
-template<typename T> constexpr bool EqualityComparable = requires (const T& a, const T& b) { a == b; a != b; };
+// Concepts (std::convertible_to, std::equality_comparable): a type-constraint names them, `{ e } -> ConvertibleTo<i64>`
+// (variable templates until 2026-12-01, which a type-constraint may not name).
+template<typename From, typename To> concept ConvertibleTo = isConvertible<From, To>;
+template<typename T> concept EqualityComparable = requires (const T& a, const T& b) { a == b; a != b; };
 
 // Namespace-like stubs for rarely-used sub-namespaces.
 struct Numbers
