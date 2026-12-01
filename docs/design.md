@@ -157,7 +157,10 @@ builds win less unless machine code is cached per function.
   ConvertibleTo being a variable template; templates/type_constraint_naming_no_concept_is_error); a
   template parameter's type name is a constant parameter of that type (`template<Mode M>`). The
   library's ConvertibleTo and EqualityComparable are concepts
-  (library/convertible_to_and_equality_comparable_are_concepts).
+  (library/convertible_to_and_equality_comparable_are_concepts), and so are its SameAs, DerivedFrom,
+  Integral, SignedIntegral, UnsignedIntegral and FloatingPoint, defined as C++'s <concepts> defines them
+  so that they subsume one another as there (2026-12-01, OpenTTD's `const std::integral auto&`;
+  library/same_as_integral_and_the_other_core_concepts).
 - Deduction from several arguments (2026-11-05): a template parameter that two arguments deduce
   gets the same type from each, else the template is no candidate ([temp.deduct.type] 2): `f(1,
   2.5)` of `template<class T> f(T, T)` takes another overload or has none. The first deduction stood
