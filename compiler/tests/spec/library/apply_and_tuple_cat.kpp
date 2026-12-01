@@ -1,0 +1,76 @@
+// spec: apply(f, t) calls f with the elements of the tuple-like t (std::apply), each as get gives it for t as it was passed: a function, a pointer to a member function on the first element (as invoke), a lambda with a Pair's elements, a function with an Array's, a generic lambda of a pack (`[](auto&&, const auto&... others) { return std::tie(others...); }`), and an rvalue Tuple's elements moved into the parameters; tupleCat(ts...) is the Tuple of the elements of the tuple-like ts in order (std::tuple_cat): of a Tuple, a Pair and an Array a Tuple<i32, i32, f64, i32, i32, i32>, of ties references, each element copied once from an lvalue Tuple and moved once from an rvalue one (clang's and g++'s output)
+// found by the OpenTTD thread (2026-12-01): the library had neither, "'std::apply' is not declared" and the converter's `tuple_cat`, which nothing declares
+// openttd: command_func.h's `std::apply(CommandTraits<Tcmd>::proc, std::tuple_cat(std::make_tuple(flags), args))`, a command's function called with its flags before its arguments, and script_object.hpp's `std::apply([](auto &&, const auto&... args) { return std::tie(args...); }, tuple)`
+struct Noisy
+{
+  Noisy(i32 value) : value(value) {}
+  Noisy(const Noisy& other) : value(other.value) { Noisy::copies++; }
+
+  Noisy(Noisy&& other) : value(other.value)
+  {
+    Noisy::moves++;
+    other.value = -1;
+  }
+
+  static i32 copies = 0;
+  static i32 moves = 0;
+  i32 value = 0;
+};
+
+struct Counter
+{
+  i32 add(i32 n)
+  {
+    this.total += n;
+    return this.total;
+  }
+
+  i32 total = 10;
+};
+
+i32 digitsOf(i32 a, i32 b, i32 c) { return a * 100 + b * 10 + c; }
+i64 build(u8 flags, i32 tile, bool fast) { return i64(flags) * 1000 + tile * 10 + (fast ? 1 : 0); }
+
+struct Traits
+{
+  static constexpr auto& proc = build;
+};
+
+i32 main()
+{
+  Counter counter;
+  i32 added = std::apply(&Counter::add, std::makeTuple(&counter, 5));
+  std::println(std::apply(digitsOf, std::makeTuple(1, 2, 3)), " ", added, " ", counter.total);
+  std::Array<i32, 3> digits = {7, 8, 9};
+  std::println(std::apply(digitsOf, digits), " ", std::apply([](i32 a, f64 b) { return f64(a) + b; }, std::Pair<i32, f64>(1, 0.5)));
+  std::Tuple<i32, std::String, f64> args(3, "x", 2.5);
+  auto rest = std::apply([](auto&&, const auto&... others) { return std::tie(others...); }, args);
+  std::println(std::get<0>(rest), " ", std::get<1>(rest));
+  std::Tuple<std::UniquePtr<i32>, i32> owned(std::makeUnique<i32>(42), 1);
+  i32 taken = std::apply([](std::UniquePtr<i32> p, i32 n) { return *p + n; }, std::move(owned));
+  std::println(taken, " ", std::get<0>(owned) == nullptr);
+
+  auto joined = std::tupleCat(std::makeTuple(1), std::Pair<i32, f64>(2, 3.5), digits);
+  static_assert(std::isSame<decltype(joined), std::Tuple<i32, i32, f64, i32, i32, i32>>);
+  std::println(std::tupleSize<decltype(joined)>, " ", std::get<0>(joined), " ", std::get<1>(joined), " ", std::get<2>(joined), " ",
+               std::get<5>(joined));
+  i32 a = 1;
+  i32 b = 2;
+  auto refs = std::tupleCat(std::tie(a), std::tie(b), std::makeTuple(3));
+  static_assert(std::isSame<decltype(refs), std::Tuple<i32&, i32&, i32>>);
+  std::get<0>(refs) = 10;
+  std::get<1>(refs) = 20;
+  std::println(a, " ", b, " ", std::get<2>(refs));
+  std::Tuple<Noisy, Noisy> pair(Noisy(1), Noisy(2));
+  Noisy::copies = 0;
+  Noisy::moves = 0;
+  auto copied = std::tupleCat(pair, std::makeTuple(3));
+  std::println(Noisy::copies, " ", Noisy::moves, " ", std::get<1>(copied).value);
+  Noisy::copies = 0;
+  auto moved = std::tupleCat(std::move(pair));
+  std::println(Noisy::copies, " ", Noisy::moves, " ", std::get<0>(moved).value, " ", std::get<0>(pair).value);
+  std::Tuple<i32, bool> commandArgs(42, true);
+  u8 flags = 3;
+  std::println(std::apply(Traits::proc, std::tupleCat(std::makeTuple(flags), commandArgs)));
+  return 0;
+}

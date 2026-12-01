@@ -1,6 +1,6 @@
 // kpp standard library: Tuple, one or more values of any types together (what std::tuple converts
 // to), and what goes with it: get<I>, TupleSize, TupleElement, makeTuple, tie, ignore, forwardAsTuple,
-// and IndexSequence (std::index_sequence). Specified in docs/stdlib/tuple.md.
+// apply, tupleCat, and IndexSequence (std::index_sequence). Specified in docs/stdlib/tuple.md.
 
 // The number of elements of a tuple-like type E (std::tuple_size): specialized for one, it says that
 // `auto [a, b] = e` binds a and b to get<0>(e) and get<1>(e) rather than to e's data members
@@ -288,6 +288,86 @@ template<typename... Args>
 Tuple<Args&&...> forwardAsTuple(Args&&... args)
 {
   return Tuple<Args&&...>(forward<Args>(args)...);
+}
+
+// The indices of the elements of the tuple-like T (a reference to one too), MakeIndexSequence<tupleSize<T>>.
+template<typename T>
+using TupleIndices = MakeIndexSequence<tupleSize<RemoveReference<T>>>;
+
+// Calls f with the elements of the tuple-like t as its arguments (std::apply): invoke(f, get<0>(t), ..., get<n - 1>(t)),
+// each element as get gives it for t as it was passed, so that an rvalue Tuple's are moved from.
+template<typename F, typename T>
+decltype(auto) apply(F&& f, T&& t)
+{
+  return applyIndexed(forward<F>(f), forward<T>(t), TupleIndices<T>{});
+}
+
+template<typename F, typename T, i32... I>
+decltype(auto) applyIndexed(F&& f, T&& t, IndexSequence<I...>)
+{
+  return invoke(forward<F>(f), get<I>(forward<T>(t))...);
+}
+
+// The Tuple of the element types of the tuple-like E, in order.
+template<typename E, typename S = MakeIndexSequence<tupleSize<E>>>
+struct TupleOfElements {};
+template<typename E, i32... I>
+struct TupleOfElements<E, IndexSequence<I...>> { using Type = Tuple<TupleElementType<I, E>...>; };
+
+template<typename... Tuples>
+struct TupleConcatenation {};
+template<typename... A>
+struct TupleConcatenation<Tuple<A...>> { using Type = Tuple<A...>; };
+
+template<typename... A, typename... B, typename... Rest>
+struct TupleConcatenation<Tuple<A...>, Tuple<B...>, Rest...>
+{
+  using Type = typename TupleConcatenation<Tuple<A..., B...>, Rest...>::Type;
+};
+
+// What tupleCat makes of tuple-like types E...: the Tuple of their element types, in order.
+template<typename... E>
+using TupleCatType = typename TupleConcatenation<typename TupleOfElements<E>::Type...>::Type;
+
+// The Tuple of the elements of the tuple-like ts, in order (std::tuple_cat): `tupleCat(makeTuple(1), Pair(2, 3.0))` is
+// Tuple<i32, i32, f64>(1, 2, 3.0). Each element is constructed once, from get<j>(t) for its t as it was passed, so that
+// an rvalue Tuple's are moved from: references to them are gathered first, tuple by tuple (tupleCatGather).
+template<typename T, typename... Ts>
+TupleCatType<RemoveCvRef<T>, RemoveCvRef<Ts>...> tupleCat(T&& t, Ts&&... ts)
+{
+  using R = TupleCatType<RemoveCvRef<T>, RemoveCvRef<Ts>...>;
+  return tupleCatGather<R>(tupleCatRefs(forward<T>(t), TupleIndices<T>{}), forward<Ts>(ts)...);
+}
+
+template<typename T, i32... J>
+auto tupleCatRefs(T&& t, IndexSequence<J...>)
+{
+  return forwardAsTuple(get<J>(forward<T>(t))...);
+}
+
+template<typename R, typename... Refs>
+R tupleCatGather(Tuple<Refs...>&& refs)
+{
+  return tupleCatMake<R>(move(refs), IndexSequenceFor<Refs...>{});
+}
+
+template<typename R, typename... Refs, typename T, typename... Rest>
+R tupleCatGather(Tuple<Refs...>&& refs, T&& t, Rest&&... rest)
+{
+  return tupleCatGather<R>(tupleCatAppend(move(refs), IndexSequenceFor<Refs...>{}, forward<T>(t), TupleIndices<T>{}),
+                           forward<Rest>(rest)...);
+}
+
+template<typename... Refs, i32... I, typename T, i32... J>
+auto tupleCatAppend(Tuple<Refs...>&& refs, IndexSequence<I...>, T&& t, IndexSequence<J...>)
+{
+  return forwardAsTuple(get<I>(move(refs))..., get<J>(forward<T>(t))...);
+}
+
+template<typename R, typename... Refs, i32... I>
+R tupleCatMake(Tuple<Refs...>&& refs, IndexSequence<I...>)
+{
+  return R(get<I>(move(refs))...);
 }
 
 // Array is tuple-like too (std::array): `auto [x, y] = array`, tupleSize<Array<T, N>>.

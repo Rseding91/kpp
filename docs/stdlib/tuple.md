@@ -1,4 +1,4 @@
-# Tuple, get, tie, IndexSequence
+# Tuple, get, tie, apply, tupleCat, IndexSequence
 
 `Tuple<T1, ..., Tn>` holds n values of the types T1 ... Tn together, n at least 1. It is what a
 fixed group of values of different types is returned or stored as: a function's several results
@@ -54,6 +54,16 @@ Functions:
 - `forwardAsTuple(a1, ..., an)`: a Tuple of references to the arguments as they were passed, an
   lvalue reference for an lvalue and an rvalue reference for an rvalue; for passing arguments on
   (Pair's piecewise constructor). It refers to temporaries that end with the full expression.
+- `apply(f, t)` (std::apply): calls f with the elements of the tuple-like t as its arguments,
+  `invoke(f, get<0>(t), ..., get<n - 1>(t))` ([invoke](function.md): a pointer to a member function is
+  called on the first element), each element as get gives it for t as it was passed, so that an
+  rvalue Tuple's elements are moved from; returns what the call returns.
+- `tupleCat(t1, ..., tn)` (std::tuple_cat): a Tuple of the elements of the tuple-like t1 ... tn
+  (Tuples, Pairs, Arrays), in order. Its element types are those of each ti's type without reference
+  and const, in order: `tupleCat(makeTuple(1), Pair<i32, f64>(2, 3.5))` is a `Tuple<i32, i32, f64>`,
+  and of two ties a Tuple of references. Each element is constructed once, from `get<j>(ti)` for ti
+  as it was passed: copied from an lvalue, moved from an rvalue. At least one argument, of at least
+  one element in all (there is no Tuple of no elements).
 
 Tuple-like types: `TupleSize<E>::value` is the number of elements of a tuple-like type E
 (`tupleSize<E>` for short) and `TupleElement<i, E>::Type` its element i's type (`TupleElementType<i,

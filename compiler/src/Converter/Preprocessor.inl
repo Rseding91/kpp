@@ -719,6 +719,7 @@
     {"variant_alternative_t", "std::VariantAlternative"}, {"variant_size_v", "std::variantSize"},
     // tuple helpers
     {"forward_as_tuple", "std::forwardAsTuple"}, {"tuple_size_v", "std::tupleSize"}, {"tuple_size", "std::TupleSize"}, {"tuple_element", "std::TupleElement"}, {"tuple_element_t", "std::TupleElementType"},
+    {"tuple_cat", "std::tupleCat"},
     {"piecewise_construct", "std::piecewiseConstruct"},
     // iterator tags
     {"input_iterator_tag", "std::InputIteratorTag"},
