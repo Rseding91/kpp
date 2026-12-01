@@ -629,10 +629,28 @@
       std::string text = expansion;
       while (!text.empty() && isspace((unsigned char)text.back()))
         text.pop_back();
-      // (--convert-native-tests: `test Name : Fixture`, `test Name : Fixture(Parameter)`)
-      if (classesByName && open < toks.size() && toks[open].is(P::LBrace) && text.rfind("test ", 0) == 0 && text.find(" : ") != std::string::npos)
+      // (--convert-native-tests: `test Name : Fixture`, `test Name : Fixture(Parameter)`; Catch2's
+      // TEST_CASE_METHOD `test kpp_catch_test_mark("name") : Fixture`, its fixture after the name's string)
+      size_t markEnd = 0;
+      if (text.rfind("test kpp_catch_test_mark(", 0) == 0)
       {
-        std::string fixture = text.substr(text.find(" : ") + 3);
+        int depth = 0;
+        for (; markEnd < text.size(); ++markEnd)
+        {
+          if (text[markEnd] == '"')
+          {
+            for (++markEnd; markEnd < text.size() && text[markEnd] != '"'; ++markEnd)
+              markEnd += text[markEnd] == '\\';
+          }
+          else if (text[markEnd] == '(')
+            ++depth;
+          else if (text[markEnd] == ')' && --depth == 0)
+            break;
+        }
+      }
+      if (classesByName && open < toks.size() && toks[open].is(P::LBrace) && text.rfind("test ", 0) == 0 && text.find(" : ", markEnd) != std::string::npos)
+      {
+        std::string fixture = text.substr(text.find(" : ", markEnd) + 3);
         fixture = fixture.substr(0, fixture.find('('));
         while (!fixture.empty() && isspace((unsigned char)fixture.back()))
           fixture.pop_back();
@@ -781,6 +799,19 @@
     }
     void seedHeaderMacros()
     {
+      // A file that includes Catch2's header: its macros as kpp's tests (CatchTests.inl), over a header's of
+      // their names.
+      if (!in.c && includesCatch(text))
+      {
+        catchTests = true;
+        for (const auto& [name, macro] : catchMacros())
+        {
+          LocalMacro m;
+          m.params = macro.first;
+          m.body = macro.second;
+          localMacros[name].push_back(m);
+        }
+      }
       if (headerMacros)
         for (const auto& [name, macro] : *headerMacros)
         {
@@ -1811,6 +1842,7 @@
     // c-imports.kpp (writeLibraryImports), not in the file.
     std::vector<std::string> cImports;
     std::vector<std::string> todos; // "line: text"
+    bool catchTests = false; // the file includes Catch2's header: its macros are seeded (seedHeaderMacros)
     std::string_view text;
     const std::vector<Token>& toks;
   };

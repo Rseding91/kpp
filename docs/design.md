@@ -1591,6 +1591,13 @@ suite DragBuildingBelt depends DragBuilding, TransportBelt
   `::check(1)`). Decided (kovarex, 2026-11-07): a global `check` is no exception, and a member named
   check stays fine: `obj.check(x)` and `this->check(x)` are member access, never the statement
   (kpp/test_check_member_call).
+- **Catch2's tests** convert to these too (2026-12-01, OpenTTD's 95 `TEST_CASE`s): in a file that includes
+  Catch2's header the converter writes its macros in kpp's syntax (Converter/CatchTests.inl, the mapping in
+  [test-suites.md](test-suites.md)). `CHECK` is `check` and `REQUIRE` `require`, a test's name its words as an
+  identifier, each `SECTION` a test of its own (Catch2 runs the test once per section), a `GENERATE` a loop over
+  its values, and `INFO` and `CAPTURE` the messages of the checks after them; what has no counterpart stays
+  Catch2's macro, a compile error. `kpp --test --this-pointer` builds such tests before the passes convert
+  `this`: the driver's own sources, the runner's, keep `this` the object (kpp/test_runner_beside_this_pointer).
 Spec snippets: kpp/test_suite_helper_uses_require, kpp/test_before_each, kpp/test_current_name,
 kpp/test_run_by_name, kpp/test_run_by_name_unknown, kpp/test_run_captured, kpp/test_run_hook,
 kpp/test_ended_public, kpp/test_check_hidden_name_is_error, kpp/test_check_member_call, kpp/test_check_hidden_by_dependent_base_is_error,

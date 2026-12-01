@@ -294,8 +294,9 @@ void runParse(Build& build)
         }
       }
       // `this` is the object (design.md 23d): --this-reference is accepted and changes nothing; --this-pointer gives the program's own
-      // files C++'s pointer, for the warnings that convert from it (the standard library has the only meaning)
-      parsed[i]->thisReference = !options.thisPointer || parsed[i]->isLibrary;
+      // files C++'s pointer, for the warnings that convert from it (the standard library and the sources the driver writes, the test
+      // runner's, have the only meaning: kpp/test_runner_beside_this_pointer)
+      parsed[i]->thisReference = !options.thisPointer || parsed[i]->isLibrary || isGeneratedSource(parsed[i]->path);
       if (i < build.fileLibrary.size() && build.fileLibrary[i] >= 0)
       {
         const Options::LibraryRoot& root = options.libraryRoots[size_t(build.fileLibrary[i])];

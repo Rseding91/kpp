@@ -17,6 +17,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     bool header;
     bool scopeInterface = false; // converted from an interface header (overrides/interface.txt)
     std::vector<std::string> scopeFunctions; // and its functions
+    bool catchTests = false; // its file includes Catch2's header (CatchTests.inl)
   };
   std::map<std::string, std::vector<Piece>> outputs; // output path -> header piece(s) then source piece(s)
   Counts total;
@@ -1618,6 +1619,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     piece.header = ext != ".cpp" && ext != ".cc" && ext != ".c";
     piece.scopeInterface = in.c && cScopeHeaders.count(in.path.filename().string());
     piece.scopeFunctions = fc.scopeFunctions;
+    piece.catchTests = fc.catchTests;
     outputs[key].push_back(std::move(piece));
     for (auto& [k, v] : fc.counts.values)
       total.add(k, v);
@@ -1782,12 +1784,19 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     std::vector<std::string> notEqualReview;
     text = withNotEqualsDropped(text, total, notEqualReview, &notEqualsAcross);
     text = withSuiteHeadersResolved(std::move(text), total);
+    // (before the long lines are split: a test's name may be a long string)
+    bool catchTests = std::any_of(pieces.begin(), pieces.end(), [](const Piece& p) { return p.catchTests; });
+    if (catchTests)
+      text = withCatchTestsResolved(std::move(text), total);
     // (a conversion the configurations merge gets them in convertMerge, the last step, with the empty
     // lines: here, around an #if group's marks, the texts of two configurations would differ; so do its
     // long lines, StyleLongLines.inl)
     if (!convertMarks)
       text = withOneLiners(withLongLinesSplit(text));
-    if (convertNativeTests && key.rfind("tests/", 0) == 0)
+    // (Catch2's CHECK is `check`: a function that calls it is a test one too, and no `check` is renamed)
+    if (catchTests)
+      text = withTestDeclarationsMarked(std::move(text), total, true);
+    else if (convertNativeTests && key.rfind("tests/", 0) == 0)
       text = withTestDeclarationsMarked(withLocalChecksRenamed(std::move(text), total), total);
     if (ov)
     {

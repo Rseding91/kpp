@@ -2478,6 +2478,7 @@ runs the command above, which builds nothing, and commits the file with it.
 | `kpp/test_run_hook.kpp` | the program's testRun(run) wraps each test's fixture and body; it may catch the program's exception and call run again, which builds a new fixture; a failed require's TestEnded passes through | pass |  |  |
 | `kpp/test_runner.kpp` | `kpp --test file.kpp` builds the file's `test name { }` declarations with a runner in place of main and runs them all | pass |  |  |
 | `kpp/test_runner_beside_a_program_vector.kpp` | the test runner's own vectors are std::Vector: a program's global Vector and Optional change nothing in it | pass | the game's Vector (a 2D vector, no template) and Optional, with the game's tests |  |
+| `kpp/test_runner_beside_this_pointer.kpp` | `kpp --test --this-pointer` builds and runs the tests of converted code, whose `this` is still C++'s pointer | pass |  |  |
 | `kpp/test_same_name_in_two_suites.kpp` | a test's name is scoped to its suite: two suites may each have a test Empty, and the full name Suite.Test tells them apart | pass |  |  |
 | `kpp/test_shuffle.kpp` | --shuffle SEED prints the seed and keeps the dependency order: one seed gives one order on every target | pass |  |  |
 | `kpp/test_skip_suite_unknown_is_error.kpp` | a --skip-suite that names no suite is an error, nothing runs (it would skip nothing) | pass |  |  |

@@ -1,5 +1,6 @@
 # C++ input the converter reads (kpp --convert), one case per file in tests\cppinput\: NAME.cpp is converted
-# alone, with no parse error; its kpp is NAME.expected.kpp, and it builds and runs, returning 0. The C++
+# alone, with no parse error; its kpp is NAME.expected.kpp, and it builds and runs, returning 0 (one whose kpp has
+# tests, Catch2's converted, runs them: `kpp --test`, each passing). The C++
 # forms are the ones code bases beside Factorio's use (Unreal Engine's, 2026-11-20), written here by hand.
 # A case of several files has the others in NAME.files\ (its headers too, a .h converted as well), which convert
 # beside it and run with it. A case's NAME.options holds options of its conversion (`--convert-define UNICODE`: a wide
@@ -40,7 +41,9 @@ foreach ($case in $cases)
   # (--no-server: a compile server per case stayed idle for an hour after each gate, 41 of them, 2026-11-23)
   $program = $converted
   if (Test-Path $others) { $program = Join-Path $out 'in' } # (the case's files together)
-  $run = & $KppExe --this-pointer --quiet --no-server --run $program 2>&1 | Out-String
+  $mode = '--run'
+  if ($got -match '(?m)^test ') { $mode = '--test' }
+  $run = & $KppExe --this-pointer --quiet --no-server $mode $program 2>&1 | Out-String
   $ErrorActionPreference = 'Stop'
   if ($LASTEXITCODE -ne 0) { $failed += "${name}: the converted program returned $LASTEXITCODE`: $($run.Trim())" }
 }
