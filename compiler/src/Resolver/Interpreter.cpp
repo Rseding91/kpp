@@ -2164,7 +2164,13 @@ auto GlobalScope::Impl::constArguments(Span<Expr*> args, const TypeContext& ctx,
       return false;
     values.push_back(*v);
     if (places)
+    {
       places->push_back(called ? called : once ? std::nullopt : constPlaceOf(a, ctx, depth + 1));
+      // `addr(FIRST)`: a variable of static storage duration, which a reference parameter refers to there (`&r` is FIRST's
+      // address, as in C++). It held a copy of the value, whose address was the evaluation's: no constant.
+      if (!places->back() && !called && !calledValue && !once && category == 1)
+        places->back() = constStaticPlace(a, ctx, depth + 1);
+    }
     if (categories)
     {
       categories->push_back(category);
@@ -2991,6 +2997,8 @@ auto GlobalScope::Impl::constMemberCall(CallExpr* c, const TypeContext& ctx, int
     place = constThisPlace(ctx);
   else if (m->op == P::Dot)
     place = constPlaceOf(m->base, ctx, depth + 1, true);
+  if (!place && m->op == P::Dot && constPure(m->base))
+    place = constStaticPlace(m->base, ctx, depth + 1); // `FIRST.self()`: on FIRST, `&this` its address
   std::optional<ConstValue> pointer;
   if (through)
   {
@@ -4065,7 +4073,7 @@ auto GlobalScope::Impl::constDynamicPlace(const ConstPlace& place, int depth) ->
 
 auto GlobalScope::Impl::constBaseDeclaring(const Ty* t, const Decl* cls, std::vector<size_t>& path, int depth) -> const Ty*
 {
-  const ConstClassLayout* layout = t && depth <= 16 ? constLayoutOf(t, depth) : nullptr;
+  const ConstClassLayout* layout = t && depth <= maxNestedLevels ? constLayoutOf(t, depth) : nullptr;
   if (!layout)
     return nullptr;
   if (layout->decl == cls)
@@ -6167,8 +6175,9 @@ auto GlobalScope::Impl::constAddressOf(Expr* operand, const TypeContext& ctx, in
   {
     // `&v[0]`: an element a class's operator[] designates where the run holds it (a heap block, a
     // local): its address. Only of an operand without side effects, which a designation that
-    // failed above may have evaluated already.
-    std::optional<ConstPlace> at = constPure(x) ? constPlaceOf(x, ctx, depth + 1, true) : std::nullopt;
+    // failed above may have evaluated already, or of a call, which it did not (`&pick(FIRST)`, run
+    // once here: what its reference result refers to).
+    std::optional<ConstPlace> at = constPure(x) || x->kind == NodeKind::CallExpr ? constPlaceOf(x, ctx, depth + 1, true) : std::nullopt;
     if (!at || !at->type || at->type->isReference() || !constAddressable(*at))
       return std::nullopt;
     return ConstValue::address(types.pointer(at->type), constStorageTarget(*at));
@@ -7427,8 +7436,80 @@ auto GlobalScope::Impl::constAllocations() -> std::vector<ConstAllocation>&
   return allocations;
 }
 
+auto GlobalScope::Impl::constStatics() -> ConstStatics&
+{
+  static thread_local ConstStatics statics;
+  return statics;
+}
+
+auto GlobalScope::Impl::constStaticPlace(Expr* x, const TypeContext& ctx, int depth) -> std::optional<ConstPlace>
+{
+  while (x && x->kind == NodeKind::ParenExpr)
+    x = static_cast<ParenExpr*>(x)->inner;
+  if (!x || depth > maxNestedLevels || constEvaluating() == 0)
+    return std::nullopt; // (outside an evaluation nothing would clear it: a compile server's next build reads the variables anew)
+  // The members on the way (`G.m.x`): a bit field's value is what a reference binds (a temporary of it), and a mutable
+  // one's part is no const lvalue in a const object.
+  bool mutablePart = false;
+  for (Expr* e = x; e;)
+  {
+    if (e->kind == NodeKind::ParenExpr)
+      e = static_cast<ParenExpr*>(e)->inner;
+    else if (e->kind == NodeKind::IndexExpr)
+      e = static_cast<IndexExpr*>(e)->base;
+    else if (e->kind == NodeKind::MemberExpr)
+    {
+      auto* m = static_cast<MemberExpr*>(e);
+      if (m->resolved && m->resolved->kind == NodeKind::VariableDecl && static_cast<VariableDecl*>(m->resolved)->bitfield)
+        return std::nullopt;
+      mutablePart = mutablePart || (m->resolved && (m->resolved->flags & DF_Mutable));
+      e = m->op == P::Dot ? m->base : nullptr;
+    }
+    else
+      break;
+  }
+  std::optional<ConstDesignated> a = constDesignated(x, ctx, depth + 1);
+  Decl* d = a && !a->target.storage ? a->target.decl : nullptr;
+  if (!d || d->kind != NodeKind::VariableDecl || (d->flags & DF_ThreadLocal) || !a->type || a->type->isReference())
+    return std::nullopt; // (a thread_local's address is no constant, [expr.const] 11)
+  ConstTarget variable = a->target;
+  variable.path.clear();
+  ConstStatics& statics = constStatics();
+  size_t index = SIZE_MAX;
+  if (auto it = statics.of.find(d); it != statics.of.end())
+    for (size_t i : it->second)
+      if (statics.variables[i] == variable)
+        index = i;
+  if (index == SIZE_MAX)
+  {
+    const Ty* type = constTargetType(variable, depth + 1);
+    if (!type || type->isReference())
+      return std::nullopt;
+    // Its value as a constant expression reads it: unset where none may (`i32 counter;`), a read of it no constant.
+    std::optional<ConstValue> value = constReadTarget(ConstValue::address(types.pointer(type), variable), depth + 1);
+    ConstBinding b{static_cast<VariableDecl*>(d)->name.last().symbol, value ? *value : ConstValue::unset(type)};
+    b.type = type;
+    b.writable = !isConstObject(type) && !(d->flags & DF_Constexpr); // (what a reference to it is typed as; no write reaches it)
+    b.decl = d;
+    index = statics.bindings.size();
+    statics.bindings.push_back(std::move(b));
+    statics.variables.push_back(std::move(variable));
+    statics.of[d].push_back(index);
+  }
+  ConstPlace place{&statics.bindings, index, a->target.path, a->type};
+  place.readOnly = !statics.bindings[index].writable || a->type->isConst;
+  place.mutablePart = mutablePart;
+  return place;
+}
+
 auto GlobalScope::Impl::constStorageTarget(const ConstPlace& place) -> ConstTarget
 {
+  if (ConstPlace at = constResolve(place); at.env == &constStatics().bindings)
+  {
+    ConstTarget t = constStatics().variables[at.index]; // a variable of static storage duration: its own address
+    t.path = std::move(at.path);
+    return t;
+  }
   static thread_local uint64_t serials = 0;
   ConstBinding& b = place.binding();
   if (!b.serial)
@@ -7978,7 +8059,8 @@ auto GlobalScope::Impl::constMemset(const ConstValue& to, const ConstValue& byte
 auto GlobalScope::Impl::constAddressable(const ConstPlace& p) -> bool
 {
   const ConstBinding& b = p.binding();
-  return b.owns || b.pack || b.symbol == constThisSymbol || p.env == &constHeap(); // (a by-value parameter pack's elements live as long as the run)
+  // (a by-value parameter pack's elements live as long as the run; a static, as long as the program: constStaticPlace)
+  return b.owns || b.pack || b.symbol == constThisSymbol || p.env == &constHeap() || p.env == &constStatics().bindings;
 }
 
 auto GlobalScope::Impl::constTextOf(const std::vector<ConstValue>& values, const std::vector<std::optional<ConstPlace>>* places, size_t from, int depth) -> std::optional<ConstValue>
@@ -9209,6 +9291,8 @@ auto GlobalScope::Impl::constPlaceOf(Expr* e, const TypeContext& ctx, int depth,
     std::optional<ConstPlace> base = m->base->kind == NodeKind::ThisExpr && m->op == P::Arrow ? constThisPlace(ctx)
                                    : m->op == P::Dot                                         ? constPlaceOf(m->base, ctx, depth + 1, true)
                                                                                               : std::nullopt;
+    if (!base && m->op == P::Dot && constPure(m->base))
+      base = constStaticPlace(m->base, ctx, depth + 1); // `FIRST.lastRef()`: a part of FIRST
     std::optional<ConstValue> object = base ? constRead(*base) : std::nullopt;
     if (!object || !object->isObject() || !object->type || object->type->isBraceList())
       return std::nullopt;
@@ -9321,6 +9405,14 @@ auto GlobalScope::Impl::constWrite(const ConstPlace& place, const ConstValue& v)
   ConstPlace p = constResolve(place);
   if (constFreedPlace(p, "a write to"))
     return false;
+  if (p.env == &constStatics().bindings)
+  {
+    // A variable of static storage duration (constStaticPlace): a constant expression changes no object whose lifetime
+    // began outside it ([expr.const] 5.16), and its binding is a copy of the variable's value, which the program never sees.
+    if (constWhy().empty())
+      constWhy() = "a write to " + std::string(symbols.name(p.binding().symbol)) + ", a variable whose lifetime began outside the evaluation";
+    return false;
+  }
   return constSetPart(p.binding().value, p.path, 0, place.bits ? constFitBits(v, place.type, place.bits) : v);
 }
 
@@ -10663,6 +10755,16 @@ auto GlobalScope::Impl::constDeclare(VariableDecl* v, const TypeContext& ctx, st
       if (constWhy().empty())
         constWhy() = "a reference to the result of a call that refers to no object the evaluation holds";
       return ConstFlow::Failed; // it ran: never twice
+    }
+    if (!at && v->init && v->init->ty && type->inner && constPure(v->init))
+    {
+      // `const Range& r = FIRST;`: FIRST, whose address `&r` is. Of its type or a base's only: anything else converts
+      // (`const StringView& v = NAME;` of a String NAME), the reference refers to a temporary.
+      const Ty* want = types.unqualified(type->inner);
+      const Ty* have = types.unqualified(types.stripRef(v->init->ty));
+      if (have == want || (have->kind == TyKind::Array && unqualifiedDeep(have) == unqualifiedDeep(want)) ||
+          (have->kind == TyKind::Class && want->kind == TyKind::Class && constBasePath(have, want, depth + 1)))
+        at = constStaticPlace(v->init, ctx, depth + 1);
     }
     // `long&& r = i;` or `const double& d = i;` with i an int: a temporary of the reference's own
     // type, converted from i, which r's writes never reach ([dcl.init.ref] 5.4.2); never i's place

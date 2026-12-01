@@ -208,6 +208,7 @@
     constStorage().clear();
     constHeap().clear();
     constAllocations().clear();
+    constStatics().clear();
     constGlobalValues().clear();
     constNamedReturns().clear();
     byteLayouts().clear();
@@ -231,6 +232,7 @@
     }
     constHeap().clear();
     constAllocations().clear();
+    constStatics().clear();
     constGlobalValues().clear();
     byteLayouts().clear();
     if (v)
@@ -957,8 +959,31 @@
   static std::vector<ConstBinding>& constHeap();
   static std::vector<ConstAllocation>& constAllocations();
 
+  // The variables of static storage duration the outermost evaluation refers to where it holds no object (constStaticPlace):
+  // a binding of each one's value, which no write reaches (constWrite), beside the variable, whose address an Address of
+  // a place in the binding is (constStorageTarget). Begin and end with the evaluation, as its memory does.
+  struct ConstStatics
+  {
+    std::vector<ConstBinding> bindings;
+    std::vector<ConstTarget> variables;                    // bindings[i]'s
+    std::unordered_map<const Decl*, std::vector<size_t>> of; // a declaration's bindings, one per instance of its class
+
+    void clear()
+    {
+      bindings.clear();
+      variables.clear();
+      of.clear();
+    }
+  };
+  static ConstStatics& constStatics();
+  // An lvalue of static storage duration the run holds no place of (`FIRST`, `TABLE[1]`, `DERIVED.id`, `*where`), as a
+  // place among the statics: what a reference bound to it refers to and a member function called on it runs on, so that
+  // `&r` and `&this` are its address (`addr(FIRST) == &FIRST`), as in C++; they held a copy of its value, whose address
+  // was the evaluation's (no constant). Nullopt for anything else (a bit field, a thread_local, a reference variable).
+  std::optional<ConstPlace> constStaticPlace(Expr* x, const TypeContext& ctx, int depth);
+
   // An Address of the object at place (a binding of a running frame, a part of it): the serial
-  // its binding is named by from now on.
+  // its binding is named by from now on; of a static's (constStatics), the variable's address.
   ConstTarget constStorageTarget(const ConstPlace& place);
 
   std::string constStorageName(const ConstStorage& s);
