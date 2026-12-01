@@ -725,6 +725,10 @@
     {"random_access_iterator_tag", "std::RandomAccessIteratorTag"},
     {"output_iterator_tag", "std::OutputIteratorTag"},
     {"default_sentinel_t", "std::DefaultSentinel"}, {"default_sentinel", "std::defaultSentinel"},
+    // heaps, arrays, sequences
+    {"make_heap", "std::makeHeap"}, {"push_heap", "std::pushHeap"}, {"pop_heap", "std::popHeap"}, {"sort_heap", "std::sortHeap"},
+    {"is_heap", "std::isHeap"}, {"is_heap_until", "std::isHeapUntil"}, {"to_array", "std::toArray"}, {"erase", "std::erase"},
+    {"not_equal_to", "std::NotEqualTo"}, {"integer_sequence", "std::IntegerSequence"}, {"make_integer_sequence", "std::MakeIntegerSequence"},
     // misc
     {"greater", "std::Greater"}, {"greater_equal", "std::GreaterEqual"},
     {"as_const", "std::asConst"}, {"to_address", "std::toAddress"},
