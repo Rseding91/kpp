@@ -1136,8 +1136,9 @@
     // that function (its parameters are constants there).
     FunctionDecl* initializersOf = nullptr; // the constructor whose member initializers are walked
     FunctionDecl* initializedBy = nullptr;  // the same, through their checks: an instance's errors there are its own
-    // A class template's default member initializer in an instance code generation constructs (GlobalScope::instanceInitializer):
-    // its errors are the instance's once that uses it, reported as walked (reportInInstance), the walk being made only then.
+    // A class template's default member initializer, static member's or variable template's initializer in an instance whose
+    // code uses it (GlobalScope::instanceInitializer): its errors are the instance's once that uses it, reported as walked
+    // (reportInInstance), the walk being made only then.
     bool usedMemberInitializer = false;
     std::unordered_set<const Ty*> implicitDefaults; // the classes whose implicit default constructor's members were demanded
     bool insideConsteval() const;

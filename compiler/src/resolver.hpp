@@ -663,8 +663,10 @@ public:
   bool hasForeignVtable(const Ty* t);
   // The initializer of v (a data member's default initializer, a static member's or a variable
   // template's) for one instantiation: a copy typed under args once and kept, as instanceBody's
-  // copies of function bodies are; v's own initializer when args is empty. Thread-safe.
-  Expr* instanceInitializer(VariableDecl* v, const TemplateArgs& args);
+  // copies of function bodies are; v's own initializer when args is empty. Thread-safe. used: code
+  // generation uses it (a construction, the variable's value), where C++ instantiates it, and it is
+  // checked in the instance then; false for a class's constant described in debug information.
+  Expr* instanceInitializer(VariableDecl* v, const TemplateArgs& args, bool used = true);
   // The declaration a variable template takes its value from for these arguments (the
   // primary's parameters bound, defaults included): the most specialised matching partial or
   // full specialisation, its own parameters bound in specArgs, or the primary (specArgs = args).

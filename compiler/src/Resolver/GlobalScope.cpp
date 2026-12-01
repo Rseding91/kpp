@@ -2406,7 +2406,7 @@ bool GlobalScope::hasForeignVtable(const Ty* t)
   return impl->foreignVtableClass(t) != nullptr;
 }
 
-Expr* GlobalScope::instanceInitializer(VariableDecl* v, const TemplateArgs& args)
+Expr* GlobalScope::instanceInitializer(VariableDecl* v, const TemplateArgs& args, bool used)
 {
   if (args.empty() || !v->init || !v->file || !v->file->tokens)
     return v->init;
@@ -2427,20 +2427,22 @@ Expr* GlobalScope::instanceInitializer(VariableDecl* v, const TemplateArgs& args
     if (Decl* cls = Impl::enclosingClassDecl(w.scope))
       w.thisType = impl.thisTypeOf(impl.substitute(impl.selfType(cls), subst));
   };
-  // A data member's default initializer (not a static member's, a constant's or a variable template's): code generation asks
-  // for it where it emits a construction that uses it, which is where C++ instantiates it ([class.base.init] 9, [temp.inst] 3),
-  // so it is checked in this instance now, once, as walkDecl checks a plain class's (Walker::checkInitialization), by a walk
-  // of a copy of its own, the one code generation reads typed as before. Until 2026-12-01 none was: an instance's copy was
-  // typed alone, and `T held = 5;` of a T that two constructors take equally well ran the first, silently. Not one holding a
-  // lambda (Impl::hasLambda): its closure is the class the instance's copy declares (indexLambdaBodies), which a second copy
-  // would declare again.
-  if (v->parent && v->parent->kind == NodeKind::ClassDecl && !(v->flags & (DF_Static | DF_Typedef | DF_Extern)) && !Impl::hasLambda(v->init))
+  // Code generation uses it here (used): a data member's default initializer where it emits a construction that leaves the
+  // member to it, a static member's or a variable template's where it emits the variable, which is where C++ instantiates it
+  // ([class.base.init] 9, [temp.inst] 3, 7), so it is checked in this instance now, once, as walkDecl checks a plain class's
+  // (Walker::checkInitialization), by a walk of a copy of its own, the one code generation reads typed as before. Until
+  // 2026-12-01 none was: an instance's copy was typed alone, and `T held = 5;` or `static T shared = 5;` of a T that two
+  // constructors take equally well ran the first, silently. Not one holding a lambda (Impl::hasLambda): its closure is the
+  // class the instance's copy declares (indexLambdaBodies), which a second copy would declare again.
+  bool concrete = std::all_of(subst.pairs.begin(), subst.pairs.end(), [&](const Subst::Pair& p)
   {
-    const Ty* classTy = impl.substitute(impl.selfType(v->parent), subst);
+    return p.type && p.type->isKnown() && !impl.types.isDependent(p.type) && !Impl::mentionsUnknown(p.type);
+  });
+  if (used && concrete && !(v->flags & (DF_Typedef | DF_Extern)) && !Impl::hasLambda(v->init))
+  {
+    // (keyed apart from the typing's record, which has no this type, by one of its own)
     bool producer = false;
-    Impl::InstanceRecord* checked = nullptr;
-    if (classTy && classTy->kind == TyKind::Class && classTy->isKnown() && !impl.types.isDependent(classTy) && !Impl::mentionsUnknown(classTy))
-      checked = impl.claimInstance(v, subst, impl.types.pointer(classTy), producer); // (the typing's record has no this type)
+    Impl::InstanceRecord* checked = impl.claimInstance(v, subst, impl.types.pointer(impl.types.voidType()), producer);
     if (producer)
     {
       {
