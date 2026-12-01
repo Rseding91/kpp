@@ -1,0 +1,79 @@
+// spec: a C-style cast to a class, `(T)x`, is `static_cast<T>(x)` ([expr.cast] 4): a temporary T direct-initialized from x, by an explicit constructor too (`(Strict)9`, `(Small)n` of an i32 for a `const u8&`, wrapping as the conversion does: `44`), a converting constructor from another class (`25`) or x's conversion function (`21`); from an object of T a copy, not the object itself (`((Counter)c).n` is `105`), from a prvalue of T the object built in place, and as an initializer or an argument of T the cast's result is that object itself, with no move (`105 0 105 105`); to a base a copy of its part, to a reference no copy (`7 8`, then `8`); clang's and g++'s output
+// found by the OpenTTD thread (2026-12-01): code generation converted x's value to T, which takes no constructor, "codegen does not support a conversion from int32 to PoolID<uint8, CompanyIDTag, 15, 255> yet"; and silently `((Counter)c).n` read c's own 5 and `Counter moved = (Counter)makeCounter();` moved a temporary into moved (1000 for 0), where a static_cast had both fixed on 2026-11-05
+// openttd: `(CompanyID)new_value` (cheat_gui, console_cmds, network_server ...) by PoolID's `explicit constexpr PoolID(const TBaseType &value)` (core/pool_type.hpp), and the like to TileIndex, GoalID, TrackBits and StoryPageButtonFlags: 41 of its build's errors
+struct Strict
+{
+  i32 v;
+  Strict(i32 x) : v(x) {}
+};
+
+struct Counter
+{
+  i32 n = 0;
+  Counter() {}
+  Counter(const Counter& o) : n(o.n + 100) {}
+  Counter(Counter&& o) : n(o.n + 1000) {}
+};
+
+struct Base
+{
+  i32 b = 1;
+};
+
+struct Derived : Base
+{
+  i32 d = 2;
+};
+
+struct Meters
+{
+  f64 m;
+};
+
+struct Wrapper
+{
+  i32 w;
+  Wrapper(Meters x) : w(i32(x.m * 10)) {}
+};
+
+struct Small
+{
+  u8 v;
+  Small(const u8& x) : v(x) {}
+};
+
+struct Celsius
+{
+  f64 degrees = 0;
+  operator Counter() const
+  {
+    Counter c;
+    c.n = i32(this.degrees);
+    return c;
+  }
+};
+
+Counter makeCounter() { return Counter(); }
+i32 takeCounter(Counter c) { return c.n; }
+
+i32 main()
+{
+  std::println(((Strict)9).v);
+  Counter c;
+  c.n = 5;
+  Counter copied = (Counter)c;
+  Counter moved = (Counter)makeCounter();
+  std::println(copied.n, " ", moved.n, " ", takeCounter((Counter)c), " ", ((Counter)c).n);
+  Derived d;
+  d.b = 7;
+  Base sliced = (Base)d;
+  Base& ref = (Base&)d;
+  ref.b = 8;
+  std::println(sliced.b, " ", d.b, " ", ((Wrapper)Meters{2.5}).w);
+  i32 n = 300;
+  Small s = (Small)n;
+  Celsius warm;
+  warm.degrees = 21.5;
+  std::println(s.v, " ", ((Counter)warm).n, " ", ((Base)d).b);
+  return 0;
+}

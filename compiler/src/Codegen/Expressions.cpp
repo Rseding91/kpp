@@ -986,6 +986,20 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
         std::string addr = lvalue(static_cast<CastExpr*>(e)->operand);
         return isAggregate(t) ? Value{addr, t} : load(addr, t, e);
       }
+      if (e->ty && !e->ty->isReference() && isClass(types.stripRef(e->ty)))
+      {
+        // `(T)x` to a class is `static_cast<T>(x)` ([expr.cast] 4: no const_cast or reinterpret_cast gives a prvalue of a
+        // class): a temporary T direct-initialized from x, by an explicit constructor too, as the static_cast below. Until
+        // 2026-12-01 x's value was converted to T, which took no constructor (OpenTTD's `(CompanyID)new_value` of an int32,
+        // PoolID's `explicit PoolID(const TBaseType&)`, was "a conversion from int32 to PoolID<...>"), and an object of T
+        // itself was that object, uncopied: `((Counter)c).n` read c's (language/c_style_cast_to_a_class_is_a_static_cast).
+        const Ty* t = types.stripRef(e->ty);
+        std::string addr = newObjectSlot(t, e);
+        Expr* one = static_cast<CastExpr*>(e)->operand;
+        directInitialize(addr, t, Span<Expr*>{&one, 1}, false, e, true);
+        statementTemps.push_back({addr, t});
+        return {addr, t, true};
+      }
       return explicitConvert(rvalue(static_cast<CastExpr*>(e)->operand), e->ty, e);
     case NodeKind::NamedCastExpr:
     {
