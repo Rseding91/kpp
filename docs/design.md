@@ -2648,8 +2648,16 @@ As converted, {fmt} (2026-11-30, for OpenTTD; kovarex chose pieces over porting 
   are and counted: 22 (a chrono field 5, `{:b}` 2, a text's precision 4, a format chosen at run time
   3, fields that read their arguments out of order 3, a width on a value of unknown type 3, `{:X}` of
   a value that is no integer 2). Errors after the fix passes: 5,732 to 3,652. Not reached yet:
-  `fmt::format_to` into a `back_insert_iterator` (58), `fmt::join` and `fmt::ptr`. cppinput
-  fmt_calls_as_text_pieces.
+  `fmt::join` and `fmt::ptr`. cppinput fmt_calls_as_text_pieces.
+- `fmt::format_to(out, format, values...)` into an output iterator is `std::formatTo(out, pieces...)`,
+  the library's (docs/stdlib/text.md), which writes the text through the iterator a character at a
+  time and gives the iterator past it, as std::format_to does; the iterator stays as it is
+  (`std::back_insert_iterator<std::string>` is std::BackInsertIterator<std::String>), so a copy of
+  it still appends to its string, which writing the calls `out << pieces` on a `String&` would not
+  keep (`auto it = builder.back_inserter();` would copy the string). OpenTTD (5bf68af4): 63 calls
+  (gamelog's FormatTo overrides, the console's lists, StringBuilder's back_inserter), one left (a
+  format of a macro and a literal); errors after the fix passes 1,775 to 1,675. cppinput
+  fmt_format_to_output_iterator.
 - The program's own format functions (OpenTTD's IConsolePrint, SlErrorCorruptFmt and format_append: a
   function template of a namespace whose parameters after a `fmt::format_string` one are only
   forwarding references to its own template parameters, the last a pack) take `std::Text text` in

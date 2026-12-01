@@ -690,11 +690,13 @@
     {"forward_iterator_tag", "std::ForwardIteratorTag"},
     {"bidirectional_iterator_tag", "std::BidirectionalIteratorTag"},
     {"random_access_iterator_tag", "std::RandomAccessIteratorTag"},
+    {"output_iterator_tag", "std::OutputIteratorTag"},
     // misc
     {"greater", "std::Greater"}, {"greater_equal", "std::GreaterEqual"},
     {"as_const", "std::asConst"}, {"to_address", "std::toAddress"},
     {"mem_fn", "std::memFn"}, {"move_iterator", "std::MoveIterator"},
     {"inserter", "std::inserter"}, {"back_inserter", "std::backInserter"},
+    {"insert_iterator", "std::InsertIterator"}, {"back_insert_iterator", "std::BackInsertIterator"},
     {"make_exception_ptr", "std::makeExceptionPtr"}, {"exception_ptr", "std::ExceptionPtr"}, {"rethrow_exception", "std::rethrowException"},
     {"set_terminate", "std::setTerminate"},
     {"make_unique_for_overwrite", "std::makeUniqueForOverwrite"},
