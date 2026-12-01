@@ -1973,7 +1973,7 @@ auto GlobalScope::Impl::Walker::reportNoMatchingMember(Decl* primary, const std:
   // (reportNoMatchingFunction). Until 2026-12-01 a member's was the whole pack's, "no overload of Adder::add takes (int32,
   // int32*)" for a fold over add(i32&) and add(i32*), and "takes ()" for an empty pack, where each element's call had one.
   std::vector<std::vector<const Ty*>> calls;
-  switch (elementCalls(argTypes, callArgs, calls))
+  switch (elementCalls(callArgs, calls))
   {
     case ElementCalls::None:
       report(argTypes);
@@ -1997,10 +1997,9 @@ auto GlobalScope::Impl::Walker::reportNoMatchingMember(Decl* primary, const std:
 // The calls a call's walk stands for where an argument is typed as a whole pack (the walk of a fold's pattern, `(show(ts),
 // ...)`, or of a `for constexpr` body over a pack's types, `show(E{5})`, sees every element at once as the call's
 // arguments): one per element, each its own call (Each, the lists in calls); None where no argument is such a pack
-// (argTypes are the call's); Unknown where two such packs differ in length or one beside them expands a pack itself
-// (`f(ts...)`).
-auto GlobalScope::Impl::Walker::elementCalls(const std::vector<const Ty*>& argTypes, Span<Expr*> callArgs,
-                                             std::vector<std::vector<const Ty*>>& calls) -> ElementCalls
+// (the call's own argument types are its one call); Unknown where two such packs differ in length or one beside them
+// expands a pack itself (`f(ts...)`).
+auto GlobalScope::Impl::Walker::elementCalls(Span<Expr*> callArgs, std::vector<std::vector<const Ty*>>& calls) -> ElementCalls
 {
   bool walked = walkedArgs && callArgs.data == walkedArgs && callArgs.size() == walkedArgTypes.size();
   std::vector<const Ty*> own;
@@ -2071,7 +2070,7 @@ auto GlobalScope::Impl::Walker::reportNoMatchingFunction(Decl* primary, const st
          P(static_cast<UnaryExpr*>(a)->op) == P::Ellipsis))
       return;
   std::vector<std::vector<const Ty*>> calls;
-  switch (elementCalls(argTypes, callArgs, calls))
+  switch (elementCalls(callArgs, calls))
   {
     case ElementCalls::None:
       if (argTypes.size() == callArgs.size())

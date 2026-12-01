@@ -318,7 +318,7 @@
                                 const NamePart* last, uint32_t token);
     // The calls a call's walk stands for where an argument is typed as a whole pack (a fold's pattern): one per element.
     enum class ElementCalls { None, Unknown, Each };
-    ElementCalls elementCalls(const std::vector<const Ty*>& argTypes, Span<Expr*> callArgs, std::vector<std::vector<const Ty*>>& calls);
+    ElementCalls elementCalls(Span<Expr*> callArgs, std::vector<std::vector<const Ty*>>& calls);
     // The same for a function's call, by the name written (C++'s "no matching function for call"): `k(&c)` with
     // k(int*) and k(double*) is "no overload of k takes (char*)", where it was codegen's "a call that did not
     // resolve". Not where an argument is a brace list or names functions without a target (an overload set, a
