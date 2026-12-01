@@ -1056,6 +1056,7 @@ namespace
       size_t mark = scratch.size();
       bool savedRecovery = inRecovery;
       size_t savedDiagnostics = out.diagnostics.size();
+      size_t errorsBefore = allErrors.size();
       advance(); // '<'
       bool ok = true;
       bool sawLogical = false;
@@ -1115,6 +1116,11 @@ namespace
         if (binaryOnly || typeOnly)
           ok = true;
         else if (!plausible || sawLogical)
+          ok = false;
+        // (C++ input: arguments that do not parse make no template-id, and the `<` is a comparison, as C++'s name lookup
+        // finds: OpenTTD's landscape.cpp, `x + y < (int)TILE_SIZE ? (TILE_SIZE - x - y) >> 1 : ...`, whose conditional
+        // the `>>` cut short as an argument, "expected ':' in conditional". kpp's own sources keep their errors.)
+        else if (!isKpp() && allErrors.size() > errorsBefore)
           ok = false;
         // `x < y >> 2` reads two ways, C++'s comparison with a shift and the template-id `x<y> > 2`:
         // an error naming both, as a chained comparison is, never a guess (design.md 22, kovarex
