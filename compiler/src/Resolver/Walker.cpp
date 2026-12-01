@@ -744,16 +744,18 @@ auto GlobalScope::Impl::Walker::declaredNoReturn(FunctionDecl* g) -> bool
     return true;
   if (FunctionDecl* d = impl.declarationOfDefinition(g)) // (an out-of-line member's: its declaration in the class says it)
     return (d->attributes & ATTR_NoReturn) != 0;
-  // A free function's other declaration (`[[noreturn]] void fatal(const char* why);` and its definition below).
+  // A free function's other declaration (`[[noreturn]] void fatal(const char* why);` and its definition below; in a file
+  // with private names, beyond them too: forEachDeclarationAt, until 2026-12-01 not there, and such a definition that
+  // could return was no error).
   if (g->name.parts.size() != 1 || g->name.last().special || g->name.last().symbol == UINT32_MAX)
     return false;
-  Scope* s = impl.lexicalScopeOf(g);
-  if (const std::vector<Entry>* entries = s ? s->find(g->name.last().symbol) : nullptr)
-    for (const Entry& e : *entries)
-      if (e.decl && e.decl != g && e.decl->kind == NodeKind::FunctionDecl && (e.decl->attributes & ATTR_NoReturn) &&
-          impl.sameFunction(g, static_cast<FunctionDecl*>(e.decl)))
-        return true;
-  return false;
+  bool noReturn = false;
+  impl.forEachDeclarationAt(impl.lexicalScopeOf(g), g->name.last().symbol, [&](Decl* d)
+  {
+    noReturn = noReturn || (d && d != g && d->kind == NodeKind::FunctionDecl && (d->attributes & ATTR_NoReturn) &&
+                            impl.sameFunction(g, static_cast<FunctionDecl*>(d)));
+  });
+  return noReturn;
 }
 
 auto GlobalScope::Impl::Walker::statementBreaks(Stmt* s) -> bool
@@ -2044,6 +2046,22 @@ auto GlobalScope::Impl::Walker::checkTestDeclaration(FunctionDecl* f) -> void
       compare(e.decl);
   else
     compare(look.decl);
+}
+
+// Until 2026-12-01 such a specialisation was a function of its own, which a call of the name with any arguments ran:
+// beside `template<> i32 times<3>(i32)` and `template<> i32 times<4>(i32)` and no template, `times<4>(10)` was 30,
+// silently; the converter had dropped Unreal's declared-only `template<ENameCase S> FNameHash HashName(FNameStringView);`.
+// Only an unqualified name of a function's own (a member's is the class's to find, isMemberSpecialization).
+auto GlobalScope::Impl::Walker::checkSpecializesTemplate(FunctionDecl* f) -> void
+{
+  if (!Impl::isFunctionSpecialization(f) || !f->body || activeSubst || probing || !file || file->isImported || f->name.parts.size() != 1 ||
+      f->name.last().special != 0 || f->name.last().symbol == UINT32_MAX || (f->parent && f->parent->kind == NodeKind::ClassDecl) ||
+      inGenericTemplate() || impl.specializedTemplateOf(f))
+    return;
+  std::string name(symbols.name(f->name.last().symbol));
+  impl.reportCheckerError(file, f->token, "an explicit specialization of " + name + " (`template<>`), but no function template " + name +
+                                              " of its scope has its type: declare the template it specializes (a declaration without a body is one), "
+                                              "or drop `template<>` for a function of its own");
 }
 
 auto GlobalScope::Impl::Walker::checkDefinedOnce(FunctionDecl* f) -> void
@@ -8241,6 +8259,40 @@ auto GlobalScope::Impl::Walker::ownsNodes() const -> bool
   return true;
 }
 
+// The parser read `sizeof(view[0])` as the array type `view[0]` and as the expression (ArrayType::asIndex); convertType
+// takes a variable's name under subscripts as the variable's element, through arrays and pointers only. A class's
+// operator[] needs the expression, which C++ reads there: Unreal's `sizeof(VersionText[0])` of an FAnsiStringView was
+// "codegen does not support this sizeof yet". Only in nodes this walk owns: a template's own keep both readings, and each
+// instance's walk chooses for its copy.
+auto GlobalScope::Impl::Walker::subscriptsThroughOperator(Type* t) -> Expr*
+{
+  auto* array = t && t->kind == NodeKind::ArrayType ? static_cast<ArrayType*>(t) : nullptr;
+  if (!array || !array->asIndex || !ownsNodes())
+    return nullptr;
+  size_t levels = 0;
+  Type* inner = t;
+  for (; inner && inner->kind == NodeKind::ArrayType; inner = static_cast<ArrayType*>(inner)->element)
+    ++levels;
+  auto* named = inner && inner->kind == NodeKind::NamedType ? static_cast<NamedType*>(inner) : nullptr;
+  if (!named || !named->sizeofOperand)
+    return nullptr;
+  Lookup l = impl.lookupTypeName(named, scope, &locals, 0, activeSubst, elementPacks, elementIndex);
+  Decl* d = l.ambiguousWith ? nullptr : l.decl;
+  if (!d || d->when || !((d->kind == NodeKind::ParamDecl && !static_cast<ParamDecl*>(d)->isPack) || (d->kind == NodeKind::VariableDecl && !(d->flags & DF_Typedef))))
+    return nullptr;
+  const Ty* element = impl.declaredTypeOf(d, activeSubst, 0);
+  for (size_t k = 0; k < levels && element && element->isKnown() && !types.isDependent(element); ++k)
+  {
+    element = types.unqualified(types.stripRef(element));
+    if (element->kind == TyKind::Class)
+      return array->asIndex;
+    if (element->kind != TyKind::Array && element->kind != TyKind::Pointer)
+      return nullptr;
+    element = element->inner;
+  }
+  return nullptr;
+}
+
 auto GlobalScope::Impl::Walker::markTextCapture(LambdaExpr* l, size_t mark) -> void
 {
   if (!impl.textDecl() || !l->closure)
@@ -13581,6 +13633,7 @@ auto GlobalScope::Impl::Walker::walkDecl(Decl* d) -> void
       walkExpr(f->requiresClause);
       walkExpr(f->condition);
       checkDefinedOnce(f);
+      checkSpecializesTemplate(f);
       checkTestDeclaration(f);
       checkRefQualifierMix(f);
       checkTextSignature(f);
@@ -15327,6 +15380,11 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
     {
       auto* z = static_cast<SizeofExpr*>(e);
       PatternScope pattern(*this, z->isPack); // (`sizeof...(args)` counts the pack)
+      if (Expr* subscripts = z->isPack ? nullptr : subscriptsThroughOperator(z->type))
+      {
+        z->operand = subscripts; // `sizeof(VersionText[0])` of an FAnsiStringView: the expression it is
+        z->type = nullptr;
+      }
       walkType(z->type);
       walkExpr(z->operand);
       // `sizeof(s->items)` of a flexible array member (or of `extern int table[];`): an array
