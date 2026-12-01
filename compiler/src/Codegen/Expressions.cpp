@@ -2509,14 +2509,25 @@ auto codegen::Emitter::unary(UnaryExpr* u) -> Value
         Expr* operand = u->operand;
         if (!u->postfix)
           return callChosenOperator(u, chosen, false, Span<Expr*>{&operand, 1});
-        // `operator++(Direction&, int)`: the operand's address, and 0.
-        const Ty* ft = declType(chosen);
-        if (!ft || ft->kind != TyKind::Function || ft->args.size() != 2 || ft->args[0]->kind != TyKind::LRef || !chosen->templateParams.empty())
-          unsupported(u, "a postfix " + std::string(punctuatorSpelling(op)) + " whose operator function " + qualifiedName(chosen) +
-                           " takes no reference to the operand and an int");
-        TemplateArgs none;
-        std::string fname = useFunction(chosen, none, nullptr, u);
-        Signature s = signatureOf(chosen);
+        // `operator++(Direction&, int)`: the operand's address, and 0. A class template's hidden friend, as OpenTTD's
+        // StrongType::Integer::mixin<TType, TBaseType> has `friend TType operator++(TType& lhs, int)`, under the instance
+        // the operands name, as callChosenOperator has the prefix one (until 2026-12-01 under none: an error that the
+        // function was emitted without its class's arguments).
+        const Ty* classTy = friendClass(chosen, {argumentType(u->operand, u->operand->ty, types), types.intType(32)}, u);
+        TemplateArgs fnArgs = classTy ? global.classArgsOf(classTy) : TemplateArgs{};
+        const Ty* ft;
+        Signature s;
+        std::string intType;
+        {
+          ArgsScope scope(*this, &fnArgs);
+          ft = declType(chosen);
+          if (!ft || ft->kind != TyKind::Function || ft->args.size() != 2 || ft->args[0]->kind != TyKind::LRef || !chosen->templateParams.empty())
+            unsupported(u, "a postfix " + std::string(punctuatorSpelling(op)) + " whose operator function " + qualifiedName(chosen) +
+                             " takes no reference to the operand and an int");
+          s = signatureOf(chosen);
+          intType = llType(ft->args[1], u);
+        }
+        std::string fname = useFunction(chosen, fnArgs, classTy, u);
         const Ty* ret = ft->inner;
         std::string argText, resultAddr;
         if (s.hasSret)
@@ -2524,8 +2535,8 @@ auto codegen::Emitter::unary(UnaryExpr* u) -> Value
           resultAddr = newObjectSlot(ret, u);
           argText = "ptr " + resultAddr + ", ";
         }
-        argText += "ptr " + lvalue(u->operand) + ", " + llType(ft->args[1], u) + " 0";
-        bool mayThrow = callMayThrow(chosen, none, false);
+        argText += "ptr " + lvalue(u->operand) + ", " + intType + " 0";
+        bool mayThrow = callMayThrow(chosen, fnArgs, false);
         if (s.returnType == "void")
         {
           emitCall("", s.returnType + " " + fname + "(" + argText + ")", mayThrow);
