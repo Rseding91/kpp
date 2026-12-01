@@ -1410,6 +1410,95 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
         fileAliasRenames[&in][name] = name + "Of" + stem;
       }
   }
+  // Headers' global aliases of one name for different types, which no file sees two of (OpenTTD's linkgraph_base.h
+  // `typedef LinkGraph::BaseNode Node;` for the game's files and linkgraphjob_base.h's `typedef
+  // LinkGraphJob::NodeAnnotation Node;` for the link graph's jobs): C++ compiles each in the files that include it,
+  // where kpp's top-level names are the program's. Each gets its header's name after it, in the header and in the
+  // files that include it, directly or through other headers, but one that declares the name too (linkgraph_sl.cpp's
+  // own `typedef LinkGraph::BaseNode Node;`, the rule above's). A name a file sees in two of the headers, as C++
+  // allows for one type, or two headers of one file name declare, stays; a header the build never reaches (Unreal's
+  // other platforms' `typedef FLinuxPlatformProcess FPlatformProcess;`) is left out and declares nothing.
+  {
+    std::map<std::string, std::vector<std::pair<size_t, std::string>>> declared; // the headers' (input, type) per name
+    for (size_t k = 0; k < inputs.size(); ++k)
+    {
+      const ConvertInput& in = inputs[k];
+      std::string ext = in.path.extension().string();
+      if (!in.parsed || in.parsed->isImported || in.c || !reached[k])
+        continue;
+      for (Decl* d : in.parsed->decls)
+      {
+        std::string name;
+        const Type* type = nullptr;
+        if (d->kind == NodeKind::UsingAliasDecl)
+        {
+          name = symbols.name(static_cast<UsingAliasDecl*>(d)->name);
+          type = static_cast<UsingAliasDecl*>(d)->type;
+        }
+        else if (d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef) && static_cast<VariableDecl*>(d)->name.parts.size() == 1)
+        {
+          name = symbols.name(static_cast<VariableDecl*>(d)->name.parts[0].symbol);
+          type = static_cast<VariableDecl*>(d)->type;
+        }
+        else
+          continue;
+        if (ext == ".h" || ext == ".hpp" || ext == ".hh")
+          declared[name].push_back({k, writtenType(type, symbols)});
+      }
+    }
+    auto stemOf = [&](size_t k)
+    {
+      std::string stem;
+      for (char c : inputs[k].path.stem().string())
+        if (isIdentChar(c))
+          stem += c;
+      return stem;
+    };
+    std::vector<std::vector<size_t>> includers; // includers[h]: the inputs that include h (built for the first name)
+    for (const auto& [name, headers] : declared)
+    {
+      std::set<std::string> types, stems;
+      for (const auto& [header, type] : headers)
+      {
+        types.insert(type);
+        stems.insert(stemOf(header));
+      }
+      if (types.size() < 2 || stems.size() < headers.size())
+        continue;
+      if (includers.empty())
+      {
+        includers.resize(inputs.size());
+        for (size_t k = 0; k < inputs.size(); ++k)
+          for (size_t h : includedInputs[k])
+            includers[h].push_back(k);
+      }
+      // the files each header reaches: itself and its includers', directly or not
+      std::vector<std::vector<size_t>> seeing;
+      std::vector<int> seen(inputs.size(), 0);
+      bool twice = false;
+      for (const auto& [header, type] : headers)
+      {
+        std::vector<size_t> files = {header};
+        std::vector<bool> listed(inputs.size(), false);
+        listed[header] = true;
+        for (size_t at = 0; at < files.size(); ++at)
+          for (size_t k : includers[files[at]])
+            if (!listed[k])
+            {
+              listed[k] = true;
+              files.push_back(k);
+            }
+        for (size_t k : files)
+          twice = twice || ++seen[k] > 1;
+        seeing.push_back(std::move(files));
+      }
+      if (twice)
+        continue;
+      for (size_t i = 0; i < headers.size(); ++i)
+        for (size_t k : seeing[i])
+          fileAliasRenames[&inputs[k]].emplace(name, name + "Of" + stemOf(headers[i].first));
+    }
+  }
   // The converted files' class definitions and aliases by their own name (FileConverter::classesByName).
   std::map<std::string, std::vector<Decl*>> classesByName;
   {
