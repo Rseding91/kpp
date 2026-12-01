@@ -579,12 +579,15 @@ auto GlobalScope::Impl::qualifierSubst(const QualifiedName& name, const TypeCont
       return substFor(sub); // `E::values` with E = Flag<A>::Enum
     return s;
   }
-  // (A `typedef Vector<Result> ResultList;` as the qualifier too, as a `using` alias.)
+  // (A `typedef Vector<Result> ResultList;` as the qualifier too, as a `using` alias, and a using-declaration of a type,
+  // `using Super::AllocatorType;`, as the type it names: until 2026-12-01 none, so that `AllocatorType::RequireRangeCheck`
+  // of `enum { RequireRangeCheck = N > 4 };` in a class template's instance was no constant.)
+  bool usingName = l.decl->kind == NodeKind::UsingNameDecl && !static_cast<UsingNameDecl*>(l.decl)->isEnum;
   if (l.decl->kind != NodeKind::ClassDecl && l.decl->kind != NodeKind::UsingAliasDecl && l.decl->kind != NodeKind::EnumDecl &&
-      !(l.decl->kind == NodeKind::VariableDecl && (l.decl->flags & DF_Typedef)))
+      !(l.decl->kind == NodeKind::VariableDecl && (l.decl->flags & DF_Typedef)) && !usingName)
     return s;
   const Ty* qualifier = nullptr;
-  if ((prefix.parts.size() > 1 && !typeTraitPart(prefix, ctx.scope, ctx.locals, depth + 1)) || l.found == Found::Member) // (`std::Conditional<...>::Type`: the class, not the trait's choice)
+  if ((prefix.parts.size() > 1 && !typeTraitPart(prefix, ctx.scope, ctx.locals, depth + 1)) || l.found == Found::Member || usingName) // (`std::Conditional<...>::Type`: the class, not the trait's choice)
   {
     // `PrototypeType::IDType::IndexType`: the qualifier converted as the type it names, so that
     // an alias it ends in has the arguments of the base declaring it (ID<EntityPrototype, uint16>);
