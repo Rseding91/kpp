@@ -845,13 +845,15 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   std::map<size_t, MacroMap> includerContexts;
   std::vector<std::vector<size_t>> includersOf; // (by the header, once)
   // A C++ header that several files include, or a header includes, is compiled in every source file reaching it, with the
-  // function-like macros in force where that file includes it first, and it may call some that it neither defines nor
-  // includes (OpenTTD's Squirrel: sqclosure.h, which eight .cpp files include after sqvm.h, calls sqvm.h's _ss;
-  // sqobject.h, which sqpcheader.h includes after squirrel.h, calls its ISREFCOUNTED). Converted once, the header gets
-  // those that hold in every such file and that no file can give another meaning: a macro the header calls (or the text
-  // of one it gets calls), defined once in the program's configured text and never #undefined, by a file that every
-  // source file reaching the header has read to its end before including the header first. (What a file defines before
-  // its line including the header is not looked at: includerContext reads a source file's own for its one header.)
+  // macros in force where that file includes it first, and it may use some that it neither defines nor includes
+  // (OpenTTD's Squirrel: sqclosure.h, which eight .cpp files include after sqvm.h, calls sqvm.h's _ss; sqobject.h, which
+  // sqpcheader.h includes after squirrel.h, calls its ISREFCOUNTED; pool_type.hpp writes stdafx.h's EMPTY_BASES, nothing
+  // on this platform, between `struct` and PoolID). Converted once, the header gets those that hold in every such file
+  // and that no file can give another meaning: a macro the header names, a function-like one called (or the text of one
+  // it gets names), defined once in the program's configured text and never #undefined, by a file that every source file
+  // reaching the header has read to its end before including the header first; an object-like one where the converter
+  // writes it out at its uses (a constant made of one is a name every file sees). (What a file defines before its line
+  // including the header is not looked at: includerContext reads a source file's own for its one header.)
   std::vector<std::vector<std::pair<std::string, size_t>>> commonCalled; // (by the header: the macro and its one definer)
   std::vector<std::vector<char>> commonHeld; // (and whether each source file reaching it had read the definer: empty if none)
   bool commonRead = false;
@@ -909,11 +911,20 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
       return headerMacros.count(name) || std::any_of(includedHeaderMacros.begin(), includedHeaderMacros.end(),
                                                      [&](const auto& d) { return d.second.count(name) != 0; });
     };
+    // (nor one the converter rewrites, nor one of the macro headers' strings and names, which every file gets too)
     std::set<std::string, std::less<>> candidates;
-    for (const std::string& name : functionLike)
-      if (definitions[name] == 1 && !undefined.count(name) && !givenEverywhere(name))
+    for (const auto& [name, count] : definitions)
+      if (count == 1 && !undefined.count(name) && !givenEverywhere(name) && !knownMacros.count(name) && !headerObjects.count(name))
         candidates.insert(name);
-    auto called = [&](std::string_view t, std::set<std::string>& out)
+    // (an object-like macro's text where the converter writes it out at its uses: a string, a name, text it splices)
+    auto writtenOutText = [&](const std::string& name) -> const std::string*
+    {
+      size_t file = definer.at(name);
+      macrosOf(file);
+      auto o = ownObjects[file].find(name);
+      return o == ownObjects[file].end() ? nullptr : &o->second;
+    };
+    auto named = [&](std::string_view t, std::set<std::string>& out)
     {
       for (size_t i = 0; i < t.size();)
       {
@@ -926,8 +937,8 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
           continue;
         }
         size_t after = t.find_first_not_of(" \t", e);
-        if (!isdigit((unsigned char)t[i]) && after != std::string_view::npos && t[after] == '(')
-          if (auto c = candidates.find(t.substr(i, e - i)); c != candidates.end())
+        if (auto c = isdigit((unsigned char)t[i]) ? candidates.end() : candidates.find(t.substr(i, e - i)); c != candidates.end())
+          if (functionLike.count(*c) ? after != std::string_view::npos && t[after] == '(' : writtenOutText(*c) != nullptr)
             out.insert(*c);
         i = e;
       }
@@ -938,15 +949,17 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
       if (inputs[h].c || isSource(h))
         continue;
       std::set<std::string> names;
-      called(textOf(h), names);
+      named(textOf(h), names);
       for (std::vector<std::string> work(names.begin(), names.end()); !work.empty();)
       {
         std::string name = work.back();
         work.pop_back();
         const MacroMap& macros = macrosOf(definer[name]);
         std::set<std::string> inner;
-        if (auto m = macros.find(name); m != macros.end())
-          called(m->second.second, inner);
+        if (!functionLike.count(name))
+          named(*writtenOutText(name), inner);
+        else if (auto m = macros.find(name); m != macros.end())
+          named(m->second.second, inner);
         for (const std::string& n : inner)
           if (names.insert(n).second)
             work.push_back(n);
@@ -986,14 +999,12 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
         visit(k);
       }
   };
-  auto includerContext = [&](size_t h) -> const MacroMap*
+  // Whether h is a C++ header that is not one source file's own: several files include it, or a header does.
+  auto sharedHeader = [&](size_t h)
   {
-    if (auto known = includerContexts.find(h); known != includerContexts.end())
-      return known->second.empty() ? nullptr : &known->second;
-    MacroMap& context = includerContexts[h];
     std::string extension = inputs[h].path.extension().string();
     if (inputs[h].c || extension == ".cpp" || extension == ".cc" || extension == ".cxx")
-      return nullptr;
+      return false;
     if (includersOf.empty())
     {
       includersOf.resize(inputs.size());
@@ -1003,17 +1014,36 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     }
     size_t includer = includersOf[h].size() == 1 ? includersOf[h][0] : SIZE_MAX;
     std::string includerExtension = includer == SIZE_MAX ? std::string() : inputs[includer].path.extension().string();
-    if (includer == SIZE_MAX || inputs[includer].c ||
-        (includerExtension != ".cpp" && includerExtension != ".cc" && includerExtension != ".cxx"))
+    return includer == SIZE_MAX || inputs[includer].c ||
+           (includerExtension != ".cpp" && includerExtension != ".cc" && includerExtension != ".cxx");
+  };
+  // The macros a shared header gets (readCommonMacros), each with the file that defines it.
+  auto commonMacrosOf = [&](size_t h)
+  {
+    if (!commonRead)
+      readCommonMacros();
+    std::vector<std::pair<std::string, size_t>> held;
+    for (size_t n = 0; n < commonHeld[h].size(); ++n)
+      if (commonHeld[h][n])
+        held.push_back(commonCalled[h][n]);
+    return held;
+  };
+  auto includerContext = [&](size_t h) -> const MacroMap*
+  {
+    if (auto known = includerContexts.find(h); known != includerContexts.end())
+      return known->second.empty() ? nullptr : &known->second;
+    MacroMap& context = includerContexts[h];
+    std::string extension = inputs[h].path.extension().string();
+    if (inputs[h].c || extension == ".cpp" || extension == ".cc" || extension == ".cxx")
+      return nullptr;
+    if (sharedHeader(h))
     {
-      if (!commonRead)
-        readCommonMacros();
-      for (size_t n = 0; n < commonHeld[h].size(); ++n)
-        if (const auto& [name, file] = commonCalled[h][n]; commonHeld[h][n])
-          if (auto m = macrosOf(file).find(name); m != macrosOf(file).end())
-            context.emplace(name, m->second);
+      for (const auto& [name, file] : commonMacrosOf(h))
+        if (auto m = macrosOf(file).find(name); m != macrosOf(file).end())
+          context.emplace(name, m->second);
       return context.empty() ? nullptr : &context;
     }
+    size_t includer = includersOf[h][0];
     // its own, then the headers' it includes before the header, depth first, each once (the first to define a name gives it)
     context = readHeaderMacros({inputs[includer].path}, configuration, nullptr, nullptr, nullptr, &functionMacroNames, nullptr, nullptr, nullptr,
                                &inputs[h].path);
@@ -1522,6 +1552,11 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
       if (const MacroMap* context = includerContext(ip->second))
         fc.includedMacros.push_back(context);
       fc.objectMacros = visibleObjectMacros(ip->second);
+      // (and the object-like ones a shared header gets: pool_type.hpp's EMPTY_BASES, readCommonMacros)
+      if (!in.c && sharedHeader(ip->second))
+        for (const auto& [name, file] : commonMacrosOf(ip->second))
+          if (auto o = ownObjects[file].find(name); o != ownObjects[file].end())
+            fc.objectMacros.emplace(name, o->second);
       if (!in.c)
         fc.valueMacros = visibleValueMacros(ip->second);
       // The converter's own rewrite of a name stands over a header's definition of it, which may
