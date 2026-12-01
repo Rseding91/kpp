@@ -46,10 +46,15 @@
 
     // Whether d declares a function through a function type's alias (`typedef void AesFunc(const uint8* Key);`
     // then `static AesFunc AesEncryptSW;`, which C++ reads as a function's declaration, not a variable's)
-    // that one of decls defines with a body.
+    // that one of decls defines with a body, or, for a declaration with external linkage, that any converted file
+    // defines (definedFunctions: OpenTTD's airport_cmd.h declares `CommandCallback CcBuildAirport;`, airport_gui.cpp
+    // defines it). C++ declares no variable of a function's name in the function's scope, so beside the function's
+    // definition in decls the declaration is the function's also through a type the converter does not see through
+    // (vehicle_gui.cpp's `static BaseVehicleListWindow::VehicleIndividualSortFunction VehicleNumberSorter;`: an alias of
+    // a class template's member alias, GUIList's SortFunction, which is a std::conditional_t of two function types).
     bool functionDeclaredByType(Decl* d, Span<Decl*> decls)
     {
-      if (d->kind != NodeKind::VariableDecl || (d->flags & DF_Typedef))
+      if (d->kind != NodeKind::VariableDecl || (d->flags & (DF_Typedef | DF_ExternC)))
         return false;
       auto* v = static_cast<VariableDecl*>(d);
       if (v->init || v->name.parts.size() != 1 || v->name.last().symbol == UINT32_MAX)
@@ -58,12 +63,17 @@
       for (int depth = 0; t && t->kind == NodeKind::NamedType && depth < 8; ++depth)
       {
         Decl* alias = static_cast<NamedType*>(t)->resolved;
-        t = !alias ? nullptr
-            : alias->kind == NodeKind::UsingAliasDecl ? static_cast<UsingAliasDecl*>(alias)->type
-            : alias->kind == NodeKind::VariableDecl && (alias->flags & DF_Typedef) ? static_cast<VariableDecl*>(alias)->type
-            : nullptr;
+        if (!alias)
+          break; // (a type the converter does not see through)
+        if (alias->kind == NodeKind::UsingAliasDecl)
+          t = static_cast<UsingAliasDecl*>(alias)->type;
+        else if (alias->kind == NodeKind::VariableDecl && (alias->flags & DF_Typedef))
+          t = static_cast<VariableDecl*>(alias)->type;
+        else
+          return false; // a class, an enum, a template's parameter
       }
-      if (!t || t->kind != NodeKind::FunctionType)
+      bool functionType = t && t->kind == NodeKind::FunctionType;
+      if (!functionType && (!t || t->kind != NodeKind::NamedType))
         return false;
       for (Decl* other : decls)
         if (other->kind == NodeKind::FunctionDecl)
@@ -72,7 +82,12 @@
           if (f->body && f->name.parts.size() == 1 && f->name.last().symbol == v->name.last().symbol)
             return true;
         }
-      return false;
+      if (!functionType || (d->flags & DF_Static) || !definedFunctions)
+        return false;
+      for (Decl* p = d->parent; p; p = p->parent)
+        if (p->kind == NodeKind::NamespaceDecl && static_cast<NamespaceDecl*>(p)->name == UINT32_MAX)
+          return false; // (an anonymous namespace's: its file's own)
+      return definedFunctions->count(global.qualifiedName(d)) != 0;
     }
 
     void convertDecls(Span<Decl*> decls, bool namespaceScope, const std::string& prefix = "")
@@ -126,7 +141,7 @@
         if (namespaceScope && functionDeclaredByType(d, decls))
         {
           // `static AesFunc AesEncryptSW;` (a typedef of a function type): a function's forward declaration,
-          // defined further on (AES.cpp), which goes as one written with its parameters does
+          // defined further on (AES.cpp) or in another file, which goes as one written with its parameters does
           removeDecl(d);
           counts.add("forward declarations removed");
           continue;

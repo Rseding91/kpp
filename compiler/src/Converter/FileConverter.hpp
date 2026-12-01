@@ -1680,6 +1680,9 @@
     // is undefined), and its uses are the program's function.
     const std::set<std::string>* declaredFunctionNames = nullptr;
     bool declaresFunction(const std::string& name) const { return declaredFunctionNames && declaredFunctionNames->count(name); }
+    // The functions the converted files define at a named namespace's scope with external linkage, by their qualified
+    // name (convertToKpp), for a declaration of one through its function type's alias in another file (functionDeclaredByType).
+    const std::set<std::string>* definedFunctions = nullptr;
     // The names the converted files declare variable templates by (parenthesizeVariableTemplatesBeforeOperators).
     const std::set<std::string>* variableTemplateNames = nullptr;
     // The converted files' classes and aliases by their own name (convertToKpp), for the fixture of a

@@ -490,6 +490,23 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   for (const ConvertInput& input : inputs)
     if (input.parsed)
       collectFunctionNames(collectFunctionNames, input.parsed->decls);
+  // The functions the converted files define at a named namespace's scope with external linkage, by their qualified name
+  // (FileConverter::definedFunctions): a declaration of one through its function type's alias, in any file, is its forward
+  // declaration (FileConverter::functionDeclaredByType; OpenTTD's airport_cmd.h, `CommandCallback CcBuildAirport;`).
+  std::set<std::string> definedFunctions;
+  auto collectDefinedFunctions = [&](auto& self, Span<Decl*> decls) -> void
+  {
+    for (Decl* d : decls)
+      if (auto* n = static_cast<NamespaceDecl*>(d); d->kind == NodeKind::NamespaceDecl && n->name != UINT32_MAX)
+        self(self, n->decls);
+      else if (auto* f = static_cast<FunctionDecl*>(d);
+               d->kind == NodeKind::FunctionDecl && f->body && f->templateParams.empty() && f->name.parts.size() == 1 &&
+               f->name.last().symbol != UINT32_MAX && f->name.last().special == 0 && !(d->flags & (DF_Static | DF_ExternC)))
+        definedFunctions.insert(global.qualifiedName(f));
+  };
+  for (const ConvertInput& input : inputs)
+    if (input.parsed && !input.c)
+      collectDefinedFunctions(collectDefinedFunctions, input.parsed->decls);
   // C++: the functions a source file defines at the global namespace's scope beside one of the same name that it keeps
   // to itself (FileConverter::privateOverloads). That one, a `static` function there or one of an anonymous namespace
   // there, is written `private`, which hides a global name of its spelling in its file (design.md 15), where C++
@@ -1511,6 +1528,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     fc.leftOutFiles = &leftOutFiles;
     fc.functionMacroNames = &functionMacroNames;
     fc.declaredFunctionNames = &declaredFunctionNames;
+    fc.definedFunctions = &definedFunctions;
     fc.variableTemplateNames = &variableTemplateNames;
     fc.fmtFormatFunctions = &fmtFormatFunctions;
     fc.fmtFormatFunctionNames = &fmtFormatFunctionNames;
