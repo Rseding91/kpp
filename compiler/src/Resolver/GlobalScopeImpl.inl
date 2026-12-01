@@ -364,6 +364,15 @@
     shard.map.emplace(DraftKey{scope, symbol}, c);
   }
 
+  // The class getOrCreateTag made for a namespace and name already, if any.
+  ClassDecl* madeTag(Scope* scope, uint32_t symbol)
+  {
+    DraftShard& shard = tagShards[symbol % draftShardCount];
+    std::lock_guard lock(shard.mutex);
+    auto it = shard.map.find(DraftKey{scope, symbol});
+    return it == shard.map.end() ? nullptr : it->second;
+  }
+
   ClassDecl* getOrCreateDraft(Scope* scope, uint32_t symbol)
   {
     DraftKey key{scope, symbol};
