@@ -1480,6 +1480,24 @@ auto GlobalScope::Impl::packNamedIn(Node* n, const Subst& s, int depth) -> Decl*
           return d;
       return nullptr;
     }
+    // `{ {I, I}... }`, `Two{I, I}...` (a braced functional cast's one argument is its brace list), `values[I]...`: the
+    // packs the braces' elements and a subscript name. Until 2026-12-01 none, so such an expansion was no constant, with no
+    // reason given (OpenTTD's network command dispatch table), and an array it initialized had no length.
+    case NodeKind::BraceInitExpr:
+      for (Expr* a : static_cast<BraceInitExpr*>(n)->args)
+        if (Decl* d = first({a}))
+          return d;
+      return nullptr;
+    case NodeKind::IndexExpr:
+    {
+      auto* i = static_cast<IndexExpr*>(n);
+      if (Decl* d = first({i->base}))
+        return d;
+      for (Expr* a : i->args)
+        if (Decl* d = first({a}))
+          return d;
+      return nullptr;
+    }
     default:
       return nullptr;
   }
@@ -4982,7 +5000,10 @@ auto GlobalScope::Impl::constArrayInit(const Ty* t, Span<Expr*> values, const Ty
     std::vector<ConstValue> elements;
     for (size_t i = 0; i < count; ++i)
     {
-      std::optional<ConstValue> e = i < given.size() ? constConverted(given[i], array->inner) : constEmpty(types.unqualified(array->inner), true, depth + 1);
+      // (an element of `{ {I, I}... }` is a brace list its element's type takes: until 2026-12-01 no constant)
+      std::optional<ConstValue> e = i >= given.size()             ? constEmpty(types.unqualified(array->inner), true, depth + 1)
+                                    : constIsBraceList(given[i]) ? constFromBraceList(given[i], array->inner, depth + 1)
+                                                                 : constConverted(given[i], array->inner);
       if (!e)
         return std::nullopt;
       elements.push_back(*e);
