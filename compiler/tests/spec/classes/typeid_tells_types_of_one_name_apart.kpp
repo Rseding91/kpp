@@ -1,5 +1,5 @@
 // spec: typeid of two types that are no classes and are written alike, of classes or enums of one name in two namespaces (`a::Foo*` and `b::Foo*`, `a::Mode` and `b::Mode`, pointers to instances and functions of them), are two types ([expr.typeid]), as two such classes are (classes/typeid_tells_classes_of_one_name_apart); clang and g++ print the same
-// pending: kpp's TypeInfo tells classes apart by their descriptor and every other type by its name alone, which names neither namespace (`Foo*`, `Mode`), so each pair compares equal, silently; found writing std::Any (the OpenTTD thread, 2026-12-01), whose anyCast tells its types apart by an address of its own instead
+// found writing std::Any (the OpenTTD thread, 2026-12-01): each pair compared equal, silently; kpp's TypeInfo told classes apart by their descriptor and any other type by its name, the short one (`Foo*`, `Mode`), without its namespace: now such a type has a constant of its own, named and filled with the type as the IR names it
 extern "C" int printf(const char* format, ...);
 namespace a { struct Foo { int x = 1; }; enum class Mode { On, Off }; }
 namespace b { struct Foo { int x = 2; }; enum class Mode { On, Off }; }
