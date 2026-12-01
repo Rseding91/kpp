@@ -364,6 +364,15 @@
     shard.map.emplace(DraftKey{scope, symbol}, c);
   }
 
+  // The class getOrCreateTag made for a namespace and name already, if any.
+  ClassDecl* madeTag(Scope* scope, uint32_t symbol)
+  {
+    DraftShard& shard = tagShards[symbol % draftShardCount];
+    std::lock_guard lock(shard.mutex);
+    auto it = shard.map.find(DraftKey{scope, symbol});
+    return it == shard.map.end() ? nullptr : it->second;
+  }
+
   ClassDecl* getOrCreateDraft(Scope* scope, uint32_t symbol)
   {
     DraftKey key{scope, symbol};
@@ -1105,6 +1114,16 @@
     const Ty* type;
   };
   std::vector<BuiltinName> builtinNames; // uint32_t, size_t... which come from headers outside the corpus.
+  // kpp's number types' names (design.md 13), built in as C++'s int is: a lookup from kpp code finds no declaration
+  // of one (lookupUnqualified), so the name is kpp's type there, and only a data member, member function or enumerator
+  // may take one (Walker::checkNotNumberName).
+  std::vector<uint32_t> kppNumberSymbols;
+  uint32_t kppNumberSymbolMin = UINT32_MAX, kppNumberSymbolMax = 0;
+  bool isKppNumberName(uint32_t symbol) const
+  {
+    return symbol >= kppNumberSymbolMin && symbol <= kppNumberSymbolMax &&
+           std::find(kppNumberSymbols.begin(), kppNumberSymbols.end(), symbol) != kppNumberSymbols.end();
+  }
 
   explicit Impl(SymbolTable& symbols) : symbols(symbols)
   {
@@ -1150,6 +1169,13 @@
     add("usize", types.sizeType());
     add("f32", types.floatType(32));
     add("f64", types.floatType(64));
+    for (const char* name : {"i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "usize", "f32", "f64"})
+    {
+      uint32_t symbol = symbols.intern(name);
+      kppNumberSymbols.push_back(symbol);
+      kppNumberSymbolMin = std::min(kppNumberSymbolMin, symbol);
+      kppNumberSymbolMax = std::max(kppNumberSymbolMax, symbol);
+    }
     add("int16_t", types.intType(16));
     add("int32_t", types.intType(32));
     add("int64_t", types.intType(64));

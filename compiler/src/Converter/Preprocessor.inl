@@ -415,6 +415,38 @@
     // d3d11.h's inline function, which it has only for C++ (the import's C has none).
     {"D3D11CalcSubresource", "((UINT)($1) + (UINT)($2) * (UINT)($3))"}};
 
+  // sys/select.h's fd_set macros off Windows (--convert-platform linux, freebsd), where a set is an array of bits, as
+  // glibc's bits/select.h and FreeBSD's sys/select.h write them (`__FDS_BITS(s)[__FD_ELT(d)] |= __FD_MASK(d)`, by
+  // __fd_mask, which both declare; FD_ZERO a set of none): the tables above have Windows', a count and an array of
+  // sockets (winsock2.h's, `kppFdSet((SOCKET)(fd), set)`), which OpenTTD's POSIX network code took on Linux (24 errors:
+  // its SOCKET is Windows' alone, and Linux's fd_set has no fd_count).
+  const std::map<std::string, std::string> posixArgumentMacros = {
+    {"FD_ZERO", "(*(fd_set*)($1) = fd_set{})"},
+    {"FD_SET", "((void)(((__fd_mask*)($2))[($1) / (8 * (i32)sizeof(__fd_mask))] |= (__fd_mask)1 << (($1) % (8 * (i32)sizeof(__fd_mask)))))"},
+    {"FD_CLR", "((void)(((__fd_mask*)($2))[($1) / (8 * (i32)sizeof(__fd_mask))] &= ~((__fd_mask)1 << (($1) % (8 * (i32)sizeof(__fd_mask))))))"},
+    {"FD_ISSET",
+     "((((__fd_mask*)($2))[($1) / (8 * (i32)sizeof(__fd_mask))] & ((__fd_mask)1 << (($1) % (8 * (i32)sizeof(__fd_mask))))) != 0)"}};
+
+  // The argument macro of this name for the platform converted for (convertPlatform), or null: off Windows
+  // posixArgumentMacros' before the tables' own.
+  const std::string* argumentMacroFor(const std::string& name)
+  {
+    if (convertPlatform != "windows")
+      if (auto p = posixArgumentMacros.find(name); p != posixArgumentMacros.end())
+        return &p->second;
+    auto a = argumentMacros.find(name);
+    return a == argumentMacros.end() ? nullptr : &a->second;
+  }
+
+  // A known function-like macro's replacement for that platform, or null (off Windows FD_ZERO is posixArgumentMacros').
+  const std::string* knownFunctionMacroFor(const std::string& name)
+  {
+    if (convertPlatform != "windows" && posixArgumentMacros.count(name))
+      return nullptr;
+    auto k = knownFunctionMacros.find(name);
+    return k == knownFunctionMacros.end() ? nullptr : &k->second;
+  }
+
   // Header macros the conversion defines its own way, wherever a header defines them. UnitTest++'s
   // CHECK_INTERNAL, which every check macro (CHECK, CHECK_EQUAL, ...) expands to, wrote a try and three
   // catches out at each check; its replacement is one call of UnitTest::checkInternal
@@ -684,7 +716,7 @@
     {"in_place_index", "std::inPlaceIndex"}, {"in_place_type_t", "std::InPlaceType"},
     {"variant_alternative_t", "std::VariantAlternative"}, {"variant_size_v", "std::variantSize"},
     // tuple helpers
-    {"forward_as_tuple", "std::forwardAsTuple"}, {"tuple_size_v", "std::tupleSize"}, {"tuple_size", "std::TupleSize"}, {"tuple_element", "std::TupleElement"},
+    {"forward_as_tuple", "std::forwardAsTuple"}, {"tuple_size_v", "std::tupleSize"}, {"tuple_size", "std::TupleSize"}, {"tuple_element", "std::TupleElement"}, {"tuple_element_t", "std::TupleElementType"},
     {"piecewise_construct", "std::piecewiseConstruct"},
     // iterator tags
     {"input_iterator_tag", "std::InputIteratorTag"},
@@ -692,6 +724,11 @@
     {"bidirectional_iterator_tag", "std::BidirectionalIteratorTag"},
     {"random_access_iterator_tag", "std::RandomAccessIteratorTag"},
     {"output_iterator_tag", "std::OutputIteratorTag"},
+    {"default_sentinel_t", "std::DefaultSentinel"}, {"default_sentinel", "std::defaultSentinel"},
+    // heaps, arrays, sequences
+    {"make_heap", "std::makeHeap"}, {"push_heap", "std::pushHeap"}, {"pop_heap", "std::popHeap"}, {"sort_heap", "std::sortHeap"},
+    {"is_heap", "std::isHeap"}, {"is_heap_until", "std::isHeapUntil"}, {"to_array", "std::toArray"}, {"erase", "std::erase"},
+    {"not_equal_to", "std::NotEqualTo"}, {"integer_sequence", "std::IntegerSequence"}, {"make_integer_sequence", "std::MakeIntegerSequence"},
     // misc
     {"greater", "std::Greater"}, {"greater_equal", "std::GreaterEqual"},
     {"as_const", "std::asConst"}, {"to_address", "std::toAddress"},
@@ -713,6 +750,8 @@
     {"uniform_int_distribution", "std::UniformIntDistribution"},
     // concepts
     {"convertible_to", "std::ConvertibleTo"}, {"equality_comparable", "std::EqualityComparable"},
+    {"same_as", "std::SameAs"}, {"derived_from", "std::DerivedFrom"}, {"integral", "std::Integral"},
+    {"signed_integral", "std::SignedIntegral"}, {"unsigned_integral", "std::UnsignedIntegral"}, {"floating_point", "std::FloatingPoint"},
     // misc C++
     {"sig_atomic_t", "::sig_atomic_t"}, {"isupper", "::isupper"},
     {"ratio", "std::Ratio"}, {"nano", "std::Nano"}, {"micro", "std::Micro"}, {"milli", "std::Milli"}, {"centi", "std::Centi"}, {"deci", "std::Deci"}, {"kilo", "std::Kilo"}, {"mega", "std::Mega"},

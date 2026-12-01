@@ -629,10 +629,28 @@
       std::string text = expansion;
       while (!text.empty() && isspace((unsigned char)text.back()))
         text.pop_back();
-      // (--convert-native-tests: `test Name : Fixture`, `test Name : Fixture(Parameter)`)
-      if (classesByName && open < toks.size() && toks[open].is(P::LBrace) && text.rfind("test ", 0) == 0 && text.find(" : ") != std::string::npos)
+      // (--convert-native-tests: `test Name : Fixture`, `test Name : Fixture(Parameter)`; Catch2's
+      // TEST_CASE_METHOD `test kpp_catch_test_mark("name") : Fixture`, its fixture after the name's string)
+      size_t markEnd = 0;
+      if (text.rfind("test kpp_catch_test_mark(", 0) == 0)
       {
-        std::string fixture = text.substr(text.find(" : ") + 3);
+        int depth = 0;
+        for (; markEnd < text.size(); ++markEnd)
+        {
+          if (text[markEnd] == '"')
+          {
+            for (++markEnd; markEnd < text.size() && text[markEnd] != '"'; ++markEnd)
+              markEnd += text[markEnd] == '\\';
+          }
+          else if (text[markEnd] == '(')
+            ++depth;
+          else if (text[markEnd] == ')' && --depth == 0)
+            break;
+        }
+      }
+      if (classesByName && open < toks.size() && toks[open].is(P::LBrace) && text.rfind("test ", 0) == 0 && text.find(" : ", markEnd) != std::string::npos)
+      {
+        std::string fixture = text.substr(text.find(" : ", markEnd) + 3);
         fixture = fixture.substr(0, fixture.find('('));
         while (!fixture.empty() && isspace((unsigned char)fixture.back()))
           fixture.pop_back();
@@ -781,6 +799,19 @@
     }
     void seedHeaderMacros()
     {
+      // A file that includes Catch2's header: its macros as kpp's tests (CatchTests.inl), over a header's of
+      // their names.
+      if (!in.c && includesCatch(text))
+      {
+        catchTests = true;
+        for (const auto& [name, macro] : catchMacros())
+        {
+          LocalMacro m;
+          m.params = macro.first;
+          m.body = macro.second;
+          localMacros[name].push_back(m);
+        }
+      }
       if (headerMacros)
         for (const auto& [name, macro] : *headerMacros)
         {
@@ -804,7 +835,7 @@
           // Util/Enums.hpp's ENUM as a readable class, ...); the first header to define a name gives
           // its definition.
           static const std::set<std::string> rewrittenByName = {"ENUM", "ENUM_IMPL", "ENUM_IMPL_NOSTRING", "BITFIELD", "MAKE_OPTIONAL"};
-          if (knownMacros.count(name) || knownFunctionMacros.count(name) || argumentMacros.count(name) || rewrittenByName.count(name) ||
+          if (knownMacros.count(name) || knownFunctionMacros.count(name) || argumentMacros.count(name) || argumentMacroFor(name) || rewrittenByName.count(name) ||
               localMacros.count(name) || kppReleaseAssert(name, macro.first, macro.second))
             continue;
           LocalMacro m;
@@ -874,6 +905,10 @@
 
     void remove(uint32_t offset, uint32_t length) { edits.push_back({offset, length, ""}); }
     void insert(uint32_t offset, const std::string& s) { edits.push_back({offset, 0, s}); }
+    // An insertion before whatever a replacement at offset writes there (a macro's text written out, a rename), where
+    // insert()'s is inside the replacement and dropped: the opening of what wraps an expression, whose first token
+    // may be written otherwise (`s += DIR[0] == '.' ? ...`, `s << (".openttd"[0] == '.' ? ...)`).
+    void insertBefore(uint32_t offset, const std::string& s) { edits.push_back({offset, 0, s, true}); }
     void replace(uint32_t offset, uint32_t length, const std::string& s) { edits.push_back({offset, length, s}); }
 
     // s with __FILE__ and __LINE__ replaced by this file's name and the line of offset.
@@ -1050,8 +1085,10 @@
       removeUnparsedDefinitions();
       // (the printf rewrite's closings after its arguments: after every other edit there)
       edits.insert(edits.end(), backEdits.begin(), backEdits.end());
-      // By offset; at the same offset the longest first, so that a removal cancels the edits inside it.
-      auto byOffset = [](const Edit& a, const Edit& b) { return a.offset != b.offset ? a.offset < b.offset : a.length > b.length; };
+      // By offset; at the same offset the longest first, so that a removal cancels the edits inside it (but an
+      // insertBefore's insertion first, before the replacement there).
+      auto byOffset = [](const Edit& a, const Edit& b)
+      { return a.offset != b.offset ? a.offset < b.offset : a.before != b.before ? a.before : a.length > b.length; };
       std::stable_sort(edits.begin(), edits.end(), byOffset);
       // Local macros, now that their arguments' rewrites are known: each use becomes one replacement,
       // which cancels the edits inside it; the innermost first, as a use inside another's argument
@@ -1680,6 +1717,9 @@
     // is undefined), and its uses are the program's function.
     const std::set<std::string>* declaredFunctionNames = nullptr;
     bool declaresFunction(const std::string& name) const { return declaredFunctionNames && declaredFunctionNames->count(name); }
+    // The functions the converted files define at a named namespace's scope with external linkage, by their qualified
+    // name (convertToKpp), for a declaration of one through its function type's alias in another file (functionDeclaredByType).
+    const std::set<std::string>* definedFunctions = nullptr;
     // The names the converted files declare variable templates by (parenthesizeVariableTemplatesBeforeOperators).
     const std::set<std::string>* variableTemplateNames = nullptr;
     // The converted files' classes and aliases by their own name (convertToKpp), for the fixture of a
@@ -1808,6 +1848,7 @@
     // c-imports.kpp (writeLibraryImports), not in the file.
     std::vector<std::string> cImports;
     std::vector<std::string> todos; // "line: text"
+    bool catchTests = false; // the file includes Catch2's header: its macros are seeded (seedHeaderMacros)
     std::string_view text;
     const std::vector<Token>& toks;
   };

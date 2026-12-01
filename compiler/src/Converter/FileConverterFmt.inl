@@ -1489,3 +1489,343 @@
           fmtBreakFormat(k + 1, first, end);
       }
     }
+    // {fmt}'s formatter of a program's types (OpenTTD's core/format.hpp) is their text in kpp, an appendTo (design.md 14),
+    // which convertToKpp's pass writes after the member function the formatter's value is: a definition of a specialization
+    // of fmt::formatter whose members are aliases, a parse that is its base formatter's (`return parent::parse(ctx);`)
+    // and a format that writes one value through its base formatter (`return parent::format(t.base(), ctx);`, parent an
+    // alias of the base or the base named), which writes it as kpp's text of that value does: a number's digits, a text.
+    // subject: its first argument; conceptName: the concept its parameter subject is constrained by (`template
+    // <ConvertibleThroughBase T, typename Char>`, `requires ConvertibleThroughBase<T>`), UINT32_MAX for a class's own
+    // specialization (`fmt::formatter<Label>`); member: the member function of the formatted object the value is (`base`).
+    // enumerations: the formatter of every enumeration (`requires std::is_enum_v<E>`), whose value is a conversion of the
+    // enumeration, the number the fmt rewrite writes an enumeration's field as (fmtKindOf); member is empty.
+    struct FmtFormatter
+    {
+      const ClassDecl* specialization = nullptr;
+      const Type* subject = nullptr;
+      uint32_t conceptName = UINT32_MAX;
+      std::string member;
+      bool enumerations = false;
+    };
+    static bool fmtFormatterShape(const ClassDecl* c, const SymbolTable& symbols, FmtFormatter& out)
+    {
+      auto spelled = [&](const NamePart& part, std::string_view s) { return part.symbol != UINT32_MAX && symbols.name(part.symbol) == s; };
+      const QualifiedName& n = c->name;
+      if (!c->isDefinition || n.empty() || !n.last().hasTemplateArgs || n.last().templateArgs.empty() || n.global)
+        return false;
+      auto* space = c->parent && c->parent->kind == NodeKind::NamespaceDecl ? static_cast<const NamespaceDecl*>(c->parent) : nullptr;
+      bool inFmt = n.parts.size() == 1 && space && space->name != UINT32_MAX && symbols.name(space->name) == "fmt";
+      if (!spelled(n.last(), "formatter") || !(inFmt || (n.parts.size() == 2 && spelled(n.parts[0], "fmt") && !n.parts[0].hasTemplateArgs)))
+        return false;
+      const Node* first = n.last().templateArgs[0];
+      if (!first || first->kind != NodeKind::NamedType)
+        return false;
+      out = FmtFormatter{};
+      out.specialization = c;
+      out.subject = static_cast<const Type*>(first);
+      // the parameter the subject is, and what constrains it (a parameter no concept constrains is every type, which no
+      // class's appendTo is)
+      const QualifiedName& sn = static_cast<const NamedType*>(first)->name;
+      const TemplateParamDecl* param = nullptr;
+      for (Decl* tp : c->templateParams)
+        if (tp->kind == NodeKind::TemplateParamDecl && sn.parts.size() == 1 && !sn.parts[0].hasTemplateArgs &&
+            static_cast<TemplateParamDecl*>(tp)->name == sn.parts[0].symbol)
+          param = static_cast<const TemplateParamDecl*>(tp);
+      if (param)
+      {
+        const QualifiedName* constraint = nullptr;
+        if (param->valueType && param->valueType->kind == NodeKind::NamedType && param->isType)
+          constraint = &static_cast<const NamedType*>(param->valueType)->name;
+        else if (c->requiresClause && c->requiresClause->kind == NodeKind::NameExpr)
+          constraint = &static_cast<const NameExpr*>(c->requiresClause)->name;
+        if (!constraint || constraint->empty())
+          return false;
+        // (`requires C<T>`: C's argument is the parameter)
+        if (constraint->last().hasTemplateArgs)
+        {
+          const Span<Node*>& args = constraint->last().templateArgs;
+          if (args.size() != 1 || !args[0] || args[0]->kind != NodeKind::NamedType)
+            return false;
+          const QualifiedName& argument = static_cast<const NamedType*>(args[0])->name;
+          if (argument.parts.size() != 1 || argument.parts[0].symbol != param->name)
+            return false;
+        }
+        else if (!param->valueType)
+          return false;
+        out.enumerations = constraint->parts.size() == 2 && spelled(constraint->parts[0], "std") && spelled(constraint->parts[1], "is_enum_v");
+        if (!out.enumerations)
+        {
+          if (constraint->parts.size() != 1 || constraint->last().symbol == UINT32_MAX)
+            return false;
+          out.conceptName = constraint->last().symbol;
+        }
+      }
+      // its members: aliases, format and parse
+      const FunctionDecl* format = nullptr;
+      const FunctionDecl* parse = nullptr;
+      for (Decl* m : c->members)
+      {
+        if (m->kind == NodeKind::UsingAliasDecl || (m->kind == NodeKind::VariableDecl && (m->flags & DF_Typedef)))
+          continue;
+        if (m->kind != NodeKind::FunctionDecl)
+          return false;
+        auto* f = static_cast<const FunctionDecl*>(m);
+        if (f->name.parts.size() != 1 || f->name.last().special != 0)
+          return false;
+        if (spelled(f->name.last(), "format") && !format)
+          format = f;
+        else if (spelled(f->name.last(), "parse") && !parse)
+          parse = f;
+        else
+          return false;
+      }
+      // `return X::name(..., ctx);`, ctx the function's last parameter: its call's arguments
+      auto baseCall = [&](const FunctionDecl* f, std::string_view name, size_t arguments) -> const CallExpr*
+      {
+        if (!f->body || f->body->kind != NodeKind::BlockStmt || f->params.size() != arguments)
+          return nullptr;
+        auto* block = static_cast<const BlockStmt*>(f->body);
+        if (block->stmts.size() != 1 || block->stmts[0]->kind != NodeKind::ReturnStmt)
+          return nullptr;
+        const Expr* value = static_cast<const ReturnStmt*>(block->stmts[0])->value;
+        if (!value || value->kind != NodeKind::CallExpr)
+          return nullptr;
+        auto* call = static_cast<const CallExpr*>(value);
+        if (!call->callee || call->callee->kind != NodeKind::NameExpr || call->args.size() != arguments)
+          return nullptr;
+        const QualifiedName& callee = static_cast<const NameExpr*>(call->callee)->name;
+        if (callee.parts.size() < 2 || !spelled(callee.last(), name) || callee.last().hasTemplateArgs)
+          return nullptr;
+        const Expr* context = call->args[arguments - 1];
+        if (f->params[arguments - 1]->kind != NodeKind::ParamDecl || !context || context->kind != NodeKind::NameExpr ||
+            static_cast<const NameExpr*>(context)->name.parts.size() != 1 ||
+            static_cast<const NameExpr*>(context)->name.parts[0].symbol != static_cast<const ParamDecl*>(f->params[arguments - 1])->name)
+          return nullptr;
+        return call;
+      };
+      if (!format || (parse && !baseCall(parse, "parse", 1)))
+        return false;
+      const CallExpr* written = baseCall(format, "format", 2);
+      if (!written || format->params[0]->kind != NodeKind::ParamDecl)
+        return false;
+      uint32_t object = static_cast<const ParamDecl*>(format->params[0])->name;
+      auto isObject = [&](const Expr* e)
+      {
+        return e && e->kind == NodeKind::NameExpr && static_cast<const NameExpr*>(e)->name.parts.size() == 1 &&
+               static_cast<const NameExpr*>(e)->name.parts[0].symbol == object;
+      };
+      const Expr* value = written->args[0];
+      if (out.enumerations)
+      {
+        // (a conversion of the enumeration: `underlying_type(e)`, `std::to_underlying(e)`, `static_cast<U>(e)`)
+        bool converted = (value->kind == NodeKind::CallExpr && static_cast<const CallExpr*>(value)->args.size() == 1 &&
+                          isObject(static_cast<const CallExpr*>(value)->args[0])) ||
+                         (value->kind == NodeKind::FunctionalCastExpr && static_cast<const FunctionalCastExpr*>(value)->args.size() == 1 &&
+                          isObject(static_cast<const FunctionalCastExpr*>(value)->args[0])) ||
+                         (value->kind == NodeKind::NamedCastExpr && isObject(static_cast<const NamedCastExpr*>(value)->operand));
+        return converted;
+      }
+      if (value->kind != NodeKind::CallExpr || !static_cast<const CallExpr*>(value)->args.empty())
+        return false;
+      const Expr* callee = static_cast<const CallExpr*>(value)->callee;
+      if (!callee || callee->kind != NodeKind::MemberExpr || static_cast<const MemberExpr*>(callee)->op != P::Dot ||
+          !isObject(static_cast<const MemberExpr*>(callee)->base))
+        return false;
+      const QualifiedName& member = static_cast<const MemberExpr*>(callee)->member;
+      if (member.parts.size() != 1 || member.parts[0].hasTemplateArgs || member.parts[0].special != 0 || member.parts[0].symbol == UINT32_MAX)
+        return false;
+      out.member = std::string(symbols.name(member.parts[0].symbol));
+      return true;
+    }
+    // Whether type is a number: an arithmetic type, by its keywords or the standard names of an exact integer type.
+    static bool fmtNumberType(const Type* t, const SymbolTable& symbols)
+    {
+      while (t && t->kind == NodeKind::ConstType)
+        t = static_cast<const ConstType*>(t)->inner;
+      if (!t)
+        return false;
+      if (t->kind == NodeKind::BuiltinType)
+        switch (static_cast<const BuiltinType*>(t)->keyword)
+        {
+          case Kw::bool_:
+          case Kw::char_:
+          case Kw::short_:
+          case Kw::int_:
+          case Kw::long_:
+          case Kw::unsigned_:
+          case Kw::signed_:
+          case Kw::float_:
+          case Kw::double_: return true;
+          default: return false;
+        }
+      if (t->kind != NodeKind::NamedType)
+        return false;
+      const QualifiedName& n = static_cast<const NamedType*>(t)->name;
+      if (n.parts.empty() || n.last().hasTemplateArgs || n.last().symbol == UINT32_MAX || n.parts.size() > 2 ||
+          (n.parts.size() == 2 && (n.parts[0].symbol == UINT32_MAX || symbols.name(n.parts[0].symbol) != "std")))
+        return false;
+      static const std::set<std::string_view> exact = {"int8_t",  "uint8_t",  "int16_t", "uint16_t",  "int32_t",  "uint32_t",
+                                                       "int64_t", "uint64_t", "size_t",  "ptrdiff_t", "intptr_t", "uintptr_t"};
+      if (exact.count(symbols.name(n.last().symbol)))
+        return true;
+      // (glibc's sys/types.h names, which OpenTTD's code uses on Unix and the conversion does not read: fmtKindOfType's)
+      std::string_view name = symbols.name(n.last().symbol);
+      return n.parts.size() == 1 && !static_cast<const NamedType*>(t)->resolved && (name == "uint" || name == "ushort" || name == "ulong");
+    }
+    // Whether type, in class c, is a number or a type of c's template parameters (which its instances give: parameter, where
+    // given, is that one's index, -1 for a number), also through c's aliases (`using BaseType = TBaseType;`) and a
+    // reference.
+    static bool fmtNumberOrParameter(const Type* t, const ClassDecl* c, const SymbolTable& symbols, int* parameter = nullptr, int depth = 0)
+    {
+      while (t && (t->kind == NodeKind::ConstType || t->kind == NodeKind::LRefType))
+        t = t->kind == NodeKind::ConstType ? static_cast<const ConstType*>(t)->inner : static_cast<const LRefType*>(t)->referenced;
+      if (!t || depth > 8)
+        return false;
+      if (parameter)
+        *parameter = -1;
+      if (fmtNumberType(t, symbols))
+        return true;
+      if (t->kind != NodeKind::NamedType)
+        return false;
+      const QualifiedName& n = static_cast<const NamedType*>(t)->name;
+      if (n.parts.size() != 1 || n.global || n.parts[0].hasTemplateArgs || n.parts[0].symbol == UINT32_MAX)
+        return false;
+      uint32_t name = n.parts[0].symbol;
+      for (uint32_t k = 0; k < c->templateParams.size(); ++k)
+        if (auto* tp = static_cast<TemplateParamDecl*>(c->templateParams[k]);
+            tp->kind == NodeKind::TemplateParamDecl && tp->isType && tp->name == name)
+        {
+          if (parameter)
+            *parameter = int(k);
+          return true;
+        }
+      for (Decl* m : c->members)
+        if (m->kind == NodeKind::UsingAliasDecl && static_cast<UsingAliasDecl*>(m)->name == name)
+          return fmtNumberOrParameter(static_cast<UsingAliasDecl*>(m)->type, c, symbols, parameter, depth + 1);
+        else if (m->kind == NodeKind::VariableDecl && (m->flags & DF_Typedef) && static_cast<VariableDecl*>(m)->name.parts.size() == 1 &&
+                 static_cast<VariableDecl*>(m)->name.parts[0].symbol == name)
+          return fmtNumberOrParameter(static_cast<VariableDecl*>(m)->type, c, symbols, parameter, depth + 1);
+      // (an alias the program declares elsewhere: `typedef uint32_t TileIndexBase;`)
+      const Decl* d = static_cast<const NamedType*>(t)->resolved;
+      if (d && d->kind == NodeKind::UsingAliasDecl && d->templateParams.empty())
+        return fmtNumberOrParameter(static_cast<const UsingAliasDecl*>(d)->type, c, symbols, parameter, depth + 1);
+      if (d && d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef))
+        return fmtNumberOrParameter(static_cast<const VariableDecl*>(d)->type, c, symbols, parameter, depth + 1);
+      return false;
+    }
+    // Whether type is a text, as kpp's text and {fmt} write it alike: std::string, std::string_view, a pointer to char.
+    static bool fmtTextType(const Type* t, const SymbolTable& symbols)
+    {
+      while (t && (t->kind == NodeKind::ConstType || t->kind == NodeKind::LRefType))
+        t = t->kind == NodeKind::ConstType ? static_cast<const ConstType*>(t)->inner : static_cast<const LRefType*>(t)->referenced;
+      if (t && t->kind == NodeKind::PointerType)
+      {
+        const Type* pointee = static_cast<const PointerType*>(t)->pointee;
+        while (pointee && pointee->kind == NodeKind::ConstType)
+          pointee = static_cast<const ConstType*>(pointee)->inner;
+        return pointee && pointee->kind == NodeKind::BuiltinType && static_cast<const BuiltinType*>(pointee)->keyword == Kw::char_ &&
+               !static_cast<const BuiltinType*>(pointee)->isUnsigned && !static_cast<const BuiltinType*>(pointee)->isSigned;
+      }
+      if (!t || t->kind != NodeKind::NamedType)
+        return false;
+      const QualifiedName& n = static_cast<const NamedType*>(t)->name;
+      return n.parts.size() == 2 && !n.global && !n.parts[0].hasTemplateArgs && !n.parts[1].hasTemplateArgs && n.parts[0].symbol != UINT32_MAX &&
+             n.parts[1].symbol != UINT32_MAX && symbols.name(n.parts[0].symbol) == "std" &&
+             (symbols.name(n.parts[1].symbol) == "string" || symbols.name(n.parts[1].symbol) == "string_view");
+    }
+    // Whether class c's own members meet a concept (fmtFormatterShape's), as far as the converter reads one: its
+    // definition a requires-expression of one parameter of its type parameter (`requires(T const a)`), whose type
+    // requirements name a member type (`typename T::BaseType`: c declares a type of that name) and whose other
+    // requirements call a member function on the parameter (`{ a.base() } noexcept -> std::convertible_to<int64_t>`: c
+    // declares a function of that name taking that many arguments, const where the parameter is, noexcept where the
+    // requirement asks, its result a number, or a type c's template parameters give, where it is to convert to a number).
+    // A requirement of any other form is none the converter decides: false, and c gets no appendTo by it.
+    static bool fmtMeetsConcept(const ClassDecl* c, const VariableDecl* conceptDecl, const SymbolTable& symbols)
+    {
+      if (!conceptDecl->init || conceptDecl->init->kind != NodeKind::RequiresExpr || conceptDecl->templateParams.size() != 1 ||
+          conceptDecl->templateParams[0]->kind != NodeKind::TemplateParamDecl)
+        return false;
+      uint32_t typeParam = static_cast<TemplateParamDecl*>(conceptDecl->templateParams[0])->name;
+      auto* r = static_cast<const RequiresExpr*>(conceptDecl->init);
+      if (r->params.size() != 1 || r->params[0]->kind != NodeKind::ParamDecl || !r->nested.empty() ||
+          r->resultConstraints.size() != r->requirements.size() || r->noexceptRequired.size() != r->requirements.size())
+        return false;
+      auto* param = static_cast<const ParamDecl*>(r->params[0]);
+      bool constParam = false;
+      const Type* t = param->type;
+      while (t && (t->kind == NodeKind::ConstType || t->kind == NodeKind::LRefType))
+      {
+        constParam = constParam || t->kind == NodeKind::ConstType;
+        t = t->kind == NodeKind::ConstType ? static_cast<const ConstType*>(t)->inner : static_cast<const LRefType*>(t)->referenced;
+      }
+      if (!t || t->kind != NodeKind::NamedType || param->name == UINT32_MAX || static_cast<const NamedType*>(t)->name.parts.size() != 1 ||
+          static_cast<const NamedType*>(t)->name.parts[0].symbol != typeParam)
+        return false;
+      for (const Type* required : r->typeRequirements)
+      {
+        if (!required || required->kind != NodeKind::NamedType)
+          return false;
+        const QualifiedName& n = static_cast<const NamedType*>(required)->name;
+        if (n.parts.size() != 2 || n.parts[0].symbol != typeParam || n.parts[0].hasTemplateArgs || n.parts[1].hasTemplateArgs ||
+            n.parts[1].symbol == UINT32_MAX)
+          return false;
+        bool declared = false;
+        for (Decl* m : c->members)
+          declared = declared || (m->kind == NodeKind::UsingAliasDecl && static_cast<UsingAliasDecl*>(m)->name == n.parts[1].symbol) ||
+                     (m->kind == NodeKind::VariableDecl && (m->flags & DF_Typedef) && static_cast<VariableDecl*>(m)->name.parts.size() == 1 &&
+                      static_cast<VariableDecl*>(m)->name.parts[0].symbol == n.parts[1].symbol) ||
+                     (m->kind == NodeKind::ClassDecl && !static_cast<ClassDecl*>(m)->name.empty() &&
+                      static_cast<ClassDecl*>(m)->name.parts.size() == 1 && static_cast<ClassDecl*>(m)->name.last().symbol == n.parts[1].symbol);
+        if (!declared)
+          return false;
+      }
+      for (size_t i = 0; i < r->requirements.size(); ++i)
+      {
+        const Expr* e = r->requirements[i];
+        if (!e || e->kind != NodeKind::CallExpr)
+          return false;
+        auto* call = static_cast<const CallExpr*>(e);
+        if (!call->callee || call->callee->kind != NodeKind::MemberExpr)
+          return false;
+        auto* m = static_cast<const MemberExpr*>(call->callee);
+        if (m->op != P::Dot || !m->base || m->base->kind != NodeKind::NameExpr || static_cast<const NameExpr*>(m->base)->name.parts.size() != 1 ||
+            static_cast<const NameExpr*>(m->base)->name.parts[0].symbol != param->name || m->member.parts.size() != 1 ||
+            m->member.parts[0].hasTemplateArgs || m->member.parts[0].special != 0)
+          return false;
+        uint32_t name = m->member.parts[0].symbol;
+        // the result's constraint: `std::convertible_to<X>`, X a number
+        const Type* constraint = r->resultConstraints[i];
+        if (constraint)
+        {
+          if (constraint->kind != NodeKind::NamedType)
+            return false;
+          const QualifiedName& cn = static_cast<const NamedType*>(constraint)->name;
+          if (cn.parts.size() != 2 || cn.parts[0].symbol == UINT32_MAX || symbols.name(cn.parts[0].symbol) != "std" ||
+              cn.parts[1].symbol == UINT32_MAX || symbols.name(cn.parts[1].symbol) != "convertible_to" || cn.parts[1].templateArgs.size() != 1 ||
+              !cn.parts[1].templateArgs[0] || !fmtNumberType(static_cast<const Type*>(cn.parts[1].templateArgs[0]), symbols))
+            return false;
+        }
+        bool met = false;
+        for (Decl* d : c->members)
+        {
+          if (d->kind != NodeKind::FunctionDecl || (d->flags & DF_Static))
+            continue;
+          auto* f = static_cast<const FunctionDecl*>(d);
+          if (f->name.parts.size() != 1 || f->name.last().symbol != name || f->name.last().special != 0)
+            continue;
+          size_t required = 0;
+          for (Decl* p : f->params)
+            required += p->kind == NodeKind::ParamDecl && !static_cast<ParamDecl*>(p)->defaultValue;
+          met = met || (f->params.size() >= call->args.size() && required <= call->args.size() && (!constParam || (f->flags & DF_Const)) &&
+                        (!r->noexceptRequired[i] || (f->flags & DF_Noexcept)) &&
+                        (!constraint || fmtNumberOrParameter(f->returnType, c, symbols)));
+        }
+        if (!met)
+          return false;
+      }
+      return true;
+    }
+    // The member functions after which convertToKpp's pass writes an appendTo (fmtFormatterShape), with its line, and the
+    // formatters it writes so, which go.
+    const std::map<const Decl*, std::string>* fmtTextMembers = nullptr;
+    const std::set<const Decl*>* fmtFormatters = nullptr;

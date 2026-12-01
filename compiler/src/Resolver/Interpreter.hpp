@@ -767,6 +767,11 @@
   // that type's instance or none ([temp.deduct.funcaddr], [over.over]).
   std::optional<ConstValue> constFunctionAddress(FunctionDecl* f, const QualifiedName& name, const TypeContext& ctx, int depth, const Ty* want = nullptr);
 
+  // n, a name of several functions written without template arguments, where a pointer to or a reference of function
+  // type want is initialized: the address of its plain function of that type, else of the one template's instance of it
+  // ([over.over] 4); nullopt (no constant) when several are, nothing when n names no set (the caller goes on).
+  std::optional<std::optional<ConstValue>> constOverloadOfType(NameExpr* n, const Ty* want, const TypeContext& ctx, int depth);
+
   // `&x`: the address of what x designates (a variable of static storage, a part of one), of a
   // function, or a pointer to a member (`&Point::y`); nullopt for the address of a local of the run.
   // want: a function's, as constFunctionAddress's.

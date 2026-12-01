@@ -46,10 +46,15 @@
 
     // Whether d declares a function through a function type's alias (`typedef void AesFunc(const uint8* Key);`
     // then `static AesFunc AesEncryptSW;`, which C++ reads as a function's declaration, not a variable's)
-    // that one of decls defines with a body.
+    // that one of decls defines with a body, or, for a declaration with external linkage, that any converted file
+    // defines (definedFunctions: OpenTTD's airport_cmd.h declares `CommandCallback CcBuildAirport;`, airport_gui.cpp
+    // defines it). C++ declares no variable of a function's name in the function's scope, so beside the function's
+    // definition in decls the declaration is the function's also through a type the converter does not see through
+    // (vehicle_gui.cpp's `static BaseVehicleListWindow::VehicleIndividualSortFunction VehicleNumberSorter;`: an alias of
+    // a class template's member alias, GUIList's SortFunction, which is a std::conditional_t of two function types).
     bool functionDeclaredByType(Decl* d, Span<Decl*> decls)
     {
-      if (d->kind != NodeKind::VariableDecl || (d->flags & DF_Typedef))
+      if (d->kind != NodeKind::VariableDecl || (d->flags & (DF_Typedef | DF_ExternC)))
         return false;
       auto* v = static_cast<VariableDecl*>(d);
       if (v->init || v->name.parts.size() != 1 || v->name.last().symbol == UINT32_MAX)
@@ -58,12 +63,17 @@
       for (int depth = 0; t && t->kind == NodeKind::NamedType && depth < 8; ++depth)
       {
         Decl* alias = static_cast<NamedType*>(t)->resolved;
-        t = !alias ? nullptr
-            : alias->kind == NodeKind::UsingAliasDecl ? static_cast<UsingAliasDecl*>(alias)->type
-            : alias->kind == NodeKind::VariableDecl && (alias->flags & DF_Typedef) ? static_cast<VariableDecl*>(alias)->type
-            : nullptr;
+        if (!alias)
+          break; // (a type the converter does not see through)
+        if (alias->kind == NodeKind::UsingAliasDecl)
+          t = static_cast<UsingAliasDecl*>(alias)->type;
+        else if (alias->kind == NodeKind::VariableDecl && (alias->flags & DF_Typedef))
+          t = static_cast<VariableDecl*>(alias)->type;
+        else
+          return false; // a class, an enum, a template's parameter
       }
-      if (!t || t->kind != NodeKind::FunctionType)
+      bool functionType = t && t->kind == NodeKind::FunctionType;
+      if (!functionType && (!t || t->kind != NodeKind::NamedType))
         return false;
       for (Decl* other : decls)
         if (other->kind == NodeKind::FunctionDecl)
@@ -72,7 +82,12 @@
           if (f->body && f->name.parts.size() == 1 && f->name.last().symbol == v->name.last().symbol)
             return true;
         }
-      return false;
+      if (!functionType || (d->flags & DF_Static) || !definedFunctions)
+        return false;
+      for (Decl* p = d->parent; p; p = p->parent)
+        if (p->kind == NodeKind::NamespaceDecl && static_cast<NamespaceDecl*>(p)->name == UINT32_MAX)
+          return false; // (an anonymous namespace's: its file's own)
+      return definedFunctions->count(global.qualifiedName(d)) != 0;
     }
 
     void convertDecls(Span<Decl*> decls, bool namespaceScope, const std::string& prefix = "")
@@ -104,6 +119,22 @@
           counts.add("replaced by the override file");
           continue;
         }
+        if (kppNumberSelfAlias(d, symbols))
+        {
+          // `typedef uint8_t u8;` (Monocypher's): kpp's u8 is built in, and nothing may declare it (design.md 13)
+          removeDecl(d);
+          counts.add("aliases of a kpp number type by its own name removed (`typedef uint8_t u8;`)");
+          continue;
+        }
+        if (fmtFormatters && fmtFormatters->count(d))
+        {
+          // `struct fmt::formatter<T, Char> : fmt::formatter<typename T::BaseType> { ... };` (OpenTTD's core/format.hpp):
+          // the types it formats have its text as their appendTo (fmtTextMembers), an enumeration's field the rewrite's
+          // number (fmtKindOf)
+          removeDecl(d);
+          counts.add("{fmt} formatters of the program's types removed (each type's appendTo writes its text; an enumeration's field, its number)");
+          continue;
+        }
         if ((d->flags & DF_Friend) && (d->kind == NodeKind::ClassDecl || d->kind == NodeKind::FunctionDecl))
         {
           // kpp keeps friend (design.md "struct and class", kovarex 2026-11-01): a friend class or
@@ -126,7 +157,7 @@
         if (namespaceScope && functionDeclaredByType(d, decls))
         {
           // `static AesFunc AesEncryptSW;` (a typedef of a function type): a function's forward declaration,
-          // defined further on (AES.cpp), which goes as one written with its parameters does
+          // defined further on (AES.cpp) or in another file, which goes as one written with its parameters does
           removeDecl(d);
           counts.add("forward declarations removed");
           continue;
@@ -176,7 +207,7 @@
           // are its own, stb_truetype.h's fallback stbrp_init_target and stbrp_pack_rects beside
           // the game's stb_rect_pack.)
           uint32_t start = declStart(d);
-          uint32_t first = d->token;
+          uint32_t first = declFirstToken(d);
           while (first > 0 && toks[first - 1].offset >= start)
             --first;
           for (uint32_t k = first; k < toks.size(); ++k)
@@ -203,6 +234,27 @@
           counts.add("generic std::variant code removed");
           continue;
         }
+        if (fmtTextMembers && d->endToken > d->token && d->endToken <= toks.size())
+          if (auto line = fmtTextMembers->find(d); line != fmtTextMembers->end())
+          {
+            // {fmt}'s formatter of this function's class (convertToKpp's pass, fmtFormatterShape): its text, the value of
+            // this function's call written as kpp's text writes it, is the class's appendTo, on the line after it
+            uint32_t at = endOffset(d->endToken - 1);
+            while (at < text.size() && text[at] != '\n')
+              ++at;
+            uint32_t lineStart = declStart(d);
+            while (lineStart > 0 && text[lineStart - 1] != '\n')
+              --lineStart;
+            uint32_t indentEnd = lineStart;
+            while (indentEnd < text.size() && (text[indentEnd] == ' ' || text[indentEnd] == '\t'))
+              ++indentEnd;
+            std::string written = std::string(text.substr(lineStart, indentEnd - lineStart)) + line->second;
+            if (at < text.size())
+              insertBefore(at + 1, written + "\n");
+            else
+              insertBefore(at, "\n" + written);
+            counts.add("appendTo written from the program's {fmt} formatter of its class (`out << this->base()`)");
+          }
         dropAllocatorParameters(d);
         switch (d->kind)
         {
@@ -363,7 +415,7 @@
             if (f->name.parts.size() > 1 && f->endToken > f->token)
               if (const SuperAlias* other = superNamesOther(global.owningClass(f)))
               {
-                uint32_t first = f->token, start = declStart(f);
+                uint32_t first = declFirstToken(f), start = declStart(f);
                 while (first > 0 && toks[first - 1].offset >= start)
                   --first;
                 renameSuper(*other, first, f->endToken, {});
@@ -385,7 +437,7 @@
             // (a definition whose declaration says [[noreturn]], unless its body moves into that declaration)
             if (inlineBodies && inlineBodies->noreturn.count(f) && !inlineBodies->definitions.count(f))
             {
-              uint32_t first = f->token, start = declStart(f);
+              uint32_t first = declFirstToken(f), start = declStart(f);
               while (first > 0 && toks[first - 1].offset >= start)
                 --first;
               if (spelling(first) == "template")
@@ -2033,11 +2085,44 @@
       return lineEnd < text.size() && text[lineEnd] == '\n' ? lineEnd + 1 : offset;
     }
 
+    // Whether a macro's expansion is a declaration of its own, ending in its `;` or `}`.
+    static bool declarationMacro(const LocalMacro& m)
+    {
+      size_t end = m.body.size();
+      while (end > 0 && (isspace((unsigned char)m.body[end - 1]) || m.body[end - 1] == '\\'))
+        --end;
+      return end > 0 && (m.body[end - 1] == ';' || m.body[end - 1] == '}');
+    }
+
+    // A declaration's first token: d->token, but not the uses of a macro before it whose expansion is a declaration of
+    // its own, which the parser reads as its specifiers (skipMacroSpecifier). OpenTTD's command headers have lines of
+    // `DEF_CMD_TRAIT(Commands::RenameDepot, CmdRenameDepot, {}, CommandType::OtherManagement)`, each `template <> struct
+    // CommandTraits<...> { ... };`, before a callback's forward declaration (depot_cmd.h's `void CcCloneVehicle(...);`),
+    // whose removal took 44 of the 146 along; newgrf_storage.cpp has a static after INSTANTIATE_POOL_METHODS(...).
+    uint32_t declFirstToken(Decl* d) const
+    {
+      uint32_t first = d->token;
+      while (first + 1 < d->endToken && first < toks.size())
+      {
+        auto use = std::lower_bound(localMacroUses.begin(), localMacroUses.end(), toks[first].offset,
+                                    [](const LocalMacroUse& u, uint32_t offset) { return u.begin < offset; });
+        if (use == localMacroUses.end() || use->begin != toks[first].offset || !declarationMacro(*use->macro))
+          break;
+        uint32_t next = first;
+        while (next < d->endToken && toks[next].offset < use->end)
+          ++next;
+        if (next >= d->endToken)
+          break;
+        first = next;
+      }
+      return first;
+    }
+
     // Where a declaration starts: its first token is its name; the type and specifiers before it on
     // the same line belong to it as well (forward declarations are one line).
     uint32_t declStart(Decl* d) const
     {
-      uint32_t start = toks[d->token].offset;
+      uint32_t start = toks[declFirstToken(d)].offset;
       while (start > 0 && text[start - 1] != '\n' && text[start - 1] != ';' && text[start - 1] != '{' && text[start - 1] != '}')
         --start;
       // A `template<...>` header or `[[attributes]]` alone on the lines above belong to it too

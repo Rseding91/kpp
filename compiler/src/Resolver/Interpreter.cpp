@@ -655,7 +655,20 @@ auto GlobalScope::Impl::constAsDeclared(std::optional<ConstValue> v, const Ty* t
       return constMemberPointerTo(*v, u); // (the null one)
     case TyKind::Vector: // an SSE vector of this type (constVectorFrom's)
       return constIsObjectOf(*v, u) ? v : std::nullopt;
-    case TyKind::Function: case TyKind::Void:
+    case TyKind::Function:
+    {
+      // A reference to a function (`static constexpr auto& proc = CmdBuildRailroadTrack;`, `constexpr i32 (&f)(i32) = g;`):
+      // the function's address, as the function's name gives it, a noexcept one's too ([conv.fctptr]); a call through the
+      // reference runs it (constCallThrough). Until 2026-12-01 no constant: "the constexpr variable proc is no constant"
+      // (OpenTTD's command traits), and a static_assert reading one declared with its type "cannot evaluate yet".
+      const Ty* vt = v->isAddress() && v->target && v->target->decl && v->target->decl->kind == NodeKind::FunctionDecl && v->type
+                   ? types.unqualified(types.stripRef(v->type)) : nullptr;
+      const Ty* have = vt && vt->kind == TyKind::Pointer && vt->inner ? types.unqualified(vt->inner) : nullptr;
+      if (!have || (have != u && types.withNoexcept(have, false) != u))
+        return std::nullopt;
+      return ConstValue::address(types.pointer(u), *v->target);
+    }
+    case TyKind::Void:
       return std::nullopt;
     case TyKind::Pointer: case TyKind::Nullptr:
       return constPointerTo(*v, u);
@@ -673,19 +686,24 @@ auto GlobalScope::Impl::constInitValue(Expr* init, const TypeContext& ctx, int d
   // where such a pointer is made at run time. Until 2026-11-30 the address was no constant (Unreal's TVariant Visit:
   // TWrapper's `static constexpr InvokeFn FuncPtr = &VisitApplyEncoded<EncodedIndex, VariantIndices...>;`, its Func and
   // Variants InvokeFn's parameters').
+  // A reference to a function (`constexpr i32 (&f)(i32) = decode;`) the same: the instance of its type.
   if (const Ty* d = declared ? types.unqualified(types.stripRef(declared)) : nullptr;
-      d && d->kind == TyKind::Pointer && d->inner && d->inner->kind == TyKind::Function && init)
+      d && ((d->kind == TyKind::Pointer && d->inner && d->inner->kind == TyKind::Function) || d->kind == TyKind::Function) && init)
   {
+    const Ty* function = d->kind == TyKind::Function ? d : d->inner;
     Expr* x = init->kind == NodeKind::BraceInitExpr && static_cast<BraceInitExpr*>(init)->args.size() == 1 ? static_cast<BraceInitExpr*>(init)->args[0] : init;
     while (x && x->kind == NodeKind::ParenExpr)
       x = static_cast<ParenExpr*>(x)->inner;
     auto* u = x && x->kind == NodeKind::UnaryExpr ? static_cast<UnaryExpr*>(x) : nullptr;
     std::optional<P> op = u ? constOperator(u->op, u->isKeyword) : std::nullopt;
-    if (op && *op == P::Amp && !u->postfix)
-      return constAddressOf(u->operand, ctx, depth + 1, d->inner);
+    if (op && *op == P::Amp && !u->postfix && d->kind == TyKind::Pointer)
+      return constAddressOf(u->operand, ctx, depth + 1, function);
+    auto* named = x && x->kind == NodeKind::NameExpr ? static_cast<NameExpr*>(x) : nullptr;
+    if (std::optional<std::optional<ConstValue>> chosen = named ? constOverloadOfType(named, function, ctx, depth) : std::nullopt)
+      return *chosen; // of several functions, the one of the target's type
     if (x && x->kind == NodeKind::NameExpr)
       if (Decl* f = static_cast<NameExpr*>(x)->resolved; f && f->kind == NodeKind::FunctionDecl && !f->templateParams.empty() && !constLocal(x, ctx))
-        return constFunctionAddress(static_cast<FunctionDecl*>(f), static_cast<NameExpr*>(x)->name, ctx, depth + 1, d->inner);
+        return constFunctionAddress(static_cast<FunctionDecl*>(f), static_cast<NameExpr*>(x)->name, ctx, depth + 1, function);
   }
   if (init && init->kind == NodeKind::BraceInitExpr)
   {
@@ -1313,8 +1331,8 @@ auto GlobalScope::Impl::constValueIn(Expr* e, const TypeContext& ctx, int depth)
             {
               std::string pieceSpliced;
               std::string_view piece = tokenSpelling(text, (*toks)[i], pieceSpliced);
-              size_t quote = piece.find('"');
-              if (quote == std::string_view::npos || !decodeNarrowString(piece.substr(quote), bytes))
+              size_t quote = piece.find('"'), close = piece.rfind('"'); // (`L"text"s`: the units the quotes hold)
+              if (quote == std::string_view::npos || close == quote || !decodeNarrowString(piece.substr(quote, close + 1 - quote), bytes))
                 return std::nullopt; // (no constant: never the pointer's size)
             }
             int64_t units = 0;
@@ -1458,6 +1476,24 @@ auto GlobalScope::Impl::packNamedIn(Node* n, const Subst& s, int depth) -> Decl*
       if (Decl* d = first({c->callee}))
         return d;
       for (Expr* a : c->args)
+        if (Decl* d = first({a}))
+          return d;
+      return nullptr;
+    }
+    // `{ {I, I}... }`, `Two{I, I}...` (a braced functional cast's one argument is its brace list), `values[I]...`: the
+    // packs the braces' elements and a subscript name. Until 2026-12-01 none, so such an expansion was no constant, with no
+    // reason given (OpenTTD's network command dispatch table), and an array it initialized had no length.
+    case NodeKind::BraceInitExpr:
+      for (Expr* a : static_cast<BraceInitExpr*>(n)->args)
+        if (Decl* d = first({a}))
+          return d;
+      return nullptr;
+    case NodeKind::IndexExpr:
+    {
+      auto* i = static_cast<IndexExpr*>(n);
+      if (Decl* d = first({i->base}))
+        return d;
+      for (Expr* a : i->args)
         if (Decl* d = first({a}))
           return d;
       return nullptr;
@@ -2263,6 +2299,7 @@ auto GlobalScope::Impl::constBindTemplate(FunctionDecl* f, const std::vector<con
     bound.pairs.push_back({f->templateParams[i], t});
     params.push(static_cast<TemplateParamDecl*>(f->templateParams[i])->name, f->templateParams[i]);
   }
+  normalizeValueSubst(f->templateParams, bound, depth + 1); // (`typed<u8, 1>()` of `template<class T, T V>`: V a u8)
   return true;
 }
 
@@ -2713,7 +2750,13 @@ auto GlobalScope::Impl::constCall(CallExpr* c, const TypeContext& ctx, int depth
   // instance it is named through); a parameter left unbound decides nothing.
   Subst bound;
   LocalStack params;
-  if (callee->name.parts.size() > 1)
+  // (the instance the walk chose among the functions of several instances of one class template, CallExpr::calleeClass:
+  // `Overloads<i32, f64>::size(2.5)` of `using Base<Ts>::size...;` is Base<f64>'s, where the qualifier's first base
+  // instance gave Base<i32>'s)
+  const Ty* instance = c->calleeClass && !types.isDependent(c->calleeClass) ? c->calleeClass : nullptr;
+  if (instance && f->parent)
+    bound = memberSubst(instance, f->parent->ownScope, depth + 1);
+  else if (callee->name.parts.size() > 1)
     bound = qualifierSubst(callee->name, ctx, depth + 1, lexicalScopeOf(f));
   for (const Subst::Pair& p : bound.pairs)
     params.push(static_cast<TemplateParamDecl*>(p.param)->name, p.param);
@@ -2738,10 +2781,20 @@ auto GlobalScope::Impl::constCall(CallExpr* c, const TypeContext& ctx, int depth
   // `A::f()`, `super::update()` (named with its class): that function, run on the object's part of
   // its class, no virtual call ([class.virtual] 16).
   bool qualified = callee->name.parts.size() > 1;
-  if (qualified && object && object->isObject() && object->type && f->parent)
+  if ((qualified || instance) && object && object->isObject() && object->type && f->parent)
   {
     const Ty* holder = object->type;
-    std::vector<size_t> path = constQualifierPath(holder, callee->name, ctx, depth);
+    std::vector<size_t> path;
+    if (instance)
+    {
+      std::optional<std::vector<size_t>> to = constBasePath(holder, instance, depth + 1);
+      if (!to)
+        return std::nullopt;
+      path = std::move(*to);
+      holder = instance;
+    }
+    else
+      path = constQualifierPath(holder, callee->name, ctx, depth);
     std::vector<size_t> rest;
     const Ty* owner = constBaseDeclaring(holder, f->parent, rest, 0);
     path.insert(path.end(), rest.begin(), rest.end());
@@ -2900,7 +2953,11 @@ auto GlobalScope::Impl::constMemberCall(CallExpr* c, const TypeContext& ctx, int
     if (q && q->kind == TyKind::Class && q->isKnown() && !types.isDependent(q) && !mentionsUnknown(q))
       qualifierTy = q;
   }
-  Subst bound = memberSubst(qualifierTy ? qualifierTy : object, qualified ? (f->parent ? f->parent->ownScope : nullptr) : l.foundIn, depth + 1);
+  // (`o.width(2.5)` of `using Base<Ts>::width...;`: the instance the walk chose, CallExpr::calleeClass, as a qualifier)
+  const Ty* instance = !qualifierTy && c->calleeClass && !types.isDependent(c->calleeClass) ? c->calleeClass : nullptr;
+  if (instance)
+    qualifierTy = instance;
+  Subst bound = memberSubst(qualifierTy ? qualifierTy : object, qualified || instance ? (f->parent ? f->parent->ownScope : nullptr) : l.foundIn, depth + 1);
   LocalStack params;
   for (const Subst::Pair& p : bound.pairs)
     params.push(static_cast<TemplateParamDecl*>(p.param)->name, p.param);
@@ -2978,7 +3035,7 @@ auto GlobalScope::Impl::constMemberCall(CallExpr* c, const TypeContext& ctx, int
     held.reset();
   if (!held)
     return constRun(f, values, fctx, depth, nullptr, &places, &categories); // what the object's type decides (Array::size of a run-time array)
-  if (qualified && held->type && f->parent)
+  if ((qualified || instance) && held->type && f->parent)
   {
     // (the qualifier's part first, the part declaring f within it: `object.Pair<2, short>::own()`)
     std::vector<size_t> path;
@@ -3109,10 +3166,23 @@ auto GlobalScope::Impl::constFreeFunction(uint32_t symbol, const std::vector<con
   for (const Ty* a : argTypes)
     if (const Ty* t = a ? types.stripRef(a) : nullptr; t && (t->kind == TyKind::Class || t->kind == TyKind::Enum) && t->decl)
     {
-      places.push_back(lexicalScopeOf(t->decl));
+      places.push_back(operandScopeOf(t->decl));
       associatedNamespaces(t, places); // (its bases' and its arguments' too, [basic.lookup.argdep] 2)
     }
   places.push_back(scope);
+  // The private operators of the file the code is written in (design.md 15), as the walk has them: that of the
+  // private scope, class or enum around scope (not the file a walk on this thread reads, which may call this
+  // function from another file).
+  Scope* own = nullptr;
+  for (Scope* s = scope; s && !own; s = s->parent)
+    if (s->privateTo)
+      own = s;
+    else if (s->owner && s->owner->kind != NodeKind::NamespaceDecl && s->owner->file)
+      own = s->owner->file->privateScope ? s->owner->file->privateScope : &root; // (&root: a file without private names)
+  if (own == &root)
+    own = nullptr;
+  if (own)
+    places.push_back(own);
   // Every place's functions ranked together, as C++ ranks argument-dependent lookup's and ordinary
   // lookup's (the walker's operatorFunction and GlobalScope::findFree do the same): from each place
   // the innermost scope declaring the name, and the friends.
@@ -3139,6 +3209,7 @@ auto GlobalScope::Impl::constFreeFunction(uint32_t symbol, const std::vector<con
       add(withNamespaceUsings(look, 0)); // (a namespace's `using ::operator==;`: the functions it names)
       break;
     }
+  hideGlobalsRedeclared(all, own);
   if (friends.decl)
     add(friends);
   if (all.empty())
@@ -4260,8 +4331,8 @@ auto GlobalScope::Impl::constString(LiteralExpr* l, const TypeContext& ctx) -> s
   }
   for (size_t i = l->token; i < toks->size() && (*toks)[i].getKind() == TokenKind::String; ++i)
   {
-    // `"type"sv`: the chars the quotes hold, as the walk types the literal (a suffix names no
-    // operator it calls).
+    // `"type"sv`: the chars the quotes hold (the literal is the argument of std::operator""sv, which
+    // the parser calls for the suffix).
     std::string spliced;
     std::string_view spelled = tokenSpelling(text, (*toks)[i], spliced);
     if (unitBits || prefixU8)
@@ -4929,7 +5000,10 @@ auto GlobalScope::Impl::constArrayInit(const Ty* t, Span<Expr*> values, const Ty
     std::vector<ConstValue> elements;
     for (size_t i = 0; i < count; ++i)
     {
-      std::optional<ConstValue> e = i < given.size() ? constConverted(given[i], array->inner) : constEmpty(types.unqualified(array->inner), true, depth + 1);
+      // (an element of `{ {I, I}... }` is a brace list its element's type takes: until 2026-12-01 no constant)
+      std::optional<ConstValue> e = i >= given.size()             ? constEmpty(types.unqualified(array->inner), true, depth + 1)
+                                    : constIsBraceList(given[i]) ? constFromBraceList(given[i], array->inner, depth + 1)
+                                                                 : constConverted(given[i], array->inner);
       if (!e)
         return std::nullopt;
       elements.push_back(*e);
@@ -5900,6 +5974,15 @@ auto GlobalScope::Impl::constFunctionAddress(FunctionDecl* f, const QualifiedNam
       target.args.push_back({p, a});
     }
   }
+  {
+    // (`&typed<u8, 1>` of `template<class T, T V>`: V a u8, the instance a call `typed<u8, 1>()` runs)
+    Subst values;
+    for (const auto& [param, arg] : target.args)
+      values.pairs.push_back({param, arg});
+    normalizeValueSubst(f->templateParams, values, depth + 1);
+    for (size_t i = 0; i < target.args.size(); ++i)
+      target.args[i].second = values.pairs[i].type;
+  }
   const Ty* ft = constTargetType(target, depth);
   // `auto`, `decltype(auto)`: the result the instance's body deduces, as the code generator types the instance
   // (typeOfDeclIn); until 2026-11-30 the address of such an instance was no constant, its type's result still `auto`.
@@ -5923,6 +6006,50 @@ auto GlobalScope::Impl::constFunctionAddress(FunctionDecl* f, const QualifiedNam
   if (member)
     return ConstValue::address(types.memberPointer(ft, target.owner), std::move(target), ConstValue::Kind::MemberPointer);
   return ConstValue::address(types.pointer(ft), std::move(target));
+}
+
+auto GlobalScope::Impl::constOverloadOfType(NameExpr* n, const Ty* want, const TypeContext& ctx, int depth)
+  -> std::optional<std::optional<ConstValue>>
+{
+  // The walk of an initializer alone (constInitializerOf's copy) has no target to choose by, and took the set's first
+  // function: until 2026-12-01 `constexpr f64 (*f)(f64) = thrice;` beside an i32 thrice(i32) declared first was no
+  // constant, and a template declared first beside a plain function of the type was taken for its instance.
+  if (!n || n->name.empty() || n->name.last().hasTemplateArgs || !want || want->kind != TyKind::Function || types.isDependent(want) ||
+      constLocal(n, ctx))
+    return std::nullopt;
+  Lookup l = lookupQualified(n->name, ctx.scope, ctx.locals, depth + 1, ctx.subst, ctx.elementPacks, ctx.elementIndex);
+  if (!l.overloads || l.overloads->size() < 2)
+    return std::nullopt;
+  // The plain functions of want's type are one function, however many declarations it has (`extern "C" int
+  // luaopen_base(lua_State*);` beside its definition: Lua's loadedlibs, constant data): the one the name resolved to
+  // when it is one of them, else its first.
+  std::optional<ConstValue> plain, instance;
+  int instances = 0;
+  for (const Entry& e : *l.overloads)
+  {
+    if (!e.decl || e.decl->kind != NodeKind::FunctionDecl)
+      continue;
+    auto* f = static_cast<FunctionDecl*>(e.decl);
+    std::optional<ConstValue> a = constFunctionAddress(f, n->name, ctx, depth + 1, want);
+    const Ty* at = a && a->isAddress() && a->type ? types.unqualified(a->type) : nullptr;
+    const Ty* ft = at && at->kind == TyKind::Pointer && at->inner ? types.unqualified(at->inner) : nullptr;
+    if (!ft || (ft != want && types.withNoexcept(ft, false) != want))
+      continue;
+    if (!f->templateParams.empty())
+    {
+      ++instances;
+      instance = a;
+    }
+    else if (!plain || f == n->resolved)
+      plain = a;
+  }
+  if (plain)
+    return plain;
+  if (instances == 1)
+    return instance;
+  if (instances == 0)
+    return std::nullopt;
+  return std::optional<ConstValue>(); // several instances: the most specialized template's ([over.over] 5), not yet
 }
 
 auto GlobalScope::Impl::constAddressOf(Expr* operand, const TypeContext& ctx, int depth, const Ty* want) -> std::optional<ConstValue>
@@ -5950,8 +6077,24 @@ auto GlobalScope::Impl::constAddressOf(Expr* operand, const TypeContext& ctx, in
           return std::nullopt; // which overload is the target type's to choose
       }
     }
+    if (d && d->kind == NodeKind::FunctionDecl && want) // `&thrice` of several functions: the one of want's type
+      if (std::optional<std::optional<ConstValue>> chosen = constOverloadOfType(n, want, ctx, depth))
+        return *chosen;
     if (d && d->kind == NodeKind::FunctionDecl)
       return constFunctionAddress(static_cast<FunctionDecl*>(d), n->name, ctx, depth, want);
+    // `&Traits::proc` of a reference to a function: the function's address, which is the reference's value (constAsDeclared).
+    if (d && d->kind == NodeKind::VariableDecl && !(d->flags & DF_Typedef) && constStaticStorage(d))
+    {
+      ConstTarget reference;
+      reference.decl = d;
+      reference.owner = constInstanceOf(d, n->name, ctx, depth);
+      const Ty* rt = constTargetType(reference, depth);
+      if (rt && rt->isReference() && types.unqualified(types.stripRef(rt))->kind == TyKind::Function)
+      {
+        std::optional<ConstValue> fn = constValue(x, ctx, depth + 1);
+        return fn && fn->isAddress() && fn->target->decl && fn->target->decl->kind == NodeKind::FunctionDecl ? fn : std::nullopt;
+      }
+    }
     if (d && d->kind == NodeKind::VariableDecl && d->parent && d->parent->kind == NodeKind::ClassDecl && !(d->flags & (DF_Static | DF_Typedef)))
     {
       if (n->name.parts.size() < 2)

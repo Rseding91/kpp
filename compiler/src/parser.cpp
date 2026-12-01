@@ -232,6 +232,21 @@ namespace
     }
     std::string_view spelling(const Token& t) const { return std::string_view(text + t.offset, t.length); }
     std::string_view spelling(int ahead = 0) const { return spelling(tok(ahead)); }
+    // What follows a string literal token's closing quote: a suffix the lexer kept in it (`"text"sv`: sv), one not
+    // starting with '_' (a program's own, `"text"_x`, is a token of its own).
+    std::string_view literalSuffix(const Token& t) const
+    {
+      std::string_view s = spelling(t);
+      size_t quote = s.rfind('"');
+      return quote == std::string_view::npos ? std::string_view() : s.substr(quote + 1);
+    }
+    // A message built here, kept as long as the file's nodes.
+    const char* keptMessage(const std::string& message)
+    {
+      char* kept = static_cast<char*>(out.arena.allocate(message.size() + 1, 1));
+      memcpy(kept, message.c_str(), message.size() + 1);
+      return kept;
+    }
     void advance()
     {
       if (pos < toks.size() - 1)
@@ -967,16 +982,29 @@ namespace
       if (at(TokenKind::String))
       {
         // A literal operator, `operator"" _km` or `operator""_km`: a function named `operator""_km`
-        // (a name of its own per suffix, which a literal with that suffix calls: userLiteral).
+        // (a name of its own per suffix, which a literal with that suffix calls: userLiteral). The
+        // standard library's `operator""sv` and `operator""s` too, whose suffix the literal's token
+        // holds: a program's suffix not starting with '_' is an error, as C++ reserves it for the
+        // standard library ([over.literal] 8), and a literal with it calls the library's
+        // (standardLiteral).
+        uint32_t literal = pos;
+        std::string suffix(literalSuffix(tok()));
         advance();
-        if (atIdent())
+        if (suffix.empty() && atIdent())
         {
-          part.special = 0;
-          part.symbol = symbols.intern("operator\"\"" + std::string(spelling()));
+          suffix = spelling();
           advance();
         }
-        else
+        if (suffix.empty())
+        {
           part.opToken = 0;
+          return true;
+        }
+        if (suffix[0] != '_' && !out.isLibrary && !roles) // (format mode reads the library's files as a program's)
+          errorAt(literal, keptMessage("operator\"\"" + suffix + ": a literal suffix that does not start with '_' is the standard "
+                                       "library's (C++ reserves it, [over.literal] 8): name it _" + suffix));
+        part.special = 0;
+        part.symbol = symbols.intern("operator\"\"" + suffix);
         return true;
       }
       // Conversion operator: operator Type
@@ -3910,6 +3938,64 @@ namespace
       part.symbol = symbols.intern("operator\"\"" + std::string(spelling()));
       callee->name.parts = makeSpanOf(std::vector<NamePart>{part});
       advance();
+      return literalOperatorCall(l, start, callee);
+    }
+
+    // A string literal with the standard library's suffix, `"text"sv` (a std::StringView) or `"text"s` (a std::String;
+    // `L"text"s` a std::WString): the call of std::operator""sv or std::operator""s with the literal and its length, as
+    // C++'s, which a kpp program has with no `using namespace std::literals` (kpp has no using-directive for std). Any
+    // other suffix not starting with '_' is an error, as in C++, where no literal operator has it. Until 2026-12-01 the
+    // suffix was dropped and the literal was its chars' array, silently: `f("abc"sv)` called f(const char*) over
+    // f(std::StringView), `chars == "abc"s` compared addresses, "a\0b"sv was one char long. In C++ (the converter's
+    // input) the literal stays as it is: the converter writes it unchanged.
+    Expr* standardLiteral(LiteralExpr* l, uint32_t start)
+    {
+      if (!isKpp())
+        return userLiteral(l, start);
+      std::string_view suffix;
+      uint32_t at = start;
+      for (uint32_t i = start; i < pos; ++i)
+        if (toks[i].getKind() == TokenKind::String)
+          if (std::string_view written = literalSuffix(toks[i]); !written.empty())
+          {
+            // (`"a"sv "b"sv` is one literal with that suffix; two suffixes, C++ refuses too)
+            if (!suffix.empty() && written != suffix)
+            {
+              errorAt(i, "two suffixes in one string literal (its pieces concatenate)");
+              return l;
+            }
+            suffix = written;
+            at = i;
+          }
+      // (a raw string's suffix is a token of its own, `R"(text)"sv`: an identifier right after it, no space between)
+      if (suffix.empty() && atIdent() && !spelling().starts_with("_") && toks[pos - 1].getKind() == TokenKind::String &&
+          toks[pos - 1].offset + toks[pos - 1].length == tok().offset)
+      {
+        suffix = spelling();
+        at = pos;
+        advance();
+      }
+      if (suffix.empty())
+        return userLiteral(l, start);
+      if (suffix != "s" && suffix != "sv")
+      {
+        errorAt(at, keptMessage("the suffix " + std::string(suffix) + " of a string literal is no suffix kpp has: the standard library's "
+                                "are s (a std::String) and sv (a std::StringView), and a program's own starts with '_' "
+                                "(operator\"\"_" + std::string(suffix) + ")"));
+        return l;
+      }
+      NameExpr* callee = node<NameExpr>(start);
+      NamePart part;
+      part.symbol = symbols.intern("operator\"\"" + std::string(suffix));
+      callee->name.parts = libraryNameParts(part);
+      callee->name.global = true;
+      return literalOperatorCall(l, start, callee);
+    }
+
+    // The call of a literal operator with the literal (C++'s [lex.ext]: a number as itself, a string with its length after
+    // it, sizeof(s) / sizeof(*s) - 1 written with no literal of its own).
+    Expr* literalOperatorCall(LiteralExpr* l, uint32_t start, NameExpr* callee)
+    {
       CallExpr* call = node<CallExpr>(start);
       call->callee = callee;
       std::vector<Expr*> args{l};
@@ -5988,7 +6074,12 @@ namespace
       }
       advance();
       skipAttributes();
-      skipMacroSpecifier();
+      // (and a name in capitals between the keyword and the name of a class whose bases or `final` follow it: OpenTTD's
+      // `struct EMPTY_BASES PoolID : PoolIDBase`, stdafx.h's EMPTY_BASES being MSVC's __declspec(empty_bases) or nothing)
+      // (not the name of a class that is final, `class C4 final : public C1`)
+      if (!skipMacroSpecifier() && !isC() && !isKpp() && atMacroName() && atIdent(1) && spelling(1) != "final" &&
+          (at(P::Colon, 2) || (atIdent(2) && spelling(2) == "final")))
+        advance();
       ClassDecl* c = decl<ClassDecl>(start);
       c->keyword = keyword;
       c->flags |= flags;
@@ -8204,13 +8295,14 @@ namespace
       advance();
       Type* t = parseType();
       bool type = t && at(P::RParen) && (t->kind != NodeKind::NamedType || isTemplateTypeName(t) || isLocalTypeName(t));
-      // Or a parenthesised name that a name, literal, `!` or `~` follows, which only a cast can be
-      // followed by: `(uint32)(uint8)Pos[1]` (Unreal's Utf8Iterator.cpp) is `(uint32)((uint8)Pos[1])`.
+      // Or a parenthesised name that a name, literal, `!`, `~` or `::` follows, which only a cast can be
+      // followed by: `(uint32)(uint8)Pos[1]` (Unreal's Utf8Iterator.cpp) is `(uint32)((uint8)Pos[1])`, and OpenTTD's
+      // `(ScriptRoad::RoadType)(uint)::RoadVehInfo(engine_id)->roadtype` casts `(uint)::RoadVehInfo(...)`.
       if (t && !type && at(P::RParen))
       {
         advance();
         type = atIdent() || at(TokenKind::Number) || at(TokenKind::String) || at(TokenKind::Char) || at(P::Bang) || at(P::Tilde) ||
-               at(Kw::this_) || at(Kw::true_) || at(Kw::false_) || at(Kw::nullptr_);
+               at(Kw::this_) || at(Kw::true_) || at(Kw::false_) || at(Kw::nullptr_) || at(P::ColonColon);
       }
       restore(save);
       scratch.resize(mark);
@@ -8511,7 +8603,7 @@ namespace
               error("a name next to a string literal (only string literals concatenate)");
             advance();
           }
-          return userLiteral(l, start);
+          return standardLiteral(l, start);
         }
         case TokenKind::Keyword:
           switch (Kw(tok().id))

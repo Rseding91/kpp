@@ -60,7 +60,8 @@ key equality), made when the container is constructed and copied along with it, 
 that carry state work.
 
 The function objects: `Less<T>` (`a < b`), `Greater<T>` (`b < a`), `EqualTo<T>` (`a == b`),
-`Hash<T>` (`hashOf(a)`) and `Identity` (std::identity: its argument as it is, as the same reference). `Less<>`, `Greater<>` and `EqualTo<>` (T left at its default, void)
+`NotEqualTo<T>` (`a != b`), `Hash<T>` (`hashOf(a)`) and `Identity` (std::identity: its argument as it is, as the same
+reference). `Less<>`, `Greater<>`, `EqualTo<>` and `NotEqualTo<>` (T left at its default, void)
 take operands of any two types and are **transparent**: they declare a member type
 `is_transparent`. When an ordered container's comparator is transparent (any comparator that
 declares `is_transparent`; `isTransparent<C>` tells), its lookups (find, contains, count,
@@ -203,4 +204,13 @@ std::is_convertible and std::negation: isEnum, isConvertible and `!B::value` so,
 IsAssignable (std::is_assignable_v and std::is_assignable: whether `declval<T>() = declval<U>()` is well-formed, a
 requires-expression), InvokeResult (std::invoke_result_t: invoke's result type), AddVolatile, conjunction and
 disjunction (std::conjunction_v, disjunction_v) and CommonType (std::common_type_t: `c ? a : b`'s type, decayed); core/UtilityExt.kpp addressOf (std::addressof: past a class's unary
-operator&) and launder.
+operator&) and launder. core/Concepts.kpp has the concepts ConvertibleTo and EqualityComparable (std::convertible_to:
+isConvertible<From, To>; std::equality_comparable: `a == b` and `a != b` well-formed), which a type-constraint names
+(`{ a.base() } -> std::ConvertibleTo<i64>`, `template <std::EqualityComparable T>`): concepts since 2026-12-01, variable
+templates before, which a type-constraint may not name. Since 2026-12-01 also SameAs, DerivedFrom, Integral,
+SignedIntegral, UnsignedIntegral and FloatingPoint (std::same_as, derived_from, integral, signed_integral,
+unsigned_integral, floating_point), defined as C++ defines them, so that one subsumes another as there (a template taking
+a SignedIntegral is chosen over one taking an Integral for an i32): SameAs is isSame both ways; DerivedFrom<D, B> a
+public base B of D, or D itself, a class; Integral isIntegral (bool and the character types, a const one too, no
+reference); SignedIntegral an Integral that isSigned, UnsignedIntegral one that is not (bool is one); FloatingPoint
+isFloatingPoint.

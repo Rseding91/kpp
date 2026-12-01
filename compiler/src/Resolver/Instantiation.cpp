@@ -390,32 +390,77 @@ auto GlobalScope::Impl::directBaseInstances(const Ty* t, Scope* cls, int depth) 
 
 auto GlobalScope::Impl::normalizeValueArgs(Span<Decl*> params, std::vector<const Ty*>& args, Decl* def, int depth) -> void
 {
-  for (size_t i = 0; i < args.size() && i < params.size(); ++i)
+  // (A pack's elements were left as written until 2026-12-01: `IntSeq<u8, 1>` and `IntSeq<u8, u8(1)>` of `template<class
+  // T, T... I>` were two classes, each with its static members, silently; a function deduced I's elements as ints.)
+  for (size_t i = 0; i < args.size() && !params.empty(); ++i)
   {
-    auto* p = static_cast<TemplateParamDecl*>(params[i]);
+    size_t at = std::min(i, params.size() - 1); // the parameter args[i] is for: the last one's pack past its position
+    auto* p = static_cast<TemplateParamDecl*>(params[at]);
+    if (at < i && !p->isPack)
+      break;
     const Ty* a = args[i];
-    if (p->isType || p->isPack || !p->valueType || !a || a->kind != TyKind::Value || a->decl)
+    if (p->isType || !p->valueType || !a || a->kind != TyKind::Value || a->decl)
       continue; // a function as a constant keeps its own type
+    // The parameters before it by name, as its type may name them alone (`template<class T, Mode Mode>`: Mode the
+    // enumeration, not the parameter itself).
     LocalStack own;
     Subst s;
-    for (size_t k = 0; k < params.size(); ++k)
+    for (size_t k = 0; k < at; ++k)
+    {
       own.push(static_cast<TemplateParamDecl*>(params[k])->name, params[k]);
-    for (size_t k = 0; k < i; ++k)
       s.pairs.push_back({params[k], args[k]});
+    }
     TypeContext vctx{lexicalScopeOf(def), &own, s.pairs.empty() ? nullptr : &s, def->file ? def->file->tokens : nullptr,
                      def->file ? def->file->text : std::string_view()};
-    const Ty* of = types.unqualified(convertType(p->valueType, vctx, depth + 1));
-    if (of && of->isKnown() && !types.isDependent(of) && of != a->inner)
-    {
-      // (a floating one by its value, its bits in the parameter's type: a float's 0.5f for a double parameter is 0.5)
-      bool floatingArg = a->inner && types.unqualified(a->inner)->kind == TyKind::Float;
-      if (of->kind == TyKind::Float)
-        args[i] = types.valueType(of, TypeTable::floatBits(floatingArg ? TypeTable::floatOfBits(a->value, types.unqualified(a->inner)->bits)
-                                                                          : a->inner && a->inner->isUnsigned ? double(uint64_t(a->value)) : double(a->value), of->bits));
-      else if (!floatingArg)
-        args[i] = types.valueType(of, of->kind == TyKind::Bool ? int64_t(a->value != 0) : a->value);
-    }
+    args[i] = valueArgumentAs(a, types.unqualified(convertType(p->valueType, vctx, depth + 1)));
   }
+}
+
+auto GlobalScope::Impl::normalizeValueSubst(Span<Decl*> params, Subst& s, int depth) -> void
+{
+  for (size_t i = 0; i < params.size(); ++i)
+  {
+    auto* p = static_cast<TemplateParamDecl*>(params[i]);
+    if (p->isType || !p->valueType)
+      continue;
+    Subst::Pair* bound = nullptr;
+    for (Subst::Pair& pair : s.pairs)
+      if (pair.param == p)
+        bound = &pair;
+    const Ty* a = bound ? bound->type : nullptr;
+    if (!a || !(a->kind == TyKind::Pack || (a->kind == TyKind::Value && !a->decl)))
+      continue;
+    LocalStack own; // (the parameters before it, as normalizeValueArgs has them)
+    for (size_t k = 0; k < i; ++k)
+      own.push(static_cast<TemplateParamDecl*>(params[k])->name, params[k]);
+    TypeContext vctx{lexicalScopeOf(p), &own, &s, p->file ? p->file->tokens : nullptr, p->file ? p->file->text : std::string_view()};
+    const Ty* of = types.unqualified(convertType(p->valueType, vctx, depth + 1));
+    if (!of || !of->isKnown() || types.isDependent(of) || of->kind == TyKind::Pack)
+      continue;
+    if (a->kind != TyKind::Pack)
+    {
+      bound->type = valueArgumentAs(a, of);
+      continue;
+    }
+    std::vector<const Ty*> elements;
+    for (const Ty* e : a->args)
+      elements.push_back(valueArgumentAs(e, of));
+    bound->type = types.pack(Span<const Ty*>{elements.data(), uint32_t(elements.size())});
+  }
+}
+
+auto GlobalScope::Impl::valueArgumentAs(const Ty* a, const Ty* of) -> const Ty*
+{
+  if (!a || a->kind != TyKind::Value || a->decl || !of || !of->isKnown() || types.isDependent(of) || of == a->inner)
+    return a;
+  // (a floating one by its value, its bits in the parameter's type: a float's 0.5f for a double parameter is 0.5)
+  bool floatingArg = a->inner && types.unqualified(a->inner)->kind == TyKind::Float;
+  if (of->kind == TyKind::Float)
+    return types.valueType(of, TypeTable::floatBits(floatingArg ? TypeTable::floatOfBits(a->value, types.unqualified(a->inner)->bits)
+                                                                 : a->inner && a->inner->isUnsigned ? double(uint64_t(a->value)) : double(a->value), of->bits));
+  if (floatingArg)
+    return a;
+  return types.valueType(of, of->kind == TyKind::Bool ? int64_t(a->value != 0) : a->value);
 }
 
 auto GlobalScope::Impl::derivesFromInstance(const Ty* t, Scope* cls, const Ty* base, int depth) -> bool
@@ -1893,14 +1938,41 @@ auto GlobalScope::Impl::typeOfTypeDecl(Decl* d, const Lookup& l, const NamePart&
         }
       }
       normalizeValueArgs(params, args, def, depth);
-      if ((!params.empty() || noPrimary) && (!enclosing || (def->attributes & ATTR_Specialized)))
+      // `Nest<I - 1, T*>` in a member of Nest's primary: the injected class name, written with
+      // arguments, names the template, whose specialisations they may pick (where it is declared).
+      Lookup entries = l;
+      if (!entries.overloads && lastPart.hasTemplateArgs && (def->attributes & ATTR_Specialized) && lastPart.symbol != UINT32_MAX)
+        if (Lookup home; lookupAt(lexicalScopeOf(def), lastPart.symbol, home, depth + 1, false) && home.overloads)
+          entries = home;
+      // The primary's instance these arguments name, whose match is cached as resolveSpecialization's is (the same answer:
+      // the specialization, unknown for an argument not worked out, or the instance itself), for known arguments. Until
+      // 2026-12-01 each conversion of a written name matched anew, every pattern deduced from the arguments whole: OpenTTD's
+      // network command dispatch table, 146 commands by 27 callbacks, each instance converting `std::tuple_element_t<Tcb,
+      // decltype(_callback_tuple)>` (TupleElement of a const Tuple of 27 function pointers) and CallbackArgsHelper's
+      // arguments, took OpenTTD's check to 354 s (12.7 s with this, and lookupWritten's and the type table's answers kept).
+      const Ty* whole = noPrimary ? nullptr : types.classType(def, Span<const Ty*>{args.data(), uint32_t(args.size())});
+      // (Matched among the specializations resolveSpecialization's lookup finds: the same answer only then.)
+      bool cacheable = whole && (def->attributes & ATTR_Specialized) && whole->isKnown() && !types.isDependent(whole) && !mentionsUnknown(whole);
+      if (cacheable)
       {
-        // `Nest<I - 1, T*>` in a member of Nest's primary: the injected class name, written with
-        // arguments, names the template, whose specialisations they may pick (where it is declared).
-        Lookup entries = l;
-        if (!entries.overloads && lastPart.hasTemplateArgs && (def->attributes & ATTR_Specialized) && lastPart.symbol != UINT32_MAX)
-          if (Lookup home; lookupAt(lexicalScopeOf(def), lastPart.symbol, home, depth + 1, false) && home.overloads)
-            entries = home;
+        Lookup home;
+        const QualifiedName& name = static_cast<ClassDecl*>(def)->name;
+        cacheable = !name.empty() && lookupAt(lexicalScopeOf(def), name.last().symbol, home, 1) && home.overloads && home.overloads == entries.overloads;
+      }
+      const Ty* cached = nullptr;
+      if (cacheable)
+      {
+        std::lock_guard lock(specializationCacheMutex);
+        if (auto it = specializationCache.find(whole); it != specializationCache.end() && cachedNestingFits(it->second.needed))
+        {
+          replayUses(it->second.uses);
+          cached = it->second.type;
+        }
+      }
+      if (cached && cached != whole)
+        return cached;
+      if (!cached && (!params.empty() || noPrimary) && (!enclosing || (def->attributes & ATTR_Specialized)))
+      {
         // A member template's specialisations are matched by its own arguments, the enclosing instance's bound to the
         // enclosing template's parameters: `Outer<i32>::Impl<f64, false>` is `template<typename T> struct Impl<T, false>` of
         // Outer<R>, T f64 and R i32, whose members may name R. Until 2026-11-30 no class, rather than the primary's (Unreal's
@@ -1912,16 +1984,22 @@ auto GlobalScope::Impl::typeOfTypeDecl(Decl* d, const Lookup& l, const NamePart&
         // As if asked from the top, whoever asks from how deep (a type nested 20 deep picked the
         // primary template: the match's own bounds counted from the asker's depth); a level as a
         // cached computation is (CachedEvaluation), which bounds a recursion through matches.
+        CollectUses collected;
         CachedEvaluation level;
         if (!level.ok)
           return types.unknown();
-        if (const Ty* spec = matchSpecialization(entries, ownArgs, 1, nullptr, enclosing ? &outer : nullptr))
-          return spec; // a full specialisation is its own class; a partial one keeps its own parameters' arguments
+        const Ty* spec = matchSpecialization(entries, ownArgs, 1, nullptr, enclosing ? &outer : nullptr);
         // An argument the checker could not work out (`TAndValue<TIsPODType<T>::Value>` of an `__is_pod` kpp has not, no
         // constant): which of the template's classes it names is not known, so none, never the primary template (until
         // 2026-11-30 the primary, silently: Unreal's TCallTraits passed a TUniquePtr by value, TAndValue's primary being true).
-        if ((def->attributes & ATTR_Specialized) && argsUndecided(args))
-          return types.unknown();
+        const Ty* result = spec ? spec : (def->attributes & ATTR_Specialized) && argsUndecided(args) ? types.unknown() : whole;
+        if (cacheable && !level.tripped() && !level.cutFromOutside())
+        {
+          std::lock_guard lock(specializationCacheMutex);
+          specializationCache.emplace(whole, Specialization{result, collected.uses, level.needed()});
+        }
+        if (result != whole && result)
+          return result; // a full specialisation is its own class; a partial one keeps its own parameters' arguments
       }
       if (noPrimary && !argsDependent(args))
         return types.unknown(); // specialisations only, none for these arguments: no class
@@ -2387,6 +2465,9 @@ auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) 
           TypeContext c2{ctx.scope, ctx.locals, &qs, ctx.tokens, ctx.text};
           c2.elementPacks = ctx.elementPacks; // (its written arguments are a pattern's own nodes still)
           c2.elementIndex = ctx.elementIndex;
+          // (and an expansion's element's: an expansion in them expands the packs whole, `TProperties::mixin<Typedef<TBaseType,
+          // TTag, TProperties...>, TBaseType>...` of OpenTTD's StrongType::Typedef, whose TProperties are class templates)
+          c2.wholePacks = ctx.wholePacks;
           return typeOfTypeDecl(l.decl, l, n->name.last(), c2, depth);
         }
         // `typename Dialog<T>::ResultMapping::value_type` in Dialog's out-of-line member: the
@@ -2410,6 +2491,7 @@ auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) 
           // pack of bases names element k's base (until 2026-11-07 the whole pack's, Leaf<int, char>).
           c2.elementPacks = ctx.elementPacks;
           c2.elementIndex = ctx.elementIndex;
+          c2.wholePacks = ctx.wholePacks;
           return typeOfTypeDecl(l.decl, l, n->name.last(), c2, depth);
         }
       }
@@ -2615,19 +2697,36 @@ auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) 
       Type* pattern = static_cast<PackType*>(t)->pattern;
       TypeContext whole = ctx;
       whole.elementPacks = nullptr; // (an expansion in an expansion's pattern: its packs whole, `g<Ts...>()`)
+      // Inside a pattern converted for one element of another expansion (ctx.wholePacks binds the packs whole, ctx.subst
+      // to that element): this expansion expands the packs it names whole, as C++ expands a pack by the innermost
+      // expansion naming it ([temp.variadic] 5), as the interpreter's expansions do. Until 2026-12-01 they were the
+      // element, so `struct Holder : Mixin<List<Ts...>, Ts>...` derived from Mixin<List<i32>, i32> and Mixin<List<f64>,
+      // f64> where C++'s Holder<i32, f64> derives from Mixin<List<i32, f64>, i32> and Mixin<List<i32, f64>, f64>: a
+      // static member reading `Self::count` through it gave 1 for 2, silently, and OpenTTD's StrongType::Typedef, whose
+      // mixins take the class itself, `TProperties::mixin<Typedef<TBaseType, TTag, TProperties...>, TBaseType>...`,
+      // compared another class (spec templates/nested_expansion_in_a_pack_of_bases).
+      Subst wholeSubst;
+      if (ctx.subst && ctx.wholePacks && ctx.wholePacks != ctx.subst)
+      {
+        wholeSubst = *ctx.subst;
+        for (Subst::Pair& q : wholeSubst.pairs)
+          if (const Ty* w = ctx.wholePacks->find(q.param); w && w->kind == TyKind::Pack && q.type && q.type->kind != TyKind::Pack)
+            q.type = w;
+        whole.subst = &wholeSubst;
+      }
       std::vector<Decl*> packs;
-      if (ctx.subst && !isBarePack(pattern))
-        packsNamedIn(pattern, *ctx.subst, packs, 0, ctx.locals);
+      if (whole.subst && !isBarePack(pattern))
+        packsNamedIn(pattern, *whole.subst, packs, 0, ctx.locals);
       if (packs.empty())
         return convertType(pattern, whole, depth + 1);
-      size_t n = ctx.subst->find(packs[0])->args.size();
+      size_t n = whole.subst->find(packs[0])->args.size();
       for (Decl* pack : packs)
-        if (ctx.subst->find(pack)->args.size() != n)
+        if (whole.subst->find(pack)->args.size() != n)
           return types.unknown(); // packs of different lengths in one expansion
       std::vector<const Ty*> elements;
       for (size_t i = 0; i < n; ++i)
       {
-        Subst element = *ctx.subst;
+        Subst element = *whole.subst;
         for (Subst::Pair& pair : element.pairs)
           if (std::find(packs.begin(), packs.end(), pair.param) != packs.end())
             pair.type = pair.type->args[i];
@@ -4043,7 +4142,8 @@ auto GlobalScope::Impl::deduce(const Ty* pattern, const Ty* arg, Subst& out, int
         // the primary template's arguments it stands for (Owner<int, Del<int>>).
         deduceClassArgs(pattern->args, Span<const Ty*>{given.data(), uint32_t(given.size())}, out, depth);
       }
-      else if (a->kind == TyKind::Class && a->decl && pattern->decl && pattern->decl->ownScope && !pattern->args.empty())
+      else if (a->kind == TyKind::Class && a->decl && pattern->decl && pattern->decl->ownScope && !pattern->args.empty() &&
+               !out.ofSpecialization)
       {
         // `const Opt<T>&` given a class derived from Opt<int>: T from that base, as C++ has it.
         // Of several bases of the template, direct or not (Holder<2, int>, Holder<1, double> of

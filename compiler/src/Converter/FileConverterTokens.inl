@@ -521,7 +521,7 @@
       // The preprocessor's file and line in the body are the use's (`__FILE__` in a header's
       // release_assert-like macro).
       std::string text = this->renameOutsideArguments(withFileAndLine(untagged(rescanMacros(expandMacroOnce(m, args, spellings, useOffset), useOffset), true), useOffset));
-      text = withTestMarksResolved(std::move(text));
+      text = parenthesizeShiftsAfterLessText(withTestMarksResolved(std::move(text)));
       return atDeclarationScope(useOffset) ? bracedObjects(std::move(text)) : text;
     }
     // Whether the text at offset stands at namespace or class scope, outside every function body:
@@ -785,23 +785,23 @@
                 continue;
               }
             }
-            auto kf = declaresFunction(name) ? knownFunctionMacros.end() : knownFunctionMacros.find(name);
-            size_t close = kf != knownFunctionMacros.end() && j < result.size() && result[j] == '(' ? closingParen(result, j) : std::string::npos;
+            const std::string* kf = declaresFunction(name) ? nullptr : knownFunctionMacroFor(name);
+            size_t close = kf && j < result.size() && result[j] == '(' ? closingParen(result, j) : std::string::npos;
             if (close != std::string::npos)
             {
               // As in convertTokens: $1 stands for the argument text.
-              size_t dollar = kf->second.find("$1");
+              size_t dollar = kf->find("$1");
               if (dollar == std::string::npos)
-                next += withFileAndLine(kf->second, useOffset);
+                next += withFileAndLine(*kf, useOffset);
               else
-                next += withFileAndLine(kf->second.substr(0, dollar), useOffset) + result.substr(j + 1, close - j - 1) +
-                        withFileAndLine(kf->second.substr(dollar + 2), useOffset);
+                next += withFileAndLine(kf->substr(0, dollar), useOffset) + result.substr(j + 1, close - j - 1) +
+                        withFileAndLine(kf->substr(dollar + 2), useOffset);
               changed = true;
               i = close + 1;
               continue;
             }
-            auto am = declaresFunction(name) ? argumentMacros.end() : argumentMacros.find(name);
-            close = am != argumentMacros.end() && j < result.size() && result[j] == '(' ? closingParen(result, j) : std::string::npos;
+            const std::string* am = declaresFunction(name) ? nullptr : argumentMacroFor(name);
+            close = am && j < result.size() && result[j] == '(' ? closingParen(result, j) : std::string::npos;
             if (close != std::string::npos)
             {
               // The arguments are text here already: $N and #N both come from it.
@@ -831,9 +831,9 @@
                   argStart = k + 1;
                 }
               }
-              if (args.size() == arityOf(am->second))
+              if (args.size() == arityOf(*am))
               {
-                next += expandArguments(am->second, args, args);
+                next += expandArguments(*am, args, args);
                 changed = true;
                 i = close + 1;
                 continue;
@@ -2374,6 +2374,50 @@
         }
       todo(toks[first].offset, "std::to_string without the std:: rename's edit");
     }
+    // A path's native() given to a parameter of a narrow string (std::string_view, std::string) is its string(): C++'s
+    // path off Windows is narrow, its native() the string string() gives, where kpp's path is wide on every target, its
+    // native() a WString (docs/stdlib-conformance.md). OpenTTD's `FS2OTTD(dir_entry.path().filename().native())`, its
+    // FS2OTTD taking a std::string_view off Windows (14 calls); on Windows FS2OTTD takes a std::wstring_view, and the
+    // call stays. A member the program declares is no path's (`handle.native()`), nor one given to any other parameter.
+    void pathNativeAsString(CallExpr* call)
+    {
+      if (in.c || call->callee->kind != NodeKind::NameExpr)
+        return;
+      Decl* f = static_cast<NameExpr*>(call->callee)->resolved;
+      if (!f || f->kind != NodeKind::FunctionDecl)
+        return;
+      auto* function = static_cast<FunctionDecl*>(f);
+      auto narrowString = [&](const Type* t)
+      {
+        while (t && (t->kind == NodeKind::ConstType || t->kind == NodeKind::LRefType))
+          t = t->kind == NodeKind::ConstType ? static_cast<const ConstType*>(t)->inner : static_cast<const LRefType*>(t)->referenced;
+        if (!t || t->kind != NodeKind::NamedType)
+          return false;
+        const QualifiedName& n = static_cast<const NamedType*>(t)->name;
+        return n.parts.size() == 2 && !n.parts[0].hasTemplateArgs && !n.parts[1].hasTemplateArgs && n.parts[0].symbol != UINT32_MAX &&
+               n.parts[1].symbol != UINT32_MAX && symbols.name(n.parts[0].symbol) == "std" &&
+               (symbols.name(n.parts[1].symbol) == "string_view" || symbols.name(n.parts[1].symbol) == "string");
+      };
+      for (size_t i = 0; i < call->args.size() && i < function->params.size(); ++i)
+      {
+        Expr* a = call->args[i];
+        if (!a || a->kind != NodeKind::CallExpr || !static_cast<CallExpr*>(a)->args.empty() || !static_cast<CallExpr*>(a)->callee ||
+            static_cast<CallExpr*>(a)->callee->kind != NodeKind::MemberExpr)
+          continue;
+        auto* m = static_cast<MemberExpr*>(static_cast<CallExpr*>(a)->callee);
+        const QualifiedName& member = m->member;
+        if ((m->resolved && !(m->resolved->file && m->resolved->file->isLibrary)) || member.parts.size() != 1 || member.parts[0].hasTemplateArgs ||
+            member.parts[0].special != 0 || member.parts[0].symbol == UINT32_MAX || symbols.name(member.parts[0].symbol) != "native")
+          continue;
+        if (function->params[i]->kind != NodeKind::ParamDecl || !narrowString(static_cast<ParamDecl*>(function->params[i])->type))
+          continue;
+        uint32_t name = m->token + 1; // (a member's token is its `.` or `->`)
+        if (name >= toks.size() || spelling(name) != "native")
+          continue;
+        replace(toks[name].offset, toks[name].length, "string");
+        counts.add("a path's native() given to a narrow string parameter written string() (kpp's path is wide on every target)");
+      }
+    }
     bool rewritePrintfCall(CallExpr* call)
     {
       if (call->args.empty())
@@ -2929,6 +2973,81 @@
       }
     }
 
+    // parenthesizeShiftsAfterLess on a macro's expansion, which is no token of the file (monocypher-ed25519.cpp's `#define
+    // FOR(i, min, max) for (size_t i = min; i < max; i++)` used as `FOR (i, 0, message_size >> 7)`, so `i < message_size
+    // >> 7`, which kpp reads two ways: "`a < b >> c` reads two ways", design.md 22). The same rule on its text: where a
+    // `<` with space before it after a name, `)` or `]` has a `>>` at its level before what ends a relational operator's
+    // right side, that side is written in parentheses, which C++ reads the same.
+    std::string parenthesizeShiftsAfterLessText(std::string text)
+    {
+      auto skipLiteral = [&](size_t q) -> size_t
+      {
+        if (size_t raw = rawStringEnd(text, q); raw != std::string_view::npos)
+          return raw;
+        if (text[q] != '"' && (text[q] != '\'' || isDigitSeparator(text, q)))
+          return q;
+        size_t e = q + 1;
+        while (e < text.size() && text[e] != text[q] && text[e] != '\n')
+          e += text[e] == '\\' ? 2 : 1;
+        return std::min(e + 1, text.size());
+      };
+      for (size_t p = 1; p < text.size(); ++p)
+      {
+        if (size_t skipped = skipLiteral(p); skipped != p)
+        {
+          p = skipped - 1;
+          continue;
+        }
+        if (text[p] != '<' || text[p - 1] != ' ' || (p + 1 < text.size() && (text[p + 1] == '<' || text[p + 1] == '=')))
+          continue;
+        size_t before = text.find_last_not_of(" \t", p - 1);
+        if (before == std::string::npos || !(isIdentChar(text[before]) || text[before] == ')' || text[before] == ']'))
+          continue;
+        bool shift = false;
+        size_t end = p + 1;
+        for (int depth = 0; end < text.size(); ++end)
+        {
+          if (size_t skipped = skipLiteral(end); skipped != end)
+          {
+            end = skipped - 1;
+            continue;
+          }
+          char c = text[end];
+          char next = end + 1 < text.size() ? text[end + 1] : 0;
+          if (c == '(' || c == '[' || c == '{')
+            ++depth;
+          else if (c == ')' || c == ']' || c == '}')
+          {
+            if (depth-- == 0)
+              break;
+          }
+          else if (depth > 0)
+            continue;
+          else if ((c == '-' && next == '>') || (c == ':' && next == ':'))
+            ++end; // (`->`, `::`: no operator that ends the side)
+          else if (c == '>' && next == '>' && !(end + 2 < text.size() && text[end + 2] == '='))
+          {
+            shift = true;
+            ++end;
+          }
+          else if (c == ';' || c == ',' || c == '?' || c == ':' || c == '<' || c == '>' || c == '=' || c == '&' || c == '|' || c == '^' ||
+                   (c == '!' && next == '=') || c == '\n')
+            break;
+        }
+        if (!shift)
+          continue;
+        size_t from = text.find_first_not_of(" \t", p + 1);
+        size_t to = text.find_last_not_of(" \t", end - 1) + 1;
+        if (from == std::string::npos || from >= to)
+          continue;
+        text.insert(to, ")");
+        text.insert(from, "(");
+        counts.add("comparisons with a shift in a macro's expansion written in parentheses (`i < (n >> 7)`)");
+        p = from;
+      }
+      return text;
+    }
+
     void convertTokens()
     {
       parenthesizeShiftsAfterLess();
@@ -3018,6 +3137,18 @@
           counts.add("C++ names `This` renamed (kpp's keyword)");
           continue;
         }
+        if (t.getKind() == TokenKind::Identifier && kppNumberName(spelling(i)) &&
+            !(i > 0 && (toks[i - 1].is(P::Dot) || toks[i - 1].is(P::Arrow) || toks[i - 1].is(P::ColonColon))))
+          if (auto l = localNames.find(std::string(spelling(i))); l != localNames.end())
+            if (std::any_of(l->second.begin(), l->second.end(), [&](auto range) { return range.first <= t.offset && t.offset < range.second; }))
+            {
+              // A local or parameter named as one of kpp's number types (Monocypher's `size_t i16 = 0;`), which are built in:
+              // only a data member, member function or enumerator may take one's name (design.md 13). Renamed, where it is in
+              // scope (to its function's end).
+              replace(t.offset, t.length, std::string(spelling(i)) + "_");
+              counts.add("locals and parameters named as a kpp number type renamed (`i16` is i16_)");
+              continue;
+            }
         if (in.c && t.getKind() == TokenKind::Identifier && lookupKeyword(spelling(i)) != UINT32_MAX)
         {
           // A C name that is a C++ keyword (trio's `class`, curl's `new`): kpp has the keyword.
@@ -4256,12 +4387,12 @@
               }
             }
           }
-          auto am = declaresFunction(name) ? argumentMacros.end() : argumentMacros.find(name);
-          if (am != argumentMacros.end() && toks[i + 1].is(P::LParen))
+          const std::string* am = declaresFunction(name) ? nullptr : argumentMacroFor(name);
+          if (am && toks[i + 1].is(P::LParen))
           {
             // Recorded with its arguments' token ranges; the tokens inside stay in the stream for
             // the other rewrites, and run() replaces the whole use.
-            ArgumentMacroUse use{t.offset, 0, {}, &am->second};
+            ArgumentMacroUse use{t.offset, 0, {}, am};
             uint32_t j = i + 2, argStart = j;
             int depth = 0;
             for (; j < toks.size(); ++j)
@@ -4282,7 +4413,7 @@
               use.args.push_back({toks[argStart].offset, endOffset(j - 1)});
               use.end = endOffset(j);
             }
-            if (use.end && use.args.size() == arityOf(am->second))
+            if (use.end && use.args.size() == arityOf(*am))
             {
               argumentMacroUses.push_back(std::move(use));
               counts.add("argument macro expanded");
@@ -4291,8 +4422,8 @@
               todo(t.offset, name + " with arguments it does not take: left as written");
             continue;
           }
-          auto kf = declaresFunction(name) ? knownFunctionMacros.end() : knownFunctionMacros.find(name);
-          if (kf != knownFunctionMacros.end() && toks[i + 1].is(P::LParen))
+          const std::string* kf = declaresFunction(name) ? nullptr : knownFunctionMacroFor(name);
+          if (kf && toks[i + 1].is(P::LParen))
           {
             int depth = 0;
             uint32_t j = i + 1;
@@ -4307,9 +4438,9 @@
             {
               // The text before $1 replaces `MACRO(`, the text after it the closing `)`; the
               // argument's own tokens stay in the stream for the other rewrites.
-              size_t dollar = kf->second.find("$1");
-              std::string before = withFileAndLine(dollar == std::string::npos ? kf->second : kf->second.substr(0, dollar), t.offset);
-              std::string after = withFileAndLine(dollar == std::string::npos ? std::string() : kf->second.substr(dollar + 2), t.offset);
+              size_t dollar = kf->find("$1");
+              std::string before = withFileAndLine(dollar == std::string::npos ? *kf : kf->substr(0, dollar), t.offset);
+              std::string after = withFileAndLine(dollar == std::string::npos ? std::string() : kf->substr(dollar + 2), t.offset);
               if (dollar == std::string::npos && j > i + 2)
               {
                 // The arguments go with the macro (LOG_DEBUG is `((void)0)` here); the use stays

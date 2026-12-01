@@ -150,7 +150,17 @@ builds win less unless machine code is cached per function.
   `Small<decltype(V)>` ([temp.param] 4), as a type parameter's against its own (2026-11-29, Unreal's
   UnifiedError; templates/constrained_auto_template_parameter); one anywhere else (a variable's, a
   result's) is an error until it is checked (templates/constrained_auto_parameter,
-  templates/constrained_auto_variable_is_not_supported_yet).
+  templates/constrained_auto_variable_is_not_supported_yet). A type-constraint names a concept
+  ([temp.param] 2, [expr.prim.req.compound] 1.3): one naming a variable template, a function or, in a
+  compound requirement, a type is an error, as C++'s "expected concept name" (2026-12-01: such a
+  parameter took every argument and such a requirement was false, silently, the library's
+  ConvertibleTo being a variable template; templates/type_constraint_naming_no_concept_is_error); a
+  template parameter's type name is a constant parameter of that type (`template<Mode M>`). The
+  library's ConvertibleTo and EqualityComparable are concepts
+  (library/convertible_to_and_equality_comparable_are_concepts), and so are its SameAs, DerivedFrom,
+  Integral, SignedIntegral, UnsignedIntegral and FloatingPoint, defined as C++'s <concepts> defines them
+  so that they subsume one another as there (2026-12-01, OpenTTD's `const std::integral auto&`;
+  library/same_as_integral_and_the_other_core_concepts).
 - Deduction from several arguments (2026-11-05): a template parameter that two arguments deduce
   gets the same type from each, else the template is no candidate ([temp.deduct.type] 2): `f(1,
   2.5)` of `template<class T> f(T, T)` takes another overload or has none. The first deduction stood
@@ -254,6 +264,18 @@ builds win less unless machine code is cached per function.
   C++20 hold: a class with `operator<=>` has `<`, `>`, `<=` and `>=`; a defaulted one orders by
   its bases and members in turn and gives `==`; `a != b` is `!(a == b)` for every class.
   (Done 2026-10-25.)
+- The library's literal suffixes are C++'s, with no using-directive: `"text"sv` is a std::StringView and `"text"s` a
+  std::String (`L"text"s` a std::WString), the parser's call of `std::operator""sv` or `std::operator""s` with the
+  literal and its length, its zeros counted (core/StringView.kpp, String.kpp, WString.kpp). C++ finds them only after
+  `using namespace std::literals;`; kpp has no using-directive for a library (section 16), and converted code keeps
+  C++'s `"text"sv` (OpenTTD's 175). Any other suffix not starting with `_` is an error, as in C++, where no literal
+  operator has it, and so is a program's literal operator of one ([over.literal] 8: C++ reserves them for the
+  library); a program's own keep `_` (`operator""_km`). Until 2026-12-01 the lexer kept such a suffix in the
+  literal's token and everything after it read the literal without it, so `"text"sv` was the chars' array,
+  silently: `f("abc"sv)` called f(const char*) over f(std::StringView), `chars == "abc"s` compared addresses,
+  `"a\0b"sv` was one char long, and `"text"xyz` compiled. Specs language/string_literal_sv_suffix_is_a_string_view,
+  language/string_literal_s_suffix_is_a_string, language/string_literal_unknown_suffix_is_error,
+  language/literal_operator_suffix_without_underscore_is_error.
 - `a != b` is only ever `!(a == b)`: declaring an `operator!=` that returns bool is an error, a member or
   a free function, written, defaulted or a template (kovarex, 2026-11-09: it stops people and machines
   from writing bloat by habit; a written one can only repeat `==` or disagree with it). The converter
@@ -1581,6 +1603,13 @@ suite DragBuildingBelt depends DragBuilding, TransportBelt
   `::check(1)`). Decided (kovarex, 2026-11-07): a global `check` is no exception, and a member named
   check stays fine: `obj.check(x)` and `this->check(x)` are member access, never the statement
   (kpp/test_check_member_call).
+- **Catch2's tests** convert to these too (2026-12-01, OpenTTD's 95 `TEST_CASE`s): in a file that includes
+  Catch2's header the converter writes its macros in kpp's syntax (Converter/CatchTests.inl, the mapping in
+  [test-suites.md](test-suites.md)). `CHECK` is `check` and `REQUIRE` `require`, a test's name its words as an
+  identifier, each `SECTION` a test of its own (Catch2 runs the test once per section), a `GENERATE` a loop over
+  its values, and `INFO` and `CAPTURE` the messages of the checks after them; what has no counterpart stays
+  Catch2's macro, a compile error. `kpp --test --this-pointer` builds such tests before the passes convert
+  `this`: the driver's own sources, the runner's, keep `this` the object (kpp/test_runner_beside_this_pointer).
 Spec snippets: kpp/test_suite_helper_uses_require, kpp/test_before_each, kpp/test_current_name,
 kpp/test_run_by_name, kpp/test_run_by_name_unknown, kpp/test_run_captured, kpp/test_run_hook,
 kpp/test_ended_public, kpp/test_check_hidden_name_is_error, kpp/test_check_member_call, kpp/test_check_hidden_by_dependent_base_is_error,
@@ -2310,6 +2339,24 @@ kovarex, 2026-11-01:
   another name (`u32` is `unsigned int`, `i64` is `long long`, `u8` is `unsigned char`, `f64` is
   `double`), so C interop, layouts and overloads are C++'s: a converted `f(int)` beside
   `f(int32_t)` is one function.
+- **The names are built in, as C++'s `int` is (2026-12-01).** What a bare name finds may not take one of
+  them, `usize` included: a typedef, an alias, a class or enum, a class's own type, a function or variable of
+  a namespace, a parameter, a template parameter or a local of that name is "`i32` is built in: it names a
+  kpp number type, and only a data member, a member function or an enumerator may take its name (design.md
+  13)". Those three may, as `this.`, an object, the class or the enum names them (`p.u32`, `Format::u8`; a
+  bit-field `unsigned u32 : 32`, as C++'s tests write one). A lookup from kpp code finds no declaration of
+  one, so a bare name of one is kpp's type in every file, beside such a member or declaration too (`sizeof(u32)`
+  in a class with a member u32 is 4), and the library's code is not reported for one. Before, the names were
+  the resolver's fallback where a lookup found nothing: a program's `typedef i64 i32;` made i32 eight bytes in
+  every file, the library's too (an error only where the library's overloads of i32 and i64 became two of one
+  function, and in none without the library), `struct f32` replaced f32 and a namespace's `using u8 = u16;`
+  its u8, silently; a member u32 made a bare u32 in its class the member. Imported C keeps its own typedefs (a
+  header's `typedef uint8_t u8;`, kpp's u8 where the two agree: the imported typedefs, below), and so does
+  the C++ the converter reads. The converter drops a C or C++ alias of a number name for that same type
+  (`typedef uint8_t u8;`, `typedef int32_t i32;`: Monocypher's in OpenTTD, found 2026-12-01, whose `typedef i32
+  i32;` gave 4,509 errors of the library's code), keeps one for another type (an error), and renames a local
+  or parameter of such a name (`size_t i16` is `usize i16_`). Specs language/kpp_number_name_declared_is_error
+  and language/kpp_number_name_as_a_member_or_enumerator, cppinput kpp_number_alias_of_its_own_type.
 - **C's names are for C interop.** These are `int`, `unsigned`, `short`, `long`, `long long`,
   `signed char` and `unsigned char` as numbers, and `int8_t` ... `uint64_t`, `size_t`,
   `ptrdiff_t`, `intptr_t` and `uintptr_t`. They are kept, with C++'s meanings, for the imported C
@@ -2682,6 +2729,22 @@ As converted, {fmt} (2026-11-30, for OpenTTD; kovarex chose pieces over porting 
   in OpenTTD: a chrono field, `{:02X}` of a char, a format of a macro and a literal, `{0}` read
   twice). 3 functions and 158 calls written (OpenTTD 5bf68af4); errors after the fix passes 3,652 to
   3,507. cppinput fmt_format_functions_take_text.
+- The program's formatters (OpenTTD's core/format.hpp: `struct fmt::formatter<T, Char> :
+  fmt::formatter<typename T::BaseType>` for each type of its concept ConvertibleThroughBase, and
+  `fmt::formatter<E, Char>` for every enumeration) are their types' text. One that writes a member's value
+  through its base formatter (`return parent::format(t.base(), ctx);`, its parse, if any, its base's)
+  gives each class it formats `void appendTo(std::String &out) const { out << this->base(); }` after
+  base(): the class a specialization names (`fmt::formatter<Label>`, the value a number or a text), or each
+  class whose own members meet the concept its parameter is constrained by (`typename T::BaseType`: a
+  member type; `{ a.base() } noexcept -> std::convertible_to<int64_t>`: a const noexcept member function
+  whose result is a number, or a type a parameter of the class gives, a number in each instance the
+  program names: {fmt} wrote an enumeration's value by its formatter, as its number, where kpp's text
+  writes its name). A class with no such function, or an appendTo of its own, gets none. The formatter
+  goes once it gave a class its appendTo, the enumerations' one always (their fields are their numbers,
+  above); one of another shape stays, an error ("'fmt' is not declared"). OpenTTD (kovarex/OpenTTD
+  7eb88e32's run.sh with md5 and Monocypher): both formatters, and the appendTo of StrongType::Typedef,
+  PoolID, BaseBitSet, OverflowSafeInt and DestinationID; errors after the fix passes 554 to 502.
+  cppinput fmt_formatter_of_a_type_as_its_append_to.
 
 ### 15. File-local names: `private` at file scope (decided 2026-11-01)
 
@@ -2722,6 +2785,25 @@ As built (thread A, 2026-11-01; specs `kpp/private_*`):
 - Two private declarations of one name in one file are the usual clash ("top-level names are
   global"); two files' never meet. Naming another file's private name is "'helper' is private to
   PATH".
+- A private operator function (`private bool operator==(const Item&, i32)`) is a candidate for its
+  file's operators only, wherever in the file they are written (a top-level function, a namespace's, a
+  member defined there out of its class's file, a global's initializer, a constant expression): beside the
+  global ones, as C++ overloads a source file's static operator with those its headers declare, and hiding
+  a global one of its parameters, which C++ never declares in the same translation unit (2026-12-01). Another
+  file's is no candidate, as a C++ static operator is none outside its translation unit, unless the operand
+  is a class or enum private to that file too, as a function's argument-dependent lookup has it: a library
+  template's instance sorts a private class by its file's private operator<. (Until then a class of a file
+  with private names took that file's private operators to every file's code, silently, and a file's own
+  were found from its top-level functions only: kpp/private_operators_of_two_files,
+  kpp/private_operator_from_another_file_is_error.)
+  Not yet: an instance made in a file does not see that file's private operator for a global class (C++
+  finds a source file's static operator from a point of instantiation in its translation unit,
+  [temp.dep.candidate]): the instance is one for the program, made from its template's file
+  (kpp/private_operator_of_a_global_class_in_an_instance_made_in_its_file, pending). OpenTTD's
+  newgrf_badge_gui.cpp sorts with its static operator<=> this way and script_priorityqueue.cpp's std::find
+  compares with its static operator==, both static and so global as converted until the converter writes a
+  .cpp's static operators private. Open question for kovarex: an instance of its own for a file with
+  private operators that makes it, or this kept as a difference from C++.
 - In the IR a private entity's symbols and types carry its file (`inflate.kpp@<its file's
   tag>::helper`), so two files' private functions, globals, classes, vtables and template
   instances of one name stay apart. The tag is the one that names the file's lambdas, a hash of
@@ -4457,14 +4539,20 @@ template argument, of an enumeration or a class nested in it (C++'s associated c
 class's private and static members and member types). Names and operators alike, unary ones
 included; the candidates join the namespaces' functions of the name in one overload set. A class
 template's friend is its instance's, one function per instance, and so is the friend of a class nested
-in one (`RectangleUnionLogic<P>::IntervalPoint`'s operator<); a call whose arguments are of two
-instances of one template, both with friends of the name, is an error ("not supported in one
-call"), not one instance's friend chosen. A defaulted friend comparison (`friend bool
-operator==(const C&, const C&) = default;`, `<=>` too) is the defaulted member comparison. Specs
-classes/hidden_friend_functions, hidden_friend_lookup, hidden_friend_without_class_argument_is_error,
-hidden_friends_of_two_instances_is_error, defaulted_friend_comparison, hidden_friend_of_nested_enum,
-hidden_friend_in_nested_class_of_template; expressions/free_unary_operator
-(a free unary operator was not emitted before, namespace ones included).
+in one (`RectangleUnionLogic<P>::IntervalPoint`'s operator<); the friends of two instances of one
+template that a call's arguments reach are two functions each, ranked each with its instance's
+arguments, and the call runs the instance chosen, as C++ has it (OpenTTD's StrongType::Typedef, whose
+bases Compatible<i32>::mixin and Compatible<i64>::mixin each declare `operator==(const TType&,
+TCompatibleType)`; until 2026-12-01 such a call was an error, "not supported in one call"). The checker
+records the instance on a call (CallExpr::calleeClass), as it does for the functions using-declarations
+bring from two instances of one template (`using Base<Ts>::size...;`); for an operator, code generation
+ranks the instances declaring its friend again (GlobalScope::hiddenFriendClass). A defaulted friend
+comparison (`friend bool operator==(const C&, const C&) = default;`, `<=>` too) is the defaulted member
+comparison. Specs classes/hidden_friend_functions, hidden_friend_lookup,
+hidden_friend_without_class_argument_is_error, hidden_friends_of_two_instances_is_error,
+hidden_friends_of_two_instances_of_one_template, defaulted_friend_comparison, hidden_friend_of_nested_enum,
+hidden_friend_in_nested_class_of_template; templates/using_declarations_of_two_instances_of_one_template;
+expressions/free_unary_operator (a free unary operator was not emitted before, namespace ones included).
 
 **The question** (kovarex): why are the standard library's types structs (`struct String`), and
 what do two keywords buy when the only difference is that a struct starts public? He uses
@@ -5331,7 +5419,13 @@ The smallest language that is still kpp, as the target of the first code generat
   the constructors by its conversions and wins a tie; an explicit guide is no candidate for
   copy-initialisation (`T x = ...`). Why: guides are part of C++'s deduction, and dropping one
   (as the parser did) deduces other arguments than the code says, silently. Spec:
-  templates/deduction_guide_target. With nothing to deduce from (`NP p;`, `NP()`, `new NP`) a pack is
+  templates/deduction_guide_target. A guide's constant template parameter of a named type
+  (`template<typename T, Count N> Fixed(T (&)[N]) -> Fixed<T, N>;`) is a constant, as a function
+  template's, and so is an out-of-line static data member definition's (2026-12-01: neither's
+  parameters were classified, so such a guide took no array and the library's `std::Span s(a)` of a
+  built-in array had a dynamic extent, silently;
+  templates/constant_parameters_of_named_types_in_guides_and_out_of_line_members). With nothing to
+  deduce from (`NP p;`, `NP()`, `new NP`) a pack is
   empty and a parameter takes its default, a class of no constructor having the guide of `C()`
   (2026-11-06, templates/class_arguments_with_no_initializer); a template's own walk leaves `NP p;` to
   its instances, as the name inside the class is the injected one, in a specialization that
@@ -7190,11 +7284,18 @@ and before a body's `{` it keeps that brace on its own line under `braces = end-
     out-of-class member definition got the bare name when its callee's class was walked after it);
   - else (a class template's member alias, a template parameter, a template argument written by a name its
     namespaces or classes qualify) the type in kpp's spelling (`Pair<BlueprintRecordID, f32>`, `Vector<i32>`,
-    `Vector<agui::AreaAlign>` for a parameter's `Vector<AreaAlign>`; `Box<int>` stays as written);
+    `Vector<agui::AreaAlign>` for a parameter's `Vector<AreaAlign>`; `Box<int>` stays as written), a type declared in
+    a class template's instance after that instance (`Timer<Calendar>::Trigger`, `Timer<i32>::Box<f64>::Lid`) and a
+    full specialization by its template and the arguments it writes (`FlatSet<IndustryID, std::Less<void>>`; until
+    2026-12-01 neither had a fix, OpenTTD's `TimerManager<TimerGameCalendar>::Elapsed({})` named `Trigger<Calendar>`);
   - a function's local class by its bare name in that function, where the name is visible (`UpgradeCount{...}`);
   - for an aggregate of one part that is an aggregate itself, given two or more values, the braces brace elision
     dropped (`Array<C, 5>({ {1, 2}, {3, 4} })`, C++20's parenthesized initialization of Array's member: write
     `Array<C, 5>{{ {1, 2}, {3, 4} }}`, as `Array<C, 5>{ {1, 2}, {3, 4} }` has more values than Array has members);
+    a long or multi-line list, whose fix names its `{` alone, gets the type there where no value is a list itself,
+    brace elision giving the part the values as C++'s copy of the list did (`std::Array<i32, 256>{` for OpenTTD's
+    `CheckPartialPixelZ(SLOPE_N, { 8, 7, ... })`, 2026-12-01), and no fix where one is, as its `}` would need a
+    second one too (`Array<C, 5>{{...}}` named);
   - for a pointer `nullptr`, or the value of `{p}`;
   - in template code, as its instances decide: one error where they agree, and where the type differs by instance
     (`ScriptObjectHelper<T>::SelectAction({a, b})`, a specialization's parameter each) no fix, each instance naming its
@@ -7278,6 +7379,16 @@ and before a body's `{` it keeps that brace on its own line under `braces = end-
   include directories; (2) a used library's build.kpp reads the command line's `--set`
   values: give it none? (3) The registry (none yet): pin each library by its content's hash in
   build.lock, and show what changed in a library's build.kpp and C imports when an update is taken?
+
+- **A file's private operators in a template's instance made in that file** (OpenTTD thread, 2026-12-01;
+  section 15): C++ finds a source file's static operator from a point of instantiation in its translation
+  unit (newgrf_badge_gui.cpp's `std::sort` of a header's class by the file's static operator<=>,
+  script_priorityqueue.cpp's `std::find` comparing by its static operator==). A kpp instance is one for the
+  program, made from its template's file, and sees the private operators of that file and of its arguments'
+  private classes only. Options: an instance of its own where a file with private operators makes it (its
+  symbols tagged with the file, as a private template's instances are), or the difference kept and the
+  converter leaving such operators global. Pending
+  kpp/private_operator_of_a_global_class_in_an_instance_made_in_its_file.
 
 ## Roadmap
 

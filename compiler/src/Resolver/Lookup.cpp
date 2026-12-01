@@ -133,6 +133,34 @@ auto GlobalScope::Impl::lookupAt(Scope* lexical, uint32_t symbol, Lookup& out, i
   return lookupInScope(lexical->parent, symbol, out, depth, withUsing);
 }
 
+auto GlobalScope::Impl::operandScopeOf(Decl* d) -> Scope*
+{
+  // (until 2026-12-01 the file's private scope for any class of it, so that another file's `item == 3` called that
+  // file's private operator==, silently: kpp/private_operators_of_two_files)
+  Scope* s = lexicalScopeOf(d);
+  return s && s->privateTo && d && !d->filePrivate && s->parent ? s->parent : s;
+}
+
+auto GlobalScope::Impl::hideGlobalsRedeclared(std::vector<Entry>& all, Scope* own) -> void
+{
+  if (!own || !own->parent || all.size() < 2)
+    return;
+  std::vector<FunctionDecl*> privates;
+  for (const Entry& e : all)
+    if (e.decl && e.decl->kind == NodeKind::FunctionDecl && e.decl->filePrivate && e.decl->file == own->privateTo)
+      privates.push_back(static_cast<FunctionDecl*>(e.decl));
+  if (privates.empty())
+    return;
+  all.erase(std::remove_if(all.begin(), all.end(), [&](const Entry& e) {
+              if (!e.decl || e.decl->kind != NodeKind::FunctionDecl || e.decl->filePrivate)
+                return false;
+              auto* f = static_cast<FunctionDecl*>(e.decl);
+              return homeScope(f) == own->parent &&
+                     std::any_of(privates.begin(), privates.end(), [&](FunctionDecl* p) { return sameFunction(p, f, true); });
+            }),
+            all.end());
+}
+
 auto GlobalScope::Impl::scopeOfType(Type* type, Scope* context, const LocalStack* locals, int depth) -> Scope*
 {
   if (!type || depth > 16)
@@ -723,6 +751,14 @@ auto GlobalScope::Impl::lookupUnqualified(uint32_t symbol, Scope* context, const
       }
     return out;
   }
+  // kpp's number names (design.md 13) are its types in kpp code, whatever declares the name: only a data member, member
+  // function or enumerator may there, which no bare name finds (Walker::checkNotNumberName), and no declaration replaces
+  // the type (until 2026-12-01 a program's `typedef i64 i32;` made i32 eight bytes in every file, the library's too, and
+  // `struct f32` was f32; a member u32 was a bare u32 in its class). Imported C keeps its
+  // own (a header's `typedef uint8_t u8;`, kpp's u8 when the two agree: design.md, the imported typedefs), and so does
+  // the C++ the converter reads (Monocypher's `size_t i16 = 0;`, which it renames).
+  if (isKppNumberName(symbol) && !converting && !(lookupFile && lookupFile->isImported))
+    return out;
   // (qualifierOnly) A using-declaration of a scope's name stands for what it names ([namespace.udecl] 1): `using
   // Low::Priority;`, then `Priority::Normal` is Low::Priority's, through a using-declaration of that one's name too. Its
   // target is looked up once, where the using-declaration is, so only one that is the same in every instance: a
@@ -1194,7 +1230,46 @@ auto GlobalScope::Impl::hiddenFriends(const Ty* t, uint32_t symbol, std::vector<
     hiddenFriends(a, symbol, out, depth + 1, visited);
 }
 
-auto GlobalScope::Impl::hiddenFriendLookup(uint32_t symbol, const std::vector<const Ty*>& argTypes, Subst& subst, std::string* conflict) -> Lookup
+auto GlobalScope::Impl::InstanceArgs::conflicting() const -> bool
+{
+  for (size_t i = 0; i < substs.size(); ++i)
+    for (size_t j = i + 1; j < substs.size(); ++j)
+      for (const Subst::Pair& p : substs[i].pairs)
+        if (const Ty* other = substs[j].find(p.param); other && other != p.type)
+          return true;
+  return false;
+}
+
+auto GlobalScope::Impl::EntrySubsts::build(const InstanceArgs* instances, const Subst* shared) -> EntrySubsts*
+{
+  chosen = nullptr;
+  chosenClass = nullptr;
+  if (!instances || instances->empty())
+    return nullptr;
+  storage.clear();
+  storage.reserve(instances->substs.size()); // (perEntry points into it)
+  for (const Subst& own : instances->substs)
+  {
+    Subst s = own;
+    if (shared)
+      for (const Subst::Pair& p : shared->pairs)
+        if (!s.find(p.param))
+          s.pairs.push_back(p);
+    storage.push_back(std::move(s));
+  }
+  perEntry.clear();
+  classes.clear();
+  for (int32_t k : instances->entry)
+  {
+    bool own = k >= 0 && size_t(k) < storage.size();
+    perEntry.push_back(own ? &storage[k] : nullptr);
+    classes.push_back(own && size_t(k) < instances->classes.size() ? instances->classes[k] : nullptr);
+  }
+  return this;
+}
+
+auto GlobalScope::Impl::hiddenFriendLookup(uint32_t symbol, const std::vector<const Ty*>& argTypes, Subst& subst, std::string* conflict,
+                                           InstanceArgs* instances) -> Lookup
 {
   Lookup out;
   std::vector<HiddenFriends> sets;
@@ -1202,6 +1277,47 @@ auto GlobalScope::Impl::hiddenFriendLookup(uint32_t symbol, const std::vector<co
     hiddenFriends(a, symbol, sets);
   if (sets.empty())
     return out;
+  if (instances)
+  {
+    // Each set's friends with its class's arguments (InstanceArgs), where two classes bind one parameter to two types: one
+    // set of candidates, made here, the arguments the classes share in subst and the others bound to no type there.
+    InstanceArgs found;
+    for (const HiddenFriends& h : sets)
+    {
+      found.substs.push_back(substFor(h.cls));
+      found.classes.push_back(h.cls);
+    }
+    if (found.conflicting())
+    {
+      found.owned = std::make_shared<std::vector<Entry>>();
+      for (size_t k = 0; k < sets.size(); ++k)
+        for (const Entry& e : *sets[k].entries)
+        {
+          found.owned->push_back(e);
+          found.entry.push_back(int32_t(k));
+        }
+      for (const Subst& s : found.substs)
+        for (const Subst::Pair& p : s.pairs)
+          if (const Ty* had = subst.find(p.param); !had)
+            subst.pairs.push_back(p);
+          else if (had != p.type)
+            for (Subst::Pair& q : subst.pairs)
+              if (q.param == p.param)
+                q.type = types.unknown();
+      out.found = Found::Global;
+      out.decl = found.owned->front().decl;
+      out.overloads = found.owned.get();
+      Scope* own = classScopeOf(sets[0].cls);
+      for (Scope* sc = own ? own->parent : nullptr; sc; sc = sc->parent)
+        if (sc->kind == ScopeKind::Namespace)
+        {
+          out.foundIn = sc;
+          break;
+        }
+      *instances = std::move(found);
+      return out;
+    }
+  }
   for (const HiddenFriends& h : sets)
     for (const Subst::Pair& p : substFor(h.cls).pairs)
       if (const Ty* had = subst.find(p.param); !had)
@@ -1557,6 +1673,7 @@ auto GlobalScope::Impl::matchPatterns(ClassDecl* c, Decl* primary, const std::ve
           if (isPackParam(args[j]))
             return false; // (partial ordering: another specialization's bare `Us...` is no `Box<Ts>`)
           Subst one;
+          one.ofSpecialization = true;
           for (const Subst::Pair& q : s.pairs)
             if (!isPack(q.param))
               one.pairs.push_back(q);
@@ -1607,6 +1724,7 @@ auto GlobalScope::Impl::matchPatterns(ClassDecl* c, Decl* primary, const std::ve
       // (T const int, then int). Until 2026-11-07 the first deduction stood and only the
       // substitution was compared, which a const already there absorbed.
       Subst one;
+      one.ofSpecialization = true;
       deduceArgument(pattern, args[i], one, 1);
       // `S<T, const T>` given S<int(char), int(char)>: deducing `const T` from the function fails,
       // though T from the first argument substitutes back to it (const on a function is dropped).
@@ -2172,7 +2290,26 @@ auto GlobalScope::Impl::lookupWritten(const QualifiedName& name, Scope* context,
           outer.pairs.push_back({params[i], a ? a : types.param(params[i])});
         }
       }
-      if (const Ty* spec = matchSpecialization(entries, args, depth, nullptr, outer.empty() ? nullptr : &outer))
+      // Known arguments of a class template not nested in one: the class they name as typeOfTypeDecl picks it, which keeps
+      // the answer (resolveSpecialization's). Until 2026-12-01 matched anew at each mention: `CommandTraits<Tcmd>::CbArgs`
+      // compared the 146 explicit specializations' arguments in each of the 3,942 instances OpenTTD's network command
+      // dispatch table makes: its check took 38.9 s before this, 12.6 s after.
+      bool known = outer.empty() && step.overloads && step.decl == primary && primary && primary->kind == NodeKind::ClassDecl &&
+                   (primary->attributes & ATTR_Specialized) && !args.empty();
+      for (const Ty* a : args)
+        known = known && a && a->isKnown() && !types.isDependent(a) && !mentionsUnknown(a);
+      if (const Ty* t = known ? typeOfTypeDecl(step.decl, step, part, actx, depth + 1) : nullptr;
+          t && t->kind == TyKind::Class && t->decl && (t->decl == primary || (t->decl->flags & DF_Specialization)) && !types.isDependent(t) &&
+          !mentionsUnknown(t))
+      {
+        if (t->decl != primary)
+        {
+          step.decl = t->decl;
+          step.scope = t->decl->ownScope;
+        }
+        stepTy = t;
+      }
+      else if (const Ty* spec = matchSpecialization(entries, args, depth, nullptr, outer.empty() ? nullptr : &outer))
       {
         step.decl = spec->decl;
         step.scope = spec->decl->ownScope;
@@ -2189,7 +2326,7 @@ auto GlobalScope::Impl::lookupWritten(const QualifiedName& name, Scope* context,
         if (!primary)
           return {};
       }
-      if (const Ty* t = typeOfTypeDecl(step.decl, step, part, actx, depth + 1); t && t->kind == TyKind::Class && !types.isDependent(t))
+      if (const Ty* t = stepTy ? nullptr : typeOfTypeDecl(step.decl, step, part, actx, depth + 1); t && t->kind == TyKind::Class && !types.isDependent(t))
         stepTy = t;
     }
     else if (step.scope && step.scope->kind == ScopeKind::Class && step.scope->owner && effectiveParams(step.scope->owner).empty())

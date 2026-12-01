@@ -202,6 +202,8 @@
     std::vector<const Ty*> params; // per rank: the parameter's type (null for a variadic tail)
     bool emptyText = false; // its Text parameter takes no pieces (design.md 14)
     bool zeroAsPointer = false; // it takes a literal 0 as a pointer, which kpp's own sources never do (design.md 4)
+    const Subst* subst = nullptr; // the class arguments it is typed with (chooseAmong's candidateSubsts)
+    size_t index = 0;             // its place among the candidates
   };
 
   // The template parameters of d and of the templates around it, as locals of a context in d.
@@ -453,8 +455,9 @@
   // Whether two candidates are one function declared twice: a declaration and its definition, a
   // member declared in its class and defined outside it, a function declared in two places of its
   // namespace (of one name, scope, type and qualifiers), or a C function of one name and type, which
-  // a header and the library both declare.
-  bool sameFunction(FunctionDecl* a, FunctionDecl* b);
+  // a header and the library both declare. anyScope: wherever each is declared (a file's private function
+  // and the global one it declares again, hideGlobalsRedeclared).
+  bool sameFunction(FunctionDecl* a, FunctionDecl* b, bool anyScope = false);
 
   // A closure type's call operator as a member function ([expr.prim.lambda.closure] 4), so that a
   // member lookup finds it and overload resolution ranks it beside any other candidate (`using
@@ -527,7 +530,18 @@
   // any other reason, or one not known (a pack, a Text or C ellipsis, an argument whose type is not known or a brace
   // list).
   std::string candidateRejection(FunctionDecl* f, const std::vector<const Ty*>& argTypes, const Subst* classSubst);
-  FunctionDecl* chooseAmong(const std::vector<FunctionDecl*>& candidates, const std::vector<const Ty*>& argTypes, const Subst* classSubst, const Ty* objectTy, bool& ambiguous, const std::function<bool(FunctionDecl*, Subst&)>* bindExplicit = nullptr, const std::vector<bool>* nullConstants = nullptr, std::vector<FunctionDecl*>* tiedOut = nullptr, const std::vector<const Ty*>* bitFieldPromotions = nullptr);
+  // How many arguments a function of these parameters takes, least and most, where each of its parameter packs has the
+  // elements its class's arguments give (`static bool Post(StringID err_message, Targs... args)` of CommandHelper<...,
+  // StationID>, `Box(Ts... ts)` of Box<i32, i32>): ft, its type under them, has a parameter per element and is no variadic
+  // one. False where it has no pack, where a pack is still one (a function template's own, which the call deduces) and for
+  // the C ellipsis (the caller's to say).
+  bool classPackArity(Span<Decl*> params, const Ty* ft, size_t& least, size_t& most);
+  // candidateSubsts, when given, has one entry per candidate: the class arguments that candidate is typed with, where it
+  // is not classSubst (null: classSubst). Two candidates of one declaration with other arguments are two functions, as
+  // C++ has the members two instances of one class template bring (`using Base<Ts>::size...;` over Base<i32> and
+  // Base<f64>, the hidden friends of Compatible<i32>::mixin and Compatible<i64>::mixin): ranked each with its own, the
+  // call ambiguous when they tie. chosenIndex gets the index of the candidate chosen.
+  FunctionDecl* chooseAmong(const std::vector<FunctionDecl*>& candidates, const std::vector<const Ty*>& argTypes, const Subst* classSubst, const Ty* objectTy, bool& ambiguous, const std::function<bool(FunctionDecl*, Subst&)>* bindExplicit = nullptr, const std::vector<bool>* nullConstants = nullptr, std::vector<FunctionDecl*>* tiedOut = nullptr, const std::vector<const Ty*>* bitFieldPromotions = nullptr, const std::vector<const Subst*>* candidateSubsts = nullptr, size_t* chosenIndex = nullptr);
 
   // C++ ranks a class's member operator and the free ones together ([over.match.oper]); the checker
   // (Walker::operatorFunction) and the interpreter's own lookup rank them so: the member, unless a

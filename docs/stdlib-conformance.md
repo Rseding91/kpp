@@ -48,7 +48,10 @@ leaving a noexcept function would end the test run.
 `filesystem::path::value_type` is char and its native string the path's bytes; kpp's stays wchar_t
 (UTF-32 there), converted to UTF-8 at each system call. A name's bytes that are not UTF-8 are kept
 as U+DC80 to U+DCFF and given back as the same bytes (so `wstring()` of such a path has lone
-surrogates, where libstdc++'s conversion would throw). docs/stdlib/filesystem.md.
+surrogates, where libstdc++'s conversion would throw). docs/stdlib/filesystem.md. The converter
+writes a `native()` given to a parameter of a narrow string (std::string_view, std::string) as
+`string()`, the same bytes (OpenTTD's `FS2OTTD(entry.path().filename().native())` off Windows;
+cppinput path_native_as_a_narrow_string).
 
 **Sizes are unsigned** (core/Sizes.kpp; kovarex 2026-11-01: "all the sizes should be
 unsigned"). Every size, count, capacity, length, index and position is a `ContainerSize`, unsigned
@@ -148,7 +151,9 @@ Not in the library (time.md has what replaces each): the C++20 calendar and time
 `<chrono>` (year_month_day, weekday, the other calendar types and their `/` syntax, time_zone,
 zoned_time, utc_clock, tai_clock, gps_clock, clock_cast): kpp's calendar is CivilTime with
 toCivilTime and fromCivilTime, in UTC, without leap seconds; FileClock converts with to_sys and
-from_sys. The duration literals (`10ms`, `2h`): a duration is written `Milliseconds(10)`.
+from_sys. The duration literals (`10ms`, `2h`): a duration is written `Milliseconds(10)`. The string literal
+suffixes of the string types kpp has none of (`u8"text"s`, `u"text"s`, `U"text"s`, and `sv` of any literal but a
+narrow one) are compile errors: `"text"s`, `L"text"s` and `"text"sv` are String, WString and StringView (string.md).
 
 Not in the library yet, which Unreal Engine's Core names (2026-11-22; the converter writes them without std::, so
 they are undeclared): setlocale and the class form is_convertible. align_val_t, is_assignable(_v), invoke_result_t,
@@ -157,6 +162,10 @@ is_aggregate_v (std::isAggregate) on 2026-11-29, and the built-in `__is_pod` (st
 isStandardLayout) on 2026-11-30. The type traits that converted code named and lacked until then are the compiler's (isLvalueReference,
 isRvalueReference, isVolatile, isObject, isScalar, isEmpty, isDefaultConstructible), with AddVolatile, CommonType (std::common_type_t, a program's specialization of std::common_type not consulted), conjunction,
 disjunction, addressOf and launder in core/.
+
+IndexSequence (std::index_sequence, tuple.md) is a class of its own, of i32 constants, where C++'s index_sequence is
+an integer_sequence of size_t: a function template that takes an `IntegerSequence<T, I...>` deduces nothing from an
+IndexSequence (an error), and `IndexSequence<...>::size()` is an i32 (2026-12-01).
 
 Not in the library by decision: `<regex>`. Its one user is cxxopts, whose five fixed patterns are
 hand-written matchers in the conversion's overrides (docs/path-to-factorio.md, "cxxopts"); a

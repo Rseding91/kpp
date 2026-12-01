@@ -124,8 +124,25 @@ auto GlobalScope::Impl::declareElaborated(ParsedFile& file, const ParsedFile::El
     return;
   if (const std::vector<Entry>* entries = target->find(symbol); entries && !entries->empty())
     return; // (a function or a variable of the name in that namespace: left to the walk, as before)
-  auto* c = file.arena.make<ClassDecl>();
-  c->kind = NodeKind::ClassDecl;
+  // A type the program needed before this, while its names were still being declared, may have made the class for the name
+  // already (getOrCreateTag): finding the class whose member `template <> i32 Registry<StationID>::count()` (attachOutOfLine)
+  // or `template <> i32 Registry<SignID>::made = 5;` defines converts `using StationID = ID<u16, struct StationTag>;` and
+  // keeps its type. That class is the one declared here, and only declared, as the others are (it was a complete empty
+  // class of its own): until 2026-12-01 the alias named another class than `StationTag` and the alias under an instance's
+  // arguments did, so OpenTTD's StationClassID, `PoolID<uint16_t, struct StationClassIDTag, UINT16_MAX, UINT16_MAX>`
+  // (newgrf_station.cpp's `template <> void StationClass::InsertDefaults()`), "did not convert to" itself, and std::isSame
+  // of the two was false.
+  ClassDecl* c = madeTag(target, symbol);
+  if (c)
+  {
+    c->isDefinition = false;
+    c->ownScope = nullptr;
+  }
+  else
+  {
+    c = file.arena.make<ClassDecl>();
+    c->kind = NodeKind::ClassDecl;
+  }
   c->token = e.type->token;
   c->endToken = e.type->token + 1;
   c->file = &file;

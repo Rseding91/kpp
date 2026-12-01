@@ -67,6 +67,9 @@ struct Ty
   // (GlobalScope::Impl::directBases). No part of the type's identity. Written from several threads, through atomic_ref.
   mutable uint16_t instanceBases = 0;
   uint32_t count = 0;
+  // Whether the type depends on a template parameter, with none bound (TypeTable::isDependent): 0 not worked out yet, 1 no,
+  // 2 yes. No part of the type's identity. Written from several threads, through atomic_ref.
+  mutable uint8_t dependence = 0;
   int64_t value = 0; // Value kinds only.
   const Ty* inner = nullptr;
   Span<const Ty*> args;

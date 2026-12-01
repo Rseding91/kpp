@@ -748,6 +748,9 @@ auto GlobalScope::Impl::constructorTakes(FunctionDecl* f, const std::vector<cons
   if (!takesArgumentCount(f, argTypes.size()))
     return false;
   const Ty* ft = declaredTypeOf(f, s.pairs.empty() ? nullptr : &s, 0);
+  if (size_t least = 0, most = 0; !(f->flags & DF_Variadic) && classPackArity(f->params, ft, least, most) && (argTypes.size() < least || argTypes.size() > most) &&
+                                  std::none_of(argTypes.begin(), argTypes.end(), [](const Ty* t) { return t && t->kind == TyKind::Pack; }))
+    return false; // (a pack of the class's: as many as its elements, chooseAmong)
   if (!f->templateParams.empty() && ft)
   {
     Subst d = s;
@@ -2036,6 +2039,12 @@ auto GlobalScope::Impl::variableTemplateSource(VariableDecl* v, const NamePart& 
       return nullptr; // `isX<A>` naming fewer arguments than the template has, and no default
     bound.pairs.push_back({p, t});
   }
+  // A value in its parameter's type where that names an earlier parameter (`typed<u8, 1>` of `template<class T, T V>`).
+  normalizeValueSubst(v->templateParams, bound, depth + 1);
+  for (size_t i = 0; i < given.size(); ++i)
+    given[i] = bound.pairs[i].type;
+  if (const Ty* pack = lastParam->isPack ? bound.find(lastParam) : nullptr; pack && pack->kind == TyKind::Pack)
+    packElements.assign(pack->args.begin(), pack->args.end());
   std::vector<const Ty*> args;
   for (const Subst::Pair& q : bound.pairs)
     args.push_back(q.type);
@@ -3193,7 +3202,7 @@ auto GlobalScope::Impl::closureCallOf(const FunctionDecl* f) -> ClosureCall*
   return it == closureCallsByDecl.end() ? nullptr : it->second;
 }
 
-auto GlobalScope::Impl::sameFunction(FunctionDecl* a, FunctionDecl* b) -> bool
+auto GlobalScope::Impl::sameFunction(FunctionDecl* a, FunctionDecl* b, bool anyScope) -> bool
 {
   if (a == b)
     return true;
@@ -3211,7 +3220,7 @@ auto GlobalScope::Impl::sameFunction(FunctionDecl* a, FunctionDecl* b) -> bool
   // A function declared `extern "C"` and then defined without it is one C function (C++
   // [dcl.link] 5: the later declaration takes the earlier one's linkage), as Lua's
   // lua_getnresults is in lua.kpp and ldebug.kpp.
-  if (!(isCFunction(a) && isCFunction(b)) && homeScope(a) != homeScope(b))
+  if (!anyScope && !(isCFunction(a) && isCFunction(b)) && homeScope(a) != homeScope(b))
     return false;
   // Two definitions of one signature that constraints tell apart are two overloads (`requires A<T>`
   // and `requires B<T>`, `template<Small T>` and `template<SmallInt T>`), never one function
@@ -3303,6 +3312,39 @@ auto GlobalScope::Impl::namesDependentMember(const Ty* t, int depth) -> bool
   return false;
 }
 
+auto GlobalScope::Impl::classPackArity(Span<Decl*> params, const Ty* ft, size_t& least, size_t& most) -> bool
+{
+  if (!ft || ft->kind != TyKind::Function || ft->variadic)
+    return false;
+  size_t plain = 0, packs = 0; // (the parameters that are no pack, and the packs)
+  for (Decl* p : params)
+    (static_cast<ParamDecl*>(p)->isPack ? packs : plain) += 1;
+  if (packs == 0 || ft->args.size() < plain)
+    return false;
+  for (const Ty* t : ft->args)
+    if (!t || t->kind == TyKind::Pack || packParamOf(t))
+      return false; // (an element that is a pack of another template's: as many as that one has)
+  most = ft->args.size();
+  // The parameters at the end that have a default may be left out: those after the last pack with elements (an empty pack
+  // is no parameter; several packs, some of them empty: those after the last pack, which takes fewer than C++ allows).
+  size_t elements = most - plain, defaults = 0;
+  for (size_t k = params.size(); k-- > 0;)
+  {
+    auto* param = static_cast<ParamDecl*>(params[k]);
+    if (param->isPack)
+    {
+      if (elements > 0)
+        break;
+      continue;
+    }
+    if (!param->defaultValue)
+      break;
+    ++defaults;
+  }
+  least = most - defaults;
+  return true;
+}
+
 auto GlobalScope::Impl::candidateRejection(FunctionDecl* f, const std::vector<const Ty*>& argTypes, const Subst* classSubst) -> std::string
 {
   // (chooseAmong's steps for this one candidate)
@@ -3314,6 +3356,9 @@ auto GlobalScope::Impl::candidateRejection(FunctionDecl* f, const std::vector<co
   bool plain = f->templateParams.empty();
   if (plain && f->isTemplate)
     return {}; // (an explicit specialization's: its template is the candidate)
+  if (size_t least = 0, most = 0; classPackArity(f->params, declaredTypeOf(f, classSubst, 0), least, most) && (argTypes.size() < least || argTypes.size() > most))
+    return "it takes " + (least == most ? std::to_string(most) : std::to_string(least) + " to " + std::to_string(most)) +
+           (most == 1 ? " argument" : " arguments") + ", its parameter pack the elements its class's arguments give";
   // A function parameter pack last (`template<typename... A> make(A&&... a)`, a union enum class's creator) takes the
   // arguments from its position on; any other pack is not this.
   size_t packTemplateParams = 0;
@@ -3667,11 +3712,14 @@ auto GlobalScope::Impl::chooseByType(const std::vector<FunctionDecl*>& candidate
   return chosen;
 }
 
-auto GlobalScope::Impl::chooseAmong(const std::vector<FunctionDecl*>& candidates, const std::vector<const Ty*>& argTypes, const Subst* classSubst, const Ty* objectTy, bool& ambiguous, const std::function<bool(FunctionDecl*, Subst&)>* bindExplicit, const std::vector<bool>* nullConstants, std::vector<FunctionDecl*>* tiedOut, const std::vector<const Ty*>* bitFieldPromotions) -> FunctionDecl*
+auto GlobalScope::Impl::chooseAmong(const std::vector<FunctionDecl*>& candidates, const std::vector<const Ty*>& argTypes, const Subst* sharedSubst, const Ty* objectTy, bool& ambiguous, const std::function<bool(FunctionDecl*, Subst&)>* bindExplicit, const std::vector<bool>* nullConstants, std::vector<FunctionDecl*>* tiedOut, const std::vector<const Ty*>* bitFieldPromotions, const std::vector<const Subst*>* candidateSubsts, size_t* chosenIndex) -> FunctionDecl*
 {
-  bool argsConcrete = true;
+  bool argsConcrete = true, argPack = false;
   for (const Ty* at : argTypes)
+  {
     argsConcrete = argsConcrete && at && at->isKnown() && !types.isDependent(at);
+    argPack = argPack || (at && at->kind == TyKind::Pack);
+  }
   bool byType = argumentsByTypeAllowed; // (this call's alone: what it asks inside is matched by position)
   AllowArgumentsByType inside(false);
   std::vector<Candidate> viable;
@@ -3683,8 +3731,11 @@ auto GlobalScope::Impl::chooseAmong(const std::vector<FunctionDecl*>& candidates
   // `f() &` no rvalue. A plain T: not known, every one is a candidate as before.
   bool objectLvalue = objectTy && objectTy->kind == TyKind::LRef, objectRvalue = objectTy && objectTy->kind == TyKind::RRef;
   bool single = candidates.size() == 1; // One candidate: arity decides, no ranking needed.
-  for (FunctionDecl* f : candidates)
+  for (size_t index = 0; index < candidates.size(); ++index)
   {
+    FunctionDecl* f = candidates[index];
+    // (its own class arguments, or the call's)
+    const Subst* classSubst = candidateSubsts && index < candidateSubsts->size() && (*candidateSubsts)[index] ? (*candidateSubsts)[index] : sharedSubst;
     if (isFunctionSpecialization(f))
       continue; // `template<> ForceID parse<ForceID>(...)`: its template is the candidate
     size_t required = 0, total = f->params.size();
@@ -3708,6 +3759,8 @@ auto GlobalScope::Impl::chooseAmong(const std::vector<FunctionDecl*>& candidates
     if (argTypes.size() < required || (!variadic && textAt == SIZE_MAX && argTypes.size() > total))
       continue;
     Candidate c{f, {}, 0, {}};
+    c.subst = classSubst;
+    c.index = index;
     bool constMethod = (f->flags & DF_Const) != 0;
     if (objectTy && !(f->flags & DF_Static) && !single)
     {
@@ -3723,6 +3776,15 @@ auto GlobalScope::Impl::chooseAmong(const std::vector<FunctionDecl*>& candidates
         c.refRank = 1;
     }
     const Ty* ft = declaredTypeOf(f, classSubst, 0);
+    // A parameter pack of its class's (`static bool Post(StringID err_message, Targs... args)` of CommandHelper<...,
+    // StationID>, `Caller(i32 first, Ts... ts)` of Caller<i32, i32>) has the elements the class's arguments give, f's type
+    // a parameter per element: the call gives that many arguments, as C++ has it. Until 2026-12-01 such a pack took any
+    // number, so an argument short of its elements was read where none was passed (`Caller<i32, i32>::call(1)`, `Caller<i32,
+    // i32> g(1, 2)`) and one past them was dropped, silently, and OpenTTD's `Command<Commands::OpenCloseAirport>::Post(
+    // window_number)` was ambiguous between Post(StationID) and Post(StringID, StationID).
+    if (variadic && argsConcrete && !argPack)
+      if (size_t least = 0, most = 0; !(f->flags & DF_Variadic) && classPackArity(f->params, ft, least, most) && (argTypes.size() < least || argTypes.size() > most))
+        continue;
     Subst deduced = classSubst ? *classSubst : Subst{};
     if (bindExplicit && !(*bindExplicit)(f, deduced))
       continue;
@@ -3912,7 +3974,7 @@ auto GlobalScope::Impl::chooseAmong(const std::vector<FunctionDecl*>& candidates
   }
   ambiguous = false;
   if (viable.empty())
-    return byType && argsConcrete ? chooseByType(candidates, argTypes, classSubst, objectTy, ambiguous, bindExplicit) : nullptr;
+    return byType && argsConcrete && !candidateSubsts ? chooseByType(candidates, argTypes, sharedSubst, objectTy, ambiguous, bindExplicit) : nullptr;
   auto better = [&](const Candidate& a, const Candidate& b)
   {
     bool someBetter = false;
@@ -4174,6 +4236,11 @@ auto GlobalScope::Impl::chooseAmong(const std::vector<FunctionDecl*>& candidates
       return b.emptyText;
     if (!someBetter && a.f->templateParams.empty() && !b.f->templateParams.empty())
       return true;
+    // (the tie-breakers below compare two declarations under one class's arguments: of candidates typed with others, two
+    // instances' members, neither is the better by them)
+    if (a.subst != b.subst)
+      return someBetter;
+    const Subst* classSubst = a.subst;
     if (!someBetter && !a.f->templateParams.empty() && !b.f->templateParams.empty() &&
         moreSpecialized(a.f, b.f, argTypes.size(), classSubst))
       return true; // `f(Vector<T>)` over `f(T&)`: C++'s partial ordering of function templates
@@ -4200,7 +4267,11 @@ auto GlobalScope::Impl::chooseAmong(const std::vector<FunctionDecl*>& candidates
       if (j != i && !(beats[i * n + j] = better(viable[i], viable[j])))
         best = false;
     if (best)
+    {
+      if (chosenIndex)
+        *chosenIndex = viable[i].index;
       return viable[i].f;
+    }
   }
   // No candidate better than all the others: those that no other beats, which may be one
   // function declared twice (sameFunction), then one candidate; otherwise the call is
@@ -4219,8 +4290,8 @@ auto GlobalScope::Impl::chooseAmong(const std::vector<FunctionDecl*>& candidates
       tied.push_back(&c); // each beaten by another, around a circle: all of them
   std::vector<const Candidate*> distinct;
   for (const Candidate* c : tied)
-    if (std::none_of(distinct.begin(), distinct.end(), [&](const Candidate* d) { return sameFunction(c->f, d->f); }))
-      distinct.push_back(c);
+    if (std::none_of(distinct.begin(), distinct.end(), [&](const Candidate* d) { return c->subst == d->subst && sameFunction(c->f, d->f); }))
+      distinct.push_back(c); // (one declaration under two instances' arguments: two functions)
   // A literal 0 is no pointer in kpp (design.md 4): of candidates C++ finds alike, one that would
   // take it as a pointer is none while another remains (`take(0)` with take(u64) and take(const
   // char*) is take(u64), the two conversions alike in C++, the call ambiguous). One that C++
@@ -4253,6 +4324,8 @@ auto GlobalScope::Impl::chooseAmong(const std::vector<FunctionDecl*>& candidates
         pick = c;
         break;
       }
+  if (chosenIndex)
+    *chosenIndex = pick->index;
   return pick->f;
 }
 

@@ -1147,7 +1147,10 @@ auto codegen::Emitter::lvalue(Expr* e) -> std::string
         d = findFieldByName(baseTy, m->member.last().symbol, e);
       if (!d || d->kind != NodeKind::VariableDecl)
       {
-        std::string name = m->member.empty() ? std::string() : std::string(symbols.name(m->member.last().symbol));
+        // (an operator's part has no symbol: `this.Base::operator[](0)` crashed here naming it, 2026-12-01)
+        std::string name;
+        if (const NamePart* part = m->member.empty() ? nullptr : &m->member.last())
+          name = part->special == 2 && part->opToken < uint32_t(P::Count) ? operatorName(P(part->opToken)) : sym(part->symbol);
         if (m->resolved && m->resolved->kind == NodeKind::FunctionDecl && (m->resolved->flags & DF_Static))
         {
           // `object.f` of a static member function, not called (Unreal's `Invoke(Accessors.AsType, Field)`): the function, an

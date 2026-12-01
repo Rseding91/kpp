@@ -335,7 +335,7 @@
         body.pop_back();
       while (!body.empty() && isspace((unsigned char)body.front()))
         body.erase(body.begin());
-      if (knownMacros.count(name) || knownFunctionMacros.count(name) || argumentMacros.count(name))
+      if (knownMacros.count(name) || knownFunctionMacros.count(name) || argumentMacros.count(name) || argumentMacroFor(name))
       {
         counts.add("macro known");
         return ""; // its uses are rewritten
@@ -882,12 +882,12 @@
           auto cxx = cxxToC.find(base);
           if (cxx != cxxToC.end())
             base = cxx->second;
-          // C libraries the game uses, by their include path prefix.
+          // C libraries the game uses, by their include path prefix, and OpenTTD's liblzma (lzma.h).
           // (stb_rect_pack, jc_voronoi and sdf are header-only C libraries whose implementations the
           // game compiles in its own .cpp files.)
           static const char* cLibraries[] = {"SDL3/", "SDL2/", "SDL", "zlib", "zconf", "curl/", "png", "jpeg", "zstd", "opus", "ogg",
                                              "vorbis", "minizip", "stb_image", "fontstash", "imgui/stb_rect_pack", "jc_voronoi/", "sdf/", "glad/",
-                                             "CL/"};
+                                             "CL/", "lzma"};
           bool cLibrary = false;
           for (const char* prefix : cLibraries)
             if (header.rfind(prefix, 0) == 0)

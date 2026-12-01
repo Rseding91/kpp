@@ -156,12 +156,41 @@ void GlobalScope::finishIndex()
       impl->indexDecl(d, l.scope);
     }
   }
+  // A qualified definition whose scope nothing declares (`template<> struct fmt::formatter<Label> { ... }` without fmt,
+  // `struct Missing::Inner { ... }`) is an error naming the first part of its qualifier that names no scope. Until
+  // 2026-12-01 it stayed unattached and unreported: a partial specialization's went silently, and code generation stopped
+  // at a member function's body ("fatal: unknown exception").
+  for (auto& [d, context] : impl->deferredQualified)
+  {
+    if (!d->file || d->file->isLibrary || d->file->isImported)
+      continue;
+    FileOfLookups ofFile(d->file);
+    const QualifiedName& name = d->kind == NodeKind::ClassDecl ? static_cast<ClassDecl*>(d)->name : static_cast<EnumDecl*>(d)->name;
+    std::string written = name.global ? "::" : "";
+    for (uint32_t k = 0; k < name.parts.size(); ++k)
+      written += (k ? "::" : "") + std::string(name.parts[k].symbol != UINT32_MAX ? impl->symbols.name(name.parts[k].symbol) : "");
+    QualifiedName prefix = name;
+    std::string spelled = name.global ? "::" : "";
+    for (uint32_t k = 1; k < name.parts.size(); ++k)
+    {
+      prefix.parts.count = k;
+      spelled += (k > 1 ? "::" : "") + std::string(name.parts[k - 1].symbol != UINT32_MAX ? impl->symbols.name(name.parts[k - 1].symbol) : "");
+      if (!impl->lookupQualified(prefix, context, nullptr, 0).scope)
+      {
+        impl->reportCheckerError(d->file, d->token, "'" + spelled + "' is not declared (a definition of " + written + " names it as its scope)");
+        break;
+      }
+    }
+  }
   // Attach out-of-line member function definitions to their class scope.
   std::vector<FunctionDecl*> attached; // to a class: each must match a declaration (checked below)
   impl->attachOutOfLine(attached);
   // Attach out-of-line static data member definitions to the declarations in their classes.
+  std::vector<std::pair<VariableDecl*, Scope*>> templateVariables; // (their template parameters classified below)
   for (auto& [v, context] : impl->deferredVariables)
   {
+    if (!v->templateParams.empty())
+      templateVariables.emplace_back(v, context);
     FileOfLookups ofFile(v->file);
     QualifiedName qualifier = v->name;
     qualifier.parts.count -= 1;
@@ -234,6 +263,12 @@ void GlobalScope::finishIndex()
   // "a call that did not resolve": Unreal's UnrealNames.cpp, CompareDifferentIdsAlphabetically<ESearchCase::IgnoreCase>).
   for (auto& [file, own] : impl->privateScopes)
     impl->collectTemplateParamNames(own);
+  // An out-of-line static data member of a class template (`template <typename E, E First> i32 Range<E, First>::count =
+  // ...;`), which no scope's entry is: its constant parameters of a named type, as a member function's (outOfLineMembers);
+  // until 2026-12-01 First stayed a type parameter constrained by E.
+  for (auto& [v, context] : templateVariables)
+    for (Decl* p : v->templateParams)
+      impl->classifyTemplateParam(static_cast<TemplateParamDecl*>(p), context, v->templateParams);
   // `using enum E;` in classes and namespaces: resolved here, single-threaded, so that the
   // parallel lookups only read them.
   for (Scope* s : impl->scopesWithUsingEnums)
@@ -282,6 +317,11 @@ void GlobalScope::finishIndex()
     f->file = g->file;
     f->parent = g->parent;
     f->templateParams = g->templateParams;
+    // (`template<typename T, ContainerSize N> Span(T (&array)[N]) -> Span<T, N>;`: N a constant of a named type, as a
+    // function template's is, collectTemplateParamNames's; until 2026-12-01 it stayed a type parameter constrained by
+    // ContainerSize, and the guide took no array)
+    for (Decl* p : f->templateParams)
+      impl->classifyTemplateParam(static_cast<TemplateParamDecl*>(p), context, f->templateParams);
     f->isTemplate = g->isTemplate;
     f->flags = g->flags & DF_Explicit;
     f->name = g->name;
@@ -913,31 +953,48 @@ bool GlobalScope::isLibraryClass(const Ty* t, std::string_view name)
 FunctionDecl* GlobalScope::findFree(uint32_t symbol, const std::vector<const Ty*>& argTypes, Decl* context)
 {
   // The arguments' classes' friend functions are candidates beside the namespaces' (hiddenFriendClass
-  // gives the class instance of the one chosen).
+  // gives the class instance of the one chosen); those of several instances of one class template each with its
+  // instance's arguments, as the walk's operatorFunction has them (InstanceArgs).
   Subst friendArgs;
-  Lookup friends = impl->hiddenFriendLookup(symbol, argTypes, friendArgs);
+  Impl::InstanceArgs friendInstances;
+  Lookup friends = impl->hiddenFriendLookup(symbol, argTypes, friendArgs, nullptr, &friendInstances);
+  Impl::InstanceArgs allInstances; // (friendInstances as entries of `all`, below)
+  allInstances.substs = friendInstances.substs;
+  allInstances.classes = friendInstances.classes;
   auto choose = [&](const Lookup& look) -> FunctionDecl*
   {
+    Impl::EntrySubsts entrySubsts;
+    const std::vector<const Subst*>* each = entrySubsts.build(allInstances.empty() ? nullptr : &allInstances, &friendArgs) ? &entrySubsts.perEntry : nullptr;
     std::vector<FunctionDecl*> candidates;
+    std::vector<const Subst*> substs;
     if (look.overloads)
     {
-      for (const Entry& e : *look.overloads)
-        if (e.decl && e.decl->kind == NodeKind::FunctionDecl)
+      for (size_t i = 0; i < look.overloads->size(); ++i)
+        if (const Entry& e = (*look.overloads)[i]; e.decl && e.decl->kind == NodeKind::FunctionDecl)
+        {
           candidates.push_back(static_cast<FunctionDecl*>(e.decl));
+          substs.push_back(each && i < each->size() ? (*each)[i] : nullptr);
+        }
     }
     else
       candidates.push_back(static_cast<FunctionDecl*>(look.decl));
     bool ambiguous = false;
-    return impl->chooseAmong(candidates, argTypes, friendArgs.empty() ? nullptr : &friendArgs, nullptr, ambiguous);
+    return impl->chooseAmong(candidates, argTypes, friendArgs.empty() ? nullptr : &friendArgs, nullptr, ambiguous, nullptr, nullptr, nullptr, nullptr,
+                             each && substs.size() == candidates.size() ? &substs : nullptr);
   };
   std::vector<Scope*> places;
   for (const Ty* a : argTypes)
     if (const Ty* t = a ? impl->types.stripRef(a) : nullptr; t && (t->kind == TyKind::Class || t->kind == TyKind::Enum) && t->decl)
     {
-      places.push_back(impl->lexicalScopeOf(t->decl));
+      places.push_back(impl->operandScopeOf(t->decl));
       impl->associatedNamespaces(t, places); // (its bases' and its arguments' too, [basic.lookup.argdep] 2)
     }
   places.push_back(impl->lexicalScopeOf(context));
+  // The private operators of the file context is written in (design.md 15), as the walk has them (the walk's
+  // privateScopeFor: an out-of-line member's file, not its class's).
+  Scope* own = context && context->file ? context->file->privateScope : nullptr;
+  if (own)
+    places.push_back(own);
   // Every place's functions ranked together, as C++ ranks argument-dependent lookup's and ordinary
   // lookup's: from each place the innermost scope declaring the name, and the friends (the walker's
   // operatorFunction does the same: language/operator_from_every_associated_namespace).
@@ -952,6 +1009,7 @@ FunctionDecl* GlobalScope::findFree(uint32_t symbol, const std::vector<const Ty*
     }
     else if (look.decl && look.decl->kind == NodeKind::FunctionDecl && seen.insert(look.decl).second)
       all.push_back(Entry{look.decl, nullptr});
+    allInstances.entry.resize(all.size(), -1);
   };
   for (Scope* place : places)
     for (Scope* s = place; s; s = s->parent)
@@ -966,7 +1024,19 @@ FunctionDecl* GlobalScope::findFree(uint32_t symbol, const std::vector<const Ty*
         add(look);
       break;
     }
-  if (friends.decl)
+  impl->hideGlobalsRedeclared(all, own);
+  allInstances.entry.resize(all.size(), -1); // (none of them a friend yet)
+  if (friends.decl && !friendInstances.empty())
+  {
+    // (each instance's friends, one declaration as often as the instances have it)
+    for (size_t i = 0; i < friends.overloads->size(); ++i)
+      if (const Entry& e = (*friends.overloads)[i]; e.decl && e.decl->kind == NodeKind::FunctionDecl && !seen.count(e.decl))
+      {
+        all.push_back(e);
+        allInstances.entry.push_back(i < friendInstances.entry.size() ? friendInstances.entry[i] : -1);
+      }
+  }
+  else if (friends.decl)
     add(friends);
   if (all.empty())
     return nullptr;
@@ -984,16 +1054,27 @@ const Ty* GlobalScope::hiddenFriendClass(FunctionDecl* f, const std::vector<cons
   uint32_t symbol = impl->functionSymbol(f->name);
   for (const Ty* a : argTypes)
     impl->hiddenFriends(a, symbol, sets);
-  const Ty* out = nullptr;
+  std::vector<const Ty*> classes; // the instances declaring f
   for (const Impl::HiddenFriends& h : sets)
     for (const Entry& e : *h.entries)
-      if (e.decl == f)
-      {
-        if (out && out != h.cls)
-          return nullptr; // (two instances: the resolver said so)
-        out = h.cls;
-      }
-  return out;
+      if (e.decl == f && std::find(classes.begin(), classes.end(), h.cls) == classes.end())
+        classes.push_back(h.cls);
+  if (classes.size() < 2)
+    return classes.empty() ? nullptr : classes[0];
+  // Two instances of one class template declare it (Compatible<i32>::mixin's and Compatible<i64>::mixin's operator==): the
+  // one whose function overload resolution prefers for these arguments, as the walk ranked each with its own (InstanceArgs);
+  // none when neither is (the walk said so). Until 2026-12-01 none: the walk did not take the call either.
+  std::vector<Subst> substs;
+  for (const Ty* cls : classes)
+    substs.push_back(impl->substFor(cls));
+  std::vector<const Subst*> each;
+  for (const Subst& own : substs)
+    each.push_back(&own);
+  std::vector<FunctionDecl*> candidates(classes.size(), f);
+  bool ambiguous = false;
+  size_t chosen = SIZE_MAX;
+  FunctionDecl* best = impl->chooseAmong(candidates, argTypes, nullptr, nullptr, ambiguous, nullptr, nullptr, nullptr, nullptr, &each, &chosen);
+  return best && !ambiguous && chosen < classes.size() ? classes[chosen] : nullptr;
 }
 
 const Ty* GlobalScope::scalarConversionOf(const Ty* classType) { return impl->scalarConversionOf(classType); }

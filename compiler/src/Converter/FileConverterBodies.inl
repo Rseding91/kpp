@@ -1069,6 +1069,7 @@
           // (A printf-style call's 64-bit arguments: widenFormatArguments, by the format; its
           // 64-bit arguments read as 32 bits, by the declarations:)
           stdToString(call);
+          pathNativeAsString(call);
           if (!rewritePrintfCall(call))
             narrowFormatArguments(call);
           rewriteFmtCall(call, owner);
@@ -1177,8 +1178,8 @@
               replace(toks[op].offset, toks[op].length, "<<");
               if (asChar || cText || loose)
               {
-                insert(toks[rhsFirst].offset, asChar ? "char(" : cText ? "std::StringView(" : "(");
-                insert(toks[end].offset, ")");
+                insertBefore(toks[rhsFirst].offset, asChar ? "char(" : cText ? "std::StringView(" : "(");
+                insertBefore(toks[end].offset, ")");
               }
               counts.add(asChar  ? "std::string += of an integer written << char(x)"
                          : cText ? "std::string += of C text written << StringView(x)"

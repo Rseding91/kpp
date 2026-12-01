@@ -294,8 +294,9 @@ void runParse(Build& build)
         }
       }
       // `this` is the object (design.md 23d): --this-reference is accepted and changes nothing; --this-pointer gives the program's own
-      // files C++'s pointer, for the warnings that convert from it (the standard library has the only meaning)
-      parsed[i]->thisReference = !options.thisPointer || parsed[i]->isLibrary;
+      // files C++'s pointer, for the warnings that convert from it (the standard library and the sources the driver writes, the test
+      // runner's, have the only meaning: kpp/test_runner_beside_this_pointer)
+      parsed[i]->thisReference = !options.thisPointer || parsed[i]->isLibrary || isGeneratedSource(parsed[i]->path);
       if (i < build.fileLibrary.size() && build.fileLibrary[i] >= 0)
       {
         const Options::LibraryRoot& root = options.libraryRoots[size_t(build.fileLibrary[i])];
@@ -598,6 +599,7 @@ void reportResolve(Build& build)
     fprintf(stderr, "error: %zu parse error(s): no code generated\n", build.parseErrors);
     global.setCodeGenerated(false);
     reportCheckerErrors(global);
+    reportPassWarnings(options); // (the files that parsed have theirs, as below)
     build.codegenBehind = true;
   }
   else if (!build.clashes.empty() && generatesCode(options))
@@ -607,6 +609,10 @@ void reportResolve(Build& build)
     fprintf(stderr, "error: %zu top-level name(s) declared twice: no code generated\n", build.clashes.size());
     global.setCodeGenerated(false);
     reportCheckerErrors(global);
+    // (the fix passes' warnings, as below: until 2026-12-01 none here, so OpenTTD's conversion, whose headers declare
+    // the typedefs Node and Edge twice, had its `this` pass qualify no bare static member: language/
+    // this_warnings_beside_a_name_declared_twice)
+    reportPassWarnings(options);
     build.codegenBehind = true;
   }
   else if (generatesCode(options) && options.check && !build.rebuildCodegen && global.hasCheckerErrors())
