@@ -1133,6 +1133,7 @@
     // that function (its parameters are constants there).
     FunctionDecl* initializersOf = nullptr; // the constructor whose member initializers are walked
     FunctionDecl* initializedBy = nullptr;  // the same, through their checks: an instance's errors there are its own
+    std::unordered_set<const Ty*> implicitDefaults; // the classes whose implicit default constructor's members were demanded
     bool insideConsteval() const;
     // Whether an immediate evaluation fails here (why: the evaluator's reason); not when it needs a
     // class layout, which is code generation's to know: not decided here.

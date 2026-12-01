@@ -2715,7 +2715,12 @@ auto GlobalScope::Impl::Walker::declaresConstructorTemplate(ClassDecl* def) -> b
 }
 
 // The default construction of class t (`Holder<Number> h;`, `Holder<Number>()`, a member or base a constructor leaves to it):
-// its default constructor, where one of a class template's instance is declared with a body (demandConstructor).
+// its default constructor, where one of a class template's instance is declared with a body or is a constructor template
+// (demandConstructor); where the default constructor is implicit or defaulted, the default construction of each member it
+// leaves to its own (one without a default member initializer) and of each base, as code generation emits it ([class.default.ctor]
+// 4: an implicitly defined default constructor default-initializes them). Until 2026-12-01 those were not: `Owner2 o;` of a class
+// declaring no constructor, holding a Box<Number> whose `Box() : held(2)` two constructors take equally well, ran the first,
+// silently. A class's members once per walker (implicitDefaults).
 auto GlobalScope::Impl::Walker::demandDefaultConstruction(const Ty* t) -> void
 {
   if (!t || probing || t->isReference())
@@ -2723,13 +2728,30 @@ auto GlobalScope::Impl::Walker::demandDefaultConstruction(const Ty* t) -> void
   t = types.unqualified(t);
   while (t->kind == TyKind::Array && t->inner)
     t = types.unqualified(t->inner);
-  if (t->kind != TyKind::Class || !t->decl || !t->isKnown() || types.isDependent(t) || Impl::mentionsUnknown(t))
+  if (t->kind != TyKind::Class || !t->decl || !t->isKnown() || types.isDependent(t) || Impl::mentionsUnknown(t) || Impl::lambdaOf(t))
     return;
-  if (t->args.empty() || !t->decl->isTemplate)
-    if (ClassDecl* def = impl.classDefinition(t); !def || !declaresConstructorTemplate(def))
-      return; // (a plain class's default constructor is checked with its class: one of its constructor templates is not)
+  ClassDecl* def = impl.classDefinition(t);
+  if (!def || def->keyword == Kw::union_ || def->isTypedUnion)
+    return;
+  bool instance = !t->args.empty() && t->decl->isTemplate;
   if (FunctionDecl* chosen = impl.chooseConstructor(t, {}, nullptr, nullptr); chosen && !(chosen->flags & DF_Default))
-    demandConstructor(t, chosen, {});
+  {
+    // (a plain class's default constructor is checked with its class, and so are the members it leaves: one of its
+    // constructor templates is not)
+    if (instance || !chosen->templateParams.empty())
+      demandConstructor(t, chosen, {});
+    return;
+  }
+  if (!implicitDefaults.insert(t).second)
+    return;
+  Subst subst = instance ? impl.substFor(t) : Subst{};
+  for (Decl* m : membersRead(def))
+    if (m->kind == NodeKind::VariableDecl && !(m->flags & (DF_Static | DF_Typedef | DF_Extern)) && !static_cast<VariableDecl*>(m)->init)
+      demandDefaultConstruction(impl.declaredTypeOf(m, instance ? &subst : nullptr, 0));
+  std::vector<const Ty*> bases;
+  if (impl.directBases(t, def, bases))
+    for (const Ty* b : bases)
+      demandDefaultConstruction(b);
 }
 
 // The class a base's initializer names, template arguments and all (`: Holder<T>(x)`, `: Leaf<B>(b)` beside a Leaf<A>,
