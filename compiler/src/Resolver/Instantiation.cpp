@@ -4545,7 +4545,22 @@ auto GlobalScope::Impl::specializationMatches(FunctionDecl* f, const Ty* primary
   for (Decl* p : f->templateParams)
     if (!written.find(p) || (args && written.find(p) != args->find(p)))
       return false;
-  return substitute(primary, written) == st;
+  const Ty* expected = substitute(primary, written);
+  if (expected == st)
+    return true;
+  // A placeholder return type (`template<> auto* getSpec<A>(i32)` of `template<typename T> auto* getSpec(i32)`, OpenTTD's
+  // newgrf_act3.cpp): the specialization writes the primary's placeholder ([dcl.spec.auto] 13), and the type kept for it
+  // is the signature its body deduced (the walk caches that for callers): its parameters decide, and its return type as
+  // written. Until 2026-12-01 the deduced `A*(int32)` met `auto*(int32)`, so no call found the specialization ("getSpec
+  // is used, but no definition of it was found").
+  Type* writtenReturn = spec->trailingReturn ? spec->trailingReturn : spec->returnType;
+  if (!expected || expected->kind != TyKind::Function || !containsAuto(expected->inner) || !writtenReturn || !astMentionsAuto(writtenReturn) ||
+      expected->variadic != st->variadic || expected->args.size() != st->args.size())
+    return false;
+  for (size_t i = 0; i < st->args.size(); ++i)
+    if (expected->args[i] != st->args[i])
+      return false;
+  return convertType(writtenReturn, ctx, 0) == expected->inner;
 }
 
 auto GlobalScope::Impl::specializedTemplateOf(FunctionDecl* spec) -> FunctionDecl*

@@ -1,0 +1,79 @@
+// spec: an explicit specialization of a function template whose return type is a placeholder writes the placeholder too (`template<> auto* getSpec<A>(i32)` of `template<typename T> auto* getSpec(i32)`, [dcl.spec.auto] 13), and a call of the template with its arguments calls it, of the type its body deduces (`make<A>(7)` an A, `make<i32>(5)` an f64, `half(2.5)` an i64 where the template's body gives an f64); so for a member function template's (`template<> auto Plain::halve<f64>(f64)`) and a class template's member's (`template<> auto Box<f64>::get()`); clang's and g++'s output
+// found by the OpenTTD thread (2026-12-01): newgrf_act3.cpp's `template <typename T> static auto *GetSpec(GRFFile *, uint16_t)` with a specialization per feature. The type kept for a specialization was the one its body deduced (A*), which met no `auto*`, so no call found it: of a template with a body the template's ran, silently (`half(2.5)` 1.25, `half(4.0) + 1` 3, `p.halve(2.5)` 1.25), and of one without, "getSpec is used, but no definition of it was found"; a call's type was the template's (`auto made = make<A>(7)`: "a local of unknown type", which no check reported; `auto x = d.get()` of a Box<f64> took 2 of the specialization's 2.5, silently)
+struct A
+{
+  i32 v = 1;
+};
+
+struct B
+{
+  i32 v = 2;
+};
+
+A a;
+B b;
+
+template<typename T>
+auto* getSpec(i32 id);
+
+template<>
+auto* getSpec<A>(i32 id) { return id == 0 ? &a : nullptr; }
+template<>
+auto* getSpec<B>(i32 id) { return id == 0 ? &b : nullptr; }
+
+template<typename T>
+auto make(i32 v);
+
+template<>
+auto make<A>(i32 v) { return A(v); }
+template<>
+auto make<i32>(i32 v) { return f64(v) / 2; }
+
+template<typename T>
+auto half(T v) { return v / 2; }
+
+template<>
+auto half<f64>(f64 v) { return i64(v * 10); }
+
+struct Plain
+{
+  template<typename U>
+  auto halve(U v) { return v / 2; }
+};
+
+template<>
+auto Plain::halve<f64>(f64 v) { return i64(v * 10); }
+
+template<typename T>
+struct Box
+{
+  auto get() { return 1; }
+};
+
+template<>
+auto Box<f64>::get() { return 2.5; }
+
+template<typename T>
+i32 readSpec(i32 id)
+{
+  auto* spec = getSpec<T>(id);
+  return spec ? spec->v : -1;
+}
+
+i32 main()
+{
+  B* direct = getSpec<B>(0);
+  auto made = make<A>(7);
+  auto ratio = make<i32>(5);
+  std::println(readSpec<A>(0), " ", readSpec<B>(0), " ", readSpec<A>(1), " ", direct->v, " ", made.v, " ", ratio);
+  auto whole = half(9);
+  auto scaled = half(2.5);
+  std::println(whole, " ", scaled, " ", half(4.0) + 1, " ", sizeof(scaled));
+  Plain p;
+  Box<i32> i;
+  Box<f64> d;
+  auto halved = p.halve(2.5);
+  auto x = d.get();
+  std::println(p.halve(9), " ", halved, " ", sizeof(halved), " ", i.get(), " ", x, " ", d.get() * 2);
+  return 0;
+}

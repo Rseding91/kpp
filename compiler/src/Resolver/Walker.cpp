@@ -2619,6 +2619,31 @@ auto GlobalScope::Impl::Walker::instantiateFunction(FunctionDecl* f, const Subst
         if (!element || !element->isKnown() || types.isDependent(element))
           return nullptr;
   }
+  // The explicit specialization written for these arguments (`template<> auto make<A>(i32)` of `template<typename T> auto
+  // make(i32)`), which a call of them calls (codegen's definitionOf): the return its body deduces, as a plain function's
+  // (its one instance). Until 2026-12-01 such a call had the primary's (none without a body: `auto x = make<A>(7);` a
+  // local of unknown type, which no check reported; codegen's "a local of unknown type").
+  if (needReturn && !classSubst && !f->templateParams.empty())
+    if (FunctionDecl* spec = impl.functionSpecializationFor(f, subst); spec && spec != f && spec->body && spec->templateParams.empty())
+      return instantiateFunction(spec, Subst{}, true, nullptr, objectType, record);
+  // So for a member of a class template's instance with an explicit specialization for it (`template<> auto
+  // Box<f64>::get()`), whose body is typed as the instance's member (the class's check claims the same instance):
+  // until 2026-12-01 a call had the class template's member's type, and `auto x = d.get();` took 2 of the 2.5 the
+  // specialization returns, silently.
+  if (needReturn && f->templateParams.empty())
+    if (const Subst* forClass = classSubst ? classSubst : &subst; !forClass->empty())
+      if (Decl* cls = impl.owningClassOf(f); cls && cls->kind == NodeKind::ClassDecl && !Impl::effectiveParams(cls).empty())
+      {
+        TemplateArgs classArgs;
+        for (const Subst::Pair& pair : forClass->pairs)
+          classArgs.pairs.push_back({pair.param, pair.type});
+        if (Decl* d = impl.outer->definitionOf(f, classArgs); d && d != f && d->kind == NodeKind::FunctionDecl &&
+                                                               Impl::isMemberSpecialization(static_cast<FunctionDecl*>(d)) && static_cast<FunctionDecl*>(d)->body)
+        {
+          Subst classPart = *forClass;
+          return instantiateFunction(static_cast<FunctionDecl*>(d), Subst{}, true, &classPart, objectType, record);
+        }
+      }
   // A function template declared first and defined later, a member defined after its class (`template<bool B> auto*
   // Net::maybeGet(int) const {...}`) or a free one: the definition's body, the one codegen emits (definitionOf). Until
   // 2026-11-27 only a member whose `auto` return was needed found it, so no other such instance was checked, and the
