@@ -3440,6 +3440,30 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         out.declined = "a member function of a polymorphic class made for an edited function's lambda, which its kept vtable names (" + name + ")";
         return out;
       }
+    // A polymorphic class instance the resolver took out (`Square<int64>` that main constructs no more, the instance asked for
+    // by the check of the constructor a construction chose or of a member function a call names, Walker::demandMember) leaves
+    // more than its layout and its name: its tables in the modules that stored them and the member functions they name, which
+    // a build from scratch does not have, and which the instance made again would take for made (an undefined
+    // `Square<int64>::area() const` at the link of the build that uses it again). Codegen in full, as for one that no text uses
+    // any more (lostLayouts, below; until 2026-12-01 its layout alone went, and kpp/server_polymorphic_class_instance_no_longer_used
+    // failed once constructions asked for their instance). A class that is no instance (one an edit removed or renamed) has the
+    // program's own functions for members, which go with their texts.
+    for (const Ty* t : droppedClasses)
+    {
+      if (!t || t->args.empty())
+        continue;
+      const StructInfo* info = nullptr;
+      if (auto it = sh.structs.find(e.types.unqualified(t)); it != sh.structs.end())
+        info = &it->second;
+      else if (auto by = sh.structsByType.find(t); by != sh.structsByType.end())
+        info = by->second;
+      if (info && info->polymorphic && !info->vtableText.empty())
+      {
+        out.declined = "a polymorphic class instance that no text uses any more (" + e.types.toString(t, &e.symbols) +
+                       "): its member functions, its tables and what was made for them go";
+        return out;
+      }
+    }
     std::erase_if(sh.irTypeNames, [&](const auto& named) { return mentions(named.second); });
     // Their layouts go too (`Hold<closure>`, laid out for the old closure): a build from scratch never
     // lays them out, nor counts them; every answer computed from them with them.
