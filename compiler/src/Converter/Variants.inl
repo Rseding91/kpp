@@ -281,7 +281,14 @@
         continue;
       uint32_t variantStart = 0, variantClose = 0;
       auto args = variantArgumentTokens(tk, text, type->token, d->endToken, variantStart, variantClose);
-      if (args.empty())
+      // (A pack's, `std::variant<Titer...> iter;` (OpenTTD's TileIteratorWrapper): its alternatives have no names to list,
+      // and it is left as written, "'std::Variant' is not declared", not a union whose alternative is `{Titer,
+      // ::Titer...}`, a parse error, which stops every check after the checker.)
+      bool pack = false;
+      for (auto [a0, a1] : args)
+        for (uint32_t k = a0; k < a1 && !pack; ++k)
+          pack = tk[k].is(P::Ellipsis);
+      if (args.empty() || pack)
         continue;
       VariantInfo info;
       info.decl = d;
