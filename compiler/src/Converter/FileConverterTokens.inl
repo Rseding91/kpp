@@ -948,10 +948,45 @@
       }
       return out;
     }
-    // C++: an object macro that reads a member or an element (readsMemberOrElement) written out at a use as the
-    // preprocessor rescans it there: the object macros its text names that hold at the use, and a function-like one's
-    // call expanded (Squirrel's sqvm.h `#define TARGET _stack._vals[_stackbase+arg0]`, used in sqvm.cpp below its
-    // `#define arg0 (_i_._arg0)`; sqvm.cpp's `#define COND_LITERAL (arg3!=0?ci->_literals[arg1]:STK(arg1))`).
+    // Whether a C++ object macro's text calls a function-like macro that holds at a use (OpenTTD's smallmap_gui.cpp:
+    // `#define MKCOLOUR_0000 MKCOLOUR_XXXX(PixelColour{0x00})`, MKCOLOUR_XXXX a function-like macro of the file).
+    bool callsLocalMacro(const std::string& body, uint32_t offset) const
+    {
+      for (size_t i = 0; i < body.size();)
+      {
+        char c = body[i];
+        if (c == '"' || (c == '\'' && !isDigitSeparator(body, i)))
+        {
+          size_t e = i + 1;
+          while (e < body.size() && body[e] != c)
+            e += body[e] == '\\' ? 2 : 1;
+          i = std::min(e + 1, body.size());
+          continue;
+        }
+        size_t e = i;
+        while (e < body.size() && isIdentChar(body[e]))
+          ++e;
+        if (e == i)
+        {
+          ++i;
+          continue;
+        }
+        size_t before = i == 0 ? std::string::npos : body.find_last_not_of(" \t", i - 1);
+        bool member = before != std::string::npos &&
+                      (body[before] == '.' || (before > 0 && (body.compare(before - 1, 2, "->") == 0 || body.compare(before - 1, 2, "::") == 0)));
+        size_t after = body.find_first_not_of(" \t", e);
+        if (!isdigit((unsigned char)body[i]) && !member && after != std::string::npos && body[after] == '(' &&
+            localMacroAt(body.substr(i, e - i), offset))
+          return true;
+        i = e;
+      }
+      return false;
+    }
+    // C++: an object macro that reads a member or an element (readsMemberOrElement), or calls a function-like macro
+    // (callsLocalMacro), written out at a use as the preprocessor rescans it there: the object macros its text names
+    // that hold at the use, and a function-like one's call expanded (Squirrel's sqvm.h `#define TARGET
+    // _stack._vals[_stackbase+arg0]`, used in sqvm.cpp below its `#define arg0 (_i_._arg0)`; sqvm.cpp's `#define
+    // COND_LITERAL (arg3!=0?ci->_literals[arg1]:STK(arg1))`; smallmap_gui.cpp's MKCOLOUR_0000).
     // (expanding: the macros being written out, which the preprocessor does not expand again inside their own text)
     std::string cppWrittenOutObject(const std::string& body, uint32_t offset, std::vector<std::string> expanding, int depth = 0)
     {
@@ -3211,9 +3246,10 @@
           {
             std::string name(spelling(i));
             bool readsMember = !in.c && readsMemberOrElement(*body) && !isSplicedMacroBody(*body); // (not a member's path alone)
-            std::string written = in.c          ? rescanMacros(cExpandedObject(*body, t.offset), t.offset)
-                                  : readsMember ? cppWrittenOutObject(*body, t.offset, {name})
-                                                : scopedQualified(*body);
+            bool callsMacro = !in.c && !readsMember && callsLocalMacro(*body, t.offset);
+            std::string written = in.c                        ? rescanMacros(cExpandedObject(*body, t.offset), t.offset)
+                                  : readsMember || callsMacro ? cppWrittenOutObject(*body, t.offset, {name})
+                                                              : scopedQualified(*body);
             // Marked (--convert-marks) as a macro's use is, with the literals it joins: a string
             // macro may be defined otherwise on another platform or configuration (InputState's
             // `"left-" WIN_KEY_NAME`, "windows" or "super"), and the merge chooses between the whole
@@ -3269,6 +3305,7 @@
             counts.add(isStringLiterals(*body)                                 ? "string macros written out"
                        : isQualifiedName(*body) || isAliasMacro(name, *body) ? "name macros written out"
                        : readsMember                                         ? "macros reading a member or an element written out"
+                       : callsMacro                                          ? "macros calling a function-like macro written out"
                                                                              : "spliced macros written out");
             continue;
           }
