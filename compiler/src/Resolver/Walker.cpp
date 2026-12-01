@@ -15453,38 +15453,51 @@ auto GlobalScope::Impl::Walker::walkStmt(Stmt* s) -> void
       // `return 5;` from a `T&` and `return this.held;` from a const member returning `T&` built silently.
       bool own = bodyOf && returnFrames.size() == declaredReturnFrames;
       bool asWritten = own && returnFrames.empty(); // (where its rewrites ran: a plain function's walk or a template's own)
+      // What the value copy-initialises: the function's result, or that of the lambda whose frame is the innermost, its return
+      // type written (`[]() -> Number { return 5; }`; until 2026-12-01 none was checked, in plain code either: `return {1.5};`
+      // from a lambda returning int, or `return 5;` from one returning int&, built silently).
+      const Ty* result = nullptr;
+      std::string resultName; // (in an error: "the result of f")
       if (own)
         if (const Ty* ft = impl.declaredTypeOf(bodyOf, activeSubst, 0); ft && ft->kind == TyKind::Function)
         {
           if (asWritten)
             noteZeroNull(static_cast<ReturnStmt*>(s)->value, ft->inner); // (`return 0;` from a function returning T*: design.md 4)
-          // `return 5;` from a function returning Strict: a copy-initialisation of the result.
-          if (Expr* value = static_cast<ReturnStmt*>(s)->value; value && ft->inner && !impl.containsAuto(ft->inner) && !(bodyOf->flags & DF_Constructor))
+          if (!(bodyOf->flags & DF_Constructor))
+            result = ft->inner;
+          if (uint32_t symbol = impl.functionSymbol(bodyOf->name); symbol != UINT32_MAX)
+            resultName = "the result of " + std::string(symbols.name(symbol));
+        }
+      if (!own && !lambdaReturns.empty() && lambdaReturns.back().frames == returnFrames.size())
+      {
+        result = lambdaReturns.back().declared;
+        resultName = "the result of the lambda";
+      }
+      // `return 5;` from a function returning Strict: a copy-initialisation of the result.
+      if (Expr* value = static_cast<ReturnStmt*>(s)->value; value && result && !impl.containsAuto(result))
+      {
+        if (value->kind == NodeKind::BraceInitExpr)
+        {
+          if (asWritten && static_cast<BraceInitExpr*>(value)->designators.empty() && !static_cast<BraceInitExpr*>(value)->text)
+            packListText(static_cast<BraceInitExpr*>(value)->args, result, value->token); // `return {4, "bad ", point};`
+          checkExplicitListCopy(static_cast<BraceInitExpr*>(value), result);
+          if (static_cast<BraceInitExpr*>(value)->designators.empty() && !static_cast<BraceInitExpr*>(value)->text)
+            checkListNarrowing(static_cast<BraceInitExpr*>(value)->args, result); // `return {1.5};` from a function returning int
+        }
+        else
+        {
+          if (asWritten)
+            objectThisWherePointer(value, result); // `return this;` from a function returning C*
+          checkExplicitCopy(t, result, value->token, value);
+          checkClosureConversion(value, result, value->token); // `return l2;` from a function returning `const decltype(l1)&`
+          // `int& get() const { return this->v; }`: the result, a non-const reference, given a const object.
+          if (result->isReference() && t && !resultName.empty())
           {
-            if (value->kind == NodeKind::BraceInitExpr)
-            {
-              if (asWritten && static_cast<BraceInitExpr*>(value)->designators.empty() && !static_cast<BraceInitExpr*>(value)->text)
-                packListText(static_cast<BraceInitExpr*>(value)->args, ft->inner, value->token); // `return {4, "bad ", point};`
-              checkExplicitListCopy(static_cast<BraceInitExpr*>(value), ft->inner);
-              if (static_cast<BraceInitExpr*>(value)->designators.empty() && !static_cast<BraceInitExpr*>(value)->text)
-                checkListNarrowing(static_cast<BraceInitExpr*>(value)->args, ft->inner); // `return {1.5};` from a function returning int
-            }
-            else
-            {
-              if (asWritten)
-                objectThisWherePointer(value, ft->inner); // `return this;` from a function returning C*
-              checkExplicitCopy(t, ft->inner, value->token, value);
-              checkClosureConversion(value, ft->inner, value->token); // `return l2;` from a function returning `const decltype(l1)&`
-              // `int& get() const { return this->v; }`: the result, a non-const reference, given a const object.
-              if (ft->inner->isReference() && t)
-                if (uint32_t symbol = impl.functionSymbol(bodyOf->name); symbol != UINT32_MAX)
-                {
-                  checkConstDropped(value->token, "the result of " + std::string(symbols.name(symbol)), ft->inner, argumentType(value, t, types));
-                  checkTemporaryBound(value->token, "the result of " + std::string(symbols.name(symbol)), ft->inner, argumentType(value, t, types)); // `return 5;` for an int&
-                }
-            }
+            checkConstDropped(value->token, resultName, result, argumentType(value, t, types));
+            checkTemporaryBound(value->token, resultName, result, argumentType(value, t, types)); // `return 5;` for an int&
           }
         }
+      }
       if (!decltypeReturns.empty() && decltypeReturns.back())
         t = decltypeOf(static_cast<ReturnStmt*>(s)->value, t);
       else if (t && t->isKnown() && t->kind != TyKind::Pack && !t->isReference() && isLvalueExpression(static_cast<ReturnStmt*>(s)->value))
@@ -16245,11 +16258,13 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
       if (l->returnType)
         result = typeOf(l->returnType);
       returnFrames.push_back(nullptr);
+      lambdaReturns.push_back({returnFrames.size(), result && !impl.containsAuto(result) ? result : nullptr});
       decltypeReturns.push_back(l->returnType && l->returnType->kind == NodeKind::AutoType && static_cast<AutoType*>(l->returnType)->isDecltypeAuto);
       walkStmt(l->body);
       markTextCapture(l, mark);
       const Ty* deduced = returnFrames.back();
       returnFrames.pop_back();
+      lambdaReturns.pop_back();
       decltypeReturns.pop_back();
       if (!result)
         result = deduced ? types.decay(deduced) : types.voidType();

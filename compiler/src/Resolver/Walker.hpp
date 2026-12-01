@@ -84,6 +84,15 @@
     // to deduce): its returns give no type that frame waits for, so a `for constexpr` in it walks no element's body to
     // find one. SIZE_MAX outside such a body. (A lambda's body pushes a frame of its own: deducing again.)
     size_t declaredReturnFrames = SIZE_MAX;
+    // The lambdas whose bodies are being walked, the innermost last: returnFrames' size once the frame of each was pushed,
+    // and the return type written for it (`[]() -> Number { ... }`), null where it is deduced. A return in its body
+    // copy-initialises that type, checked as a function's result is.
+    struct LambdaReturn
+    {
+      size_t frames = 0;
+      const Ty* declared = nullptr;
+    };
+    std::vector<LambdaReturn> lambdaReturns;
     // Set on the scratch walkers that probe a requires-expression's requirements: an explicit
     // conversion of a class to a type that is no class (`bool(instance)`) is typed only when
     // the class has an operator for it, since a requirement holds exactly when it is valid.
@@ -1678,10 +1687,12 @@
     if (l->returnType)
       result = sub.typeOf(l->returnType);
     sub.returnFrames.push_back(nullptr);
+    sub.lambdaReturns.push_back({sub.returnFrames.size(), result && !containsAuto(result) ? result : nullptr});
     sub.decltypeReturns.push_back(l->returnType && l->returnType->kind == NodeKind::AutoType && static_cast<AutoType*>(l->returnType)->isDecltypeAuto);
     sub.walkStmt(l->body);
     const Ty* deduced = sub.returnFrames.back();
     sub.returnFrames.pop_back();
+    sub.lambdaReturns.pop_back();
     sub.decltypeReturns.pop_back();
     if (!result)
       result = deduced ? types.decay(deduced) : types.voidType();
