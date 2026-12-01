@@ -5337,7 +5337,13 @@ The smallest language that is still kpp, as the target of the first code generat
   the constructors by its conversions and wins a tie; an explicit guide is no candidate for
   copy-initialisation (`T x = ...`). Why: guides are part of C++'s deduction, and dropping one
   (as the parser did) deduces other arguments than the code says, silently. Spec:
-  templates/deduction_guide_target. With nothing to deduce from (`NP p;`, `NP()`, `new NP`) a pack is
+  templates/deduction_guide_target. A guide's constant template parameter of a named type
+  (`template<typename T, Count N> Fixed(T (&)[N]) -> Fixed<T, N>;`) is a constant, as a function
+  template's, and so is an out-of-line static data member definition's (2026-12-01: neither's
+  parameters were classified, so such a guide took no array and the library's `std::Span s(a)` of a
+  built-in array had a dynamic extent, silently;
+  templates/constant_parameters_of_named_types_in_guides_and_out_of_line_members). With nothing to
+  deduce from (`NP p;`, `NP()`, `new NP`) a pack is
   empty and a parameter takes its default, a class of no constructor having the guide of `C()`
   (2026-11-06, templates/class_arguments_with_no_initializer); a template's own walk leaves `NP p;` to
   its instances, as the name inside the class is the injected one, in a specialization that

@@ -160,8 +160,11 @@ void GlobalScope::finishIndex()
   std::vector<FunctionDecl*> attached; // to a class: each must match a declaration (checked below)
   impl->attachOutOfLine(attached);
   // Attach out-of-line static data member definitions to the declarations in their classes.
+  std::vector<std::pair<VariableDecl*, Scope*>> templateVariables; // (their template parameters classified below)
   for (auto& [v, context] : impl->deferredVariables)
   {
+    if (!v->templateParams.empty())
+      templateVariables.emplace_back(v, context);
     FileOfLookups ofFile(v->file);
     QualifiedName qualifier = v->name;
     qualifier.parts.count -= 1;
@@ -234,6 +237,12 @@ void GlobalScope::finishIndex()
   // "a call that did not resolve": Unreal's UnrealNames.cpp, CompareDifferentIdsAlphabetically<ESearchCase::IgnoreCase>).
   for (auto& [file, own] : impl->privateScopes)
     impl->collectTemplateParamNames(own);
+  // An out-of-line static data member of a class template (`template <typename E, E First> i32 Range<E, First>::count =
+  // ...;`), which no scope's entry is: its constant parameters of a named type, as a member function's (outOfLineMembers);
+  // until 2026-12-01 First stayed a type parameter constrained by E.
+  for (auto& [v, context] : templateVariables)
+    for (Decl* p : v->templateParams)
+      impl->classifyTemplateParam(static_cast<TemplateParamDecl*>(p), context, v->templateParams);
   // `using enum E;` in classes and namespaces: resolved here, single-threaded, so that the
   // parallel lookups only read them.
   for (Scope* s : impl->scopesWithUsingEnums)
@@ -282,6 +291,11 @@ void GlobalScope::finishIndex()
     f->file = g->file;
     f->parent = g->parent;
     f->templateParams = g->templateParams;
+    // (`template<typename T, ContainerSize N> Span(T (&array)[N]) -> Span<T, N>;`: N a constant of a named type, as a
+    // function template's is, collectTemplateParamNames's; until 2026-12-01 it stayed a type parameter constrained by
+    // ContainerSize, and the guide took no array)
+    for (Decl* p : f->templateParams)
+      impl->classifyTemplateParam(static_cast<TemplateParamDecl*>(p), context, f->templateParams);
     f->isTemplate = g->isTemplate;
     f->flags = g->flags & DF_Explicit;
     f->name = g->name;
