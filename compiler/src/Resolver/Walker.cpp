@@ -4613,6 +4613,24 @@ auto GlobalScope::Impl::Walker::memberOf(const Ty* objectTy, uint32_t symbol, co
           l = inQualifier;
       }
     }
+    else if (l.found == Found::Dependent && !types.isDependent(t))
+    {
+      // `this.Container::at(i)` in an instance of `template<typename Container> class Indexed : public Container`: the
+      // qualifier is the class's own parameter, which the lookup in the class's scope finds as the parameter; the member is
+      // that of the class the instance binds it to. Until 2026-12-01 the parameter itself, so the call had no function and
+      // the code generator said "'at' of const Indexed<...> is no data member", or crashed naming `operator[]` (OpenTTD's
+      // EnumClassIndexContainer).
+      QualifiedName qualifier = *name;
+      qualifier.parts.count -= 1;
+      NamedType written{};
+      written.kind = NodeKind::NamedType;
+      written.token = token;
+      written.name = qualifier;
+      const Ty* q = typeOf(&written);
+      q = q ? types.unqualified(types.stripRef(q)) : nullptr;
+      if (q && q->kind == TyKind::Class && q->isKnown() && !types.isDependent(q))
+        return memberOf(q, symbol, nullptr, token, countMissing);
+    }
     else if (l.foundIn && l.foundIn != cls && l.foundIn->kind == ScopeKind::Class && !types.isDependent(t))
     {
       // `m.Leaf<char>::value` with the bases Leaf<int> and Leaf<char>: the member of the class the
