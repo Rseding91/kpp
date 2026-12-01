@@ -5970,7 +5970,8 @@ namespace
       skipAttributes();
       // (and a name in capitals between the keyword and the name of a class whose bases or `final` follow it: OpenTTD's
       // `struct EMPTY_BASES PoolID : PoolIDBase`, stdafx.h's EMPTY_BASES being MSVC's __declspec(empty_bases) or nothing)
-      if (!skipMacroSpecifier() && !isC() && !isKpp() && atMacroName() && atIdent(1) &&
+      // (not the name of a class that is final, `class C4 final : public C1`)
+      if (!skipMacroSpecifier() && !isC() && !isKpp() && atMacroName() && atIdent(1) && spelling(1) != "final" &&
           (at(P::Colon, 2) || (atIdent(2) && spelling(2) == "final")))
         advance();
       ClassDecl* c = decl<ClassDecl>(start);
