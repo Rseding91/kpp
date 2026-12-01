@@ -176,7 +176,7 @@
           // are its own, stb_truetype.h's fallback stbrp_init_target and stbrp_pack_rects beside
           // the game's stb_rect_pack.)
           uint32_t start = declStart(d);
-          uint32_t first = d->token;
+          uint32_t first = declFirstToken(d);
           while (first > 0 && toks[first - 1].offset >= start)
             --first;
           for (uint32_t k = first; k < toks.size(); ++k)
@@ -363,7 +363,7 @@
             if (f->name.parts.size() > 1 && f->endToken > f->token)
               if (const SuperAlias* other = superNamesOther(global.owningClass(f)))
               {
-                uint32_t first = f->token, start = declStart(f);
+                uint32_t first = declFirstToken(f), start = declStart(f);
                 while (first > 0 && toks[first - 1].offset >= start)
                   --first;
                 renameSuper(*other, first, f->endToken, {});
@@ -385,7 +385,7 @@
             // (a definition whose declaration says [[noreturn]], unless its body moves into that declaration)
             if (inlineBodies && inlineBodies->noreturn.count(f) && !inlineBodies->definitions.count(f))
             {
-              uint32_t first = f->token, start = declStart(f);
+              uint32_t first = declFirstToken(f), start = declStart(f);
               while (first > 0 && toks[first - 1].offset >= start)
                 --first;
               if (spelling(first) == "template")
@@ -2026,11 +2026,44 @@
       return lineEnd < text.size() && text[lineEnd] == '\n' ? lineEnd + 1 : offset;
     }
 
+    // Whether a macro's expansion is a declaration of its own, ending in its `;` or `}`.
+    static bool declarationMacro(const LocalMacro& m)
+    {
+      size_t end = m.body.size();
+      while (end > 0 && (isspace((unsigned char)m.body[end - 1]) || m.body[end - 1] == '\\'))
+        --end;
+      return end > 0 && (m.body[end - 1] == ';' || m.body[end - 1] == '}');
+    }
+
+    // A declaration's first token: d->token, but not the uses of a macro before it whose expansion is a declaration of
+    // its own, which the parser reads as its specifiers (skipMacroSpecifier). OpenTTD's command headers have lines of
+    // `DEF_CMD_TRAIT(Commands::RenameDepot, CmdRenameDepot, {}, CommandType::OtherManagement)`, each `template <> struct
+    // CommandTraits<...> { ... };`, before a callback's forward declaration (depot_cmd.h's `void CcCloneVehicle(...);`),
+    // whose removal took 44 of the 146 along; newgrf_storage.cpp has a static after INSTANTIATE_POOL_METHODS(...).
+    uint32_t declFirstToken(Decl* d) const
+    {
+      uint32_t first = d->token;
+      while (first + 1 < d->endToken && first < toks.size())
+      {
+        auto use = std::lower_bound(localMacroUses.begin(), localMacroUses.end(), toks[first].offset,
+                                    [](const LocalMacroUse& u, uint32_t offset) { return u.begin < offset; });
+        if (use == localMacroUses.end() || use->begin != toks[first].offset || !declarationMacro(*use->macro))
+          break;
+        uint32_t next = first;
+        while (next < d->endToken && toks[next].offset < use->end)
+          ++next;
+        if (next >= d->endToken)
+          break;
+        first = next;
+      }
+      return first;
+    }
+
     // Where a declaration starts: its first token is its name; the type and specifiers before it on
     // the same line belong to it as well (forward declarations are one line).
     uint32_t declStart(Decl* d) const
     {
-      uint32_t start = toks[d->token].offset;
+      uint32_t start = toks[declFirstToken(d)].offset;
       while (start > 0 && text[start - 1] != '\n' && text[start - 1] != ';' && text[start - 1] != '{' && text[start - 1] != '}')
         --start;
       // A `template<...>` header or `[[attributes]]` alone on the lines above belong to it too

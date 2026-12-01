@@ -409,7 +409,7 @@
     // A declaration's `static` gone, also one a keyword macro writes; the index of the declaration's first token.
     uint32_t dropStatic(Decl* d, uint32_t start)
     {
-      uint32_t k = d->token;
+      uint32_t k = declFirstToken(d);
       while (k > 0 && toks[k - 1].offset >= start)
         --k;
       uint32_t first = k;
@@ -1087,7 +1087,7 @@
           {
             // The whole declaration, to its `;`: `typedef struct { ... } stbtt__buf;`'s name and the
             // `;` after an enum's braces too.
-            uint32_t start = declStart(d), k = d->token;
+            uint32_t start = declStart(d), k = declFirstToken(d);
             while (k > 0 && toks[k - 1].offset >= start)
               --k;
             int depth = 0;
@@ -1145,7 +1145,7 @@
           }
           if (cPrivateNames && !cPrivateNames->empty() && !written)
           {
-            uint32_t k = d->token;
+            uint32_t k = declFirstToken(d);
             for (uint32_t start = declStart(d); k > 0 && toks[k - 1].offset >= start;)
               --k;
             for (; k < toks.size() && !toks[k].is(P::LBrace); ++k)
