@@ -208,7 +208,7 @@ builds win less unless machine code is cached per function.
   a class with a base its parameters decide. Until then only an instance said, and of its
   signature nothing: the call's type was unknown and codegen's error was about what took it. First
   for a function template's signature, then for the rest once the converter dropped cxxopts'
-  stringstream_parser, whose std::StringStream (kpp's stdlib has none) was the converted game's one
+  stringstream_parser, whose std::StringStream (kpp's stdlib had none then) was the converted game's one
   such name, in a template nothing instantiated (C, 6457ebe19). Specs
   templates/undeclared_type_in_a_template_signature_is_error and
   templates/undeclared_type_in_a_template_body_is_error.
