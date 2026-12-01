@@ -15447,16 +15447,23 @@ auto GlobalScope::Impl::Walker::walkStmt(Stmt* s) -> void
     case NodeKind::ReturnStmt:
     {
       const Ty* t = walkExpr(static_cast<ReturnStmt*>(s)->value);
-      if (bodyOf && returnFrames.empty()) // (`return 0;` from a function returning T*: design.md 4)
+      // The function's own return, not a lambda's in it: in an instance's walk too, whose frame for the deduction of its
+      // return type is the function's (declaredReturnFrames). Until 2026-12-01 only where no frame was open, which no
+      // instance's walk is, so none of the checks below ran in a template's instance: `return {1.5};` from T = int,
+      // `return 5;` from a `T&` and `return this.held;` from a const member returning `T&` built silently.
+      bool own = bodyOf && returnFrames.size() == declaredReturnFrames;
+      bool asWritten = own && returnFrames.empty(); // (where its rewrites ran: a plain function's walk or a template's own)
+      if (own)
         if (const Ty* ft = impl.declaredTypeOf(bodyOf, activeSubst, 0); ft && ft->kind == TyKind::Function)
         {
-          noteZeroNull(static_cast<ReturnStmt*>(s)->value, ft->inner);
+          if (asWritten)
+            noteZeroNull(static_cast<ReturnStmt*>(s)->value, ft->inner); // (`return 0;` from a function returning T*: design.md 4)
           // `return 5;` from a function returning Strict: a copy-initialisation of the result.
           if (Expr* value = static_cast<ReturnStmt*>(s)->value; value && ft->inner && !impl.containsAuto(ft->inner) && !(bodyOf->flags & DF_Constructor))
           {
             if (value->kind == NodeKind::BraceInitExpr)
             {
-              if (static_cast<BraceInitExpr*>(value)->designators.empty() && !static_cast<BraceInitExpr*>(value)->text)
+              if (asWritten && static_cast<BraceInitExpr*>(value)->designators.empty() && !static_cast<BraceInitExpr*>(value)->text)
                 packListText(static_cast<BraceInitExpr*>(value)->args, ft->inner, value->token); // `return {4, "bad ", point};`
               checkExplicitListCopy(static_cast<BraceInitExpr*>(value), ft->inner);
               if (static_cast<BraceInitExpr*>(value)->designators.empty() && !static_cast<BraceInitExpr*>(value)->text)
@@ -15464,7 +15471,8 @@ auto GlobalScope::Impl::Walker::walkStmt(Stmt* s) -> void
             }
             else
             {
-              objectThisWherePointer(value, ft->inner); // `return this;` from a function returning C*
+              if (asWritten)
+                objectThisWherePointer(value, ft->inner); // `return this;` from a function returning C*
               checkExplicitCopy(t, ft->inner, value->token, value);
               checkClosureConversion(value, ft->inner, value->token); // `return l2;` from a function returning `const decltype(l1)&`
               // `int& get() const { return this->v; }`: the result, a non-const reference, given a const object.
