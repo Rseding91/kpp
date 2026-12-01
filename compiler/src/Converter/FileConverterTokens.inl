@@ -521,7 +521,7 @@
       // The preprocessor's file and line in the body are the use's (`__FILE__` in a header's
       // release_assert-like macro).
       std::string text = this->renameOutsideArguments(withFileAndLine(untagged(rescanMacros(expandMacroOnce(m, args, spellings, useOffset), useOffset), true), useOffset));
-      text = withTestMarksResolved(std::move(text));
+      text = parenthesizeShiftsAfterLessText(withTestMarksResolved(std::move(text)));
       return atDeclarationScope(useOffset) ? bracedObjects(std::move(text)) : text;
     }
     // Whether the text at offset stands at namespace or class scope, outside every function body:
@@ -2927,6 +2927,81 @@
         }
         i = close;
       }
+    }
+
+    // parenthesizeShiftsAfterLess on a macro's expansion, which is no token of the file (monocypher-ed25519.cpp's `#define
+    // FOR(i, min, max) for (size_t i = min; i < max; i++)` used as `FOR (i, 0, message_size >> 7)`, so `i < message_size
+    // >> 7`, which kpp reads two ways: "`a < b >> c` reads two ways", design.md 22). The same rule on its text: where a
+    // `<` with space before it after a name, `)` or `]` has a `>>` at its level before what ends a relational operator's
+    // right side, that side is written in parentheses, which C++ reads the same.
+    std::string parenthesizeShiftsAfterLessText(std::string text)
+    {
+      auto skipLiteral = [&](size_t q) -> size_t
+      {
+        if (size_t raw = rawStringEnd(text, q); raw != std::string_view::npos)
+          return raw;
+        if (text[q] != '"' && (text[q] != '\'' || isDigitSeparator(text, q)))
+          return q;
+        size_t e = q + 1;
+        while (e < text.size() && text[e] != text[q] && text[e] != '\n')
+          e += text[e] == '\\' ? 2 : 1;
+        return std::min(e + 1, text.size());
+      };
+      for (size_t p = 1; p < text.size(); ++p)
+      {
+        if (size_t skipped = skipLiteral(p); skipped != p)
+        {
+          p = skipped - 1;
+          continue;
+        }
+        if (text[p] != '<' || text[p - 1] != ' ' || (p + 1 < text.size() && (text[p + 1] == '<' || text[p + 1] == '=')))
+          continue;
+        size_t before = text.find_last_not_of(" \t", p - 1);
+        if (before == std::string::npos || !(isIdentChar(text[before]) || text[before] == ')' || text[before] == ']'))
+          continue;
+        bool shift = false;
+        size_t end = p + 1;
+        for (int depth = 0; end < text.size(); ++end)
+        {
+          if (size_t skipped = skipLiteral(end); skipped != end)
+          {
+            end = skipped - 1;
+            continue;
+          }
+          char c = text[end];
+          char next = end + 1 < text.size() ? text[end + 1] : 0;
+          if (c == '(' || c == '[' || c == '{')
+            ++depth;
+          else if (c == ')' || c == ']' || c == '}')
+          {
+            if (depth-- == 0)
+              break;
+          }
+          else if (depth > 0)
+            continue;
+          else if ((c == '-' && next == '>') || (c == ':' && next == ':'))
+            ++end; // (`->`, `::`: no operator that ends the side)
+          else if (c == '>' && next == '>' && !(end + 2 < text.size() && text[end + 2] == '='))
+          {
+            shift = true;
+            ++end;
+          }
+          else if (c == ';' || c == ',' || c == '?' || c == ':' || c == '<' || c == '>' || c == '=' || c == '&' || c == '|' || c == '^' ||
+                   (c == '!' && next == '=') || c == '\n')
+            break;
+        }
+        if (!shift)
+          continue;
+        size_t from = text.find_first_not_of(" \t", p + 1);
+        size_t to = text.find_last_not_of(" \t", end - 1) + 1;
+        if (from == std::string::npos || from >= to)
+          continue;
+        text.insert(to, ")");
+        text.insert(from, "(");
+        counts.add("comparisons with a shift in a macro's expansion written in parentheses (`i < (n >> 7)`)");
+        p = from;
+      }
+      return text;
     }
 
     void convertTokens()
