@@ -2124,7 +2124,7 @@ auto GlobalScope::Impl::primaryVariableTemplate(const Lookup& l) -> VariableDecl
 }
 
 auto GlobalScope::Impl::variableTemplateSource(VariableDecl* v, const NamePart& part, const TypeContext& ctx, int depth, bool dependent, Subst& out,
-                                               std::string* unsatisfied) -> VariableDecl*
+                                               std::string* unsatisfied, Subst* primaryArgs) -> VariableDecl*
 {
   size_t n = v->templateParams.size();
   if (n == 0 || depth > 16)
@@ -2196,6 +2196,32 @@ auto GlobalScope::Impl::variableTemplateSource(VariableDecl* v, const NamePart& 
     }
   if (source)
     out = source == v ? bound : specialised;
+  if (source && primaryArgs)
+    *primaryArgs = std::move(bound);
+  return source;
+}
+
+auto GlobalScope::Impl::variableInstanceSource(VariableDecl* v, const Subst& bound, Subst& out) -> VariableDecl*
+{
+  size_t n = v->templateParams.size();
+  if (n == 0 || bound.pairs.size() != n)
+    return nullptr;
+  auto* lastParam = static_cast<TemplateParamDecl*>(v->templateParams[n - 1]);
+  std::vector<const Ty*> args, flat; // (a pack last: its elements flat, as variableTemplateSource gives them)
+  for (const Subst::Pair& q : bound.pairs)
+  {
+    if (!q.type || !q.type->isKnown() || types.isDependent(q.type))
+      return nullptr;
+    args.push_back(q.type);
+    if (q.param == lastParam && lastParam->isPack && q.type->kind == TyKind::Pack)
+      flat.insert(flat.end(), q.type->args.begin(), q.type->args.end());
+    else
+      flat.push_back(q.type);
+  }
+  Subst specialised;
+  VariableDecl* source = variableSpecialization(v, lastParam->isPack ? flat : args, specialised);
+  if (source)
+    out = source == v ? bound : specialised;
   return source;
 }
 
@@ -2204,9 +2230,7 @@ auto GlobalScope::Impl::variableTemplateValue(VariableDecl* v, const NamePart& p
 {
   Subst sourceSubst;
   VariableDecl* source = variableTemplateSource(v, part, ctx, depth, false, sourceSubst);
-  // (one without an initializer: a class object default-initialized at namespace scope, below)
-  if (!source || (!source->init && (!source->type || (source->parent && source->parent->kind == NodeKind::ClassDecl) ||
-                                    (source->flags & (DF_Extern | DF_ExternC)))))
+  if (!source)
     return std::nullopt;
   // A member variable template of a class template (`template<usize E> static constexpr usize val = E + K;` in Wrapper<K>):
   // the instance's arguments for the parameters of the classes around it, beside its own, so that they are part of the
@@ -2217,6 +2241,14 @@ auto GlobalScope::Impl::variableTemplateValue(VariableDecl* v, const NamePart& p
       for (Decl* tp : p->templateParams)
         if (const Ty* a = enclosing->find(tp); a && !sourceSubst.find(tp))
           sourceSubst.pairs.push_back({tp, a});
+  return variableInstanceValue(source, std::move(sourceSubst));
+}
+
+auto GlobalScope::Impl::variableInstanceValue(VariableDecl* source, Subst sourceSubst) -> std::optional<ConstValue>
+{
+  // (one without an initializer: a class object default-initialized at namespace scope, below)
+  if (!source->init && (!source->type || (source->parent && source->parent->kind == NodeKind::ClassDecl) || (source->flags & (DF_Extern | DF_ExternC))))
+    return std::nullopt;
   // The value for these arguments is computed once (variableTemplateValues), as if asked from the top: its own level
   // (CachedEvaluation) and its own signature nesting, whoever asks it from how deep. Until 2026-11-30 each asking computed
   // it again, and a recursion through it ran on to the signature nesting's bound, its answer alternating with that

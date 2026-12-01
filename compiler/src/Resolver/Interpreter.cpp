@@ -5907,11 +5907,42 @@ auto GlobalScope::Impl::constTargetType(const ConstTarget& t, int depth) -> cons
   }
   if (!t.decl)
     return nullptr;
-  Subst s = t.owner ? substFor(t.owner) : Subst{};
-  for (const auto& [param, arg] : t.args)
-    s.pairs.push_back({param, arg});
-  const Ty* declared = declaredTypeOf(t.decl, s.empty() ? nullptr : &s, depth + 1);
+  Subst s;
+  Decl* d = t.decl;
+  if (constVariableTemplate(t))
+    d = constVariableInstance(t, s); // the declaration that gives the instance, a specialization's own type
+  else
+  {
+    s = t.owner ? substFor(t.owner) : Subst{};
+    for (const auto& [param, arg] : t.args)
+      s.pairs.push_back({param, arg});
+  }
+  const Ty* declared = d ? declaredTypeOf(d, s.empty() ? nullptr : &s, depth + 1) : nullptr;
   return declared && declared->isKnown() && !types.isDependent(declared) ? declared : nullptr;
+}
+
+auto GlobalScope::Impl::constVariableTemplate(const ConstTarget& t) -> bool
+{
+  return !t.storage && t.decl && t.decl->kind == NodeKind::VariableDecl && !static_cast<VariableDecl*>(t.decl)->templateParams.empty() &&
+         !t.args.empty();
+}
+
+auto GlobalScope::Impl::constVariableInstance(const ConstTarget& t, Subst& s) -> VariableDecl*
+{
+  Subst bound;
+  for (const auto& [param, arg] : t.args)
+    bound.pairs.push_back({param, arg});
+  VariableDecl* source = variableInstanceSource(static_cast<VariableDecl*>(t.decl), bound, s);
+  // (a member variable template of a class template's instance: its classes' parameters too, as variableTemplateValue's)
+  if (source && t.owner)
+  {
+    Subst outer = substFor(t.owner);
+    for (Decl* p = source->parent; p; p = p->parent)
+      for (Decl* tp : p->templateParams)
+        if (const Ty* a = outer.find(tp); a && !s.find(tp))
+          s.pairs.push_back({tp, a});
+  }
+  return source;
 }
 
 auto GlobalScope::Impl::constDesignated(Expr* x, const TypeContext& ctx, int depth) -> std::optional<ConstDesignated>
@@ -5947,6 +5978,23 @@ auto GlobalScope::Impl::constDesignated(Expr* x, const TypeContext& ctx, int dep
       ConstDesignated a;
       a.target.decl = d;
       a.target.owner = constInstanceOf(d, n->name, ctx, depth);
+      if (n->name.last().hasTemplateArgs)
+      {
+        // `diagonal<4>`: the variable template's object for these arguments, one of its own for each, named by the
+        // primary and its arguments as code generation names it (variableTemplateObject), whichever declaration gives its
+        // type and value (constVariableInstance). Until 2026-12-01 it was the template: `&v<1> == &v<2>` held, a read
+        // through `&v<2>` evaluated the template's initializer with nothing bound, and a member function called on
+        // `diagonal<4>` ran on an unset object (constStaticPlace, "a condition the compiler cannot evaluate yet").
+        Lookup l = lookupQualified(n->name, ctx.scope, ctx.locals, depth + 1, ctx.subst, ctx.elementPacks, ctx.elementIndex);
+        VariableDecl* primary = primaryVariableTemplate(l);
+        Subst chosen, bound;
+        if (!primary || !variableTemplateSource(primary, n->name.last(), ctx, depth + 1, false, chosen, nullptr, &bound))
+          return std::nullopt;
+        a.target.decl = primary;
+        a.target.owner = constInstanceOf(primary, n->name, ctx, depth);
+        for (const Subst::Pair& p : bound.pairs)
+          a.target.args.push_back({p.param, p.type});
+      }
       a.type = constTargetType(a.target, depth);
       if (!a.type || a.type->isReference())
         return std::nullopt;
@@ -6321,9 +6369,19 @@ auto GlobalScope::Impl::constReadTarget(const ConstValue& p, int depth) -> std::
   if (!p.isAddress() || !p.target || !p.target->decl || p.target->decl->kind != NodeKind::VariableDecl || !constAddressDereferenceable(p, depth))
     return std::nullopt;
   const ConstTarget& t = *p.target;
-  Subst s = t.owner ? substFor(t.owner) : Subst{};
-  TypeContext none{lexicalScopeOf(t.decl), nullptr, nullptr};
-  std::optional<ConstValue> v = constValueOfDecl(t.decl, none, 1, s.empty() ? nullptr : &s);
+  std::optional<ConstValue> v;
+  if (constVariableTemplate(t))
+  {
+    Subst s;
+    VariableDecl* source = constVariableInstance(t, s); // a variable template's object: its value for its arguments
+    v = source ? variableInstanceValue(source, std::move(s)) : std::nullopt;
+  }
+  else
+  {
+    Subst s = t.owner ? substFor(t.owner) : Subst{};
+    TypeContext none{lexicalScopeOf(t.decl), nullptr, nullptr};
+    v = constValueOfDecl(t.decl, none, 1, s.empty() ? nullptr : &s);
+  }
   if (!v)
     return std::nullopt;
   return t.path.empty() ? v : constPart(*v, t.path);

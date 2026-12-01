@@ -249,15 +249,23 @@
   // end. Null while an argument is unknown, or dependent unless dependent is allowed (typing a
   // template's own body), or when two specialisations match equally well. Null too when the primary
   // is picked and its constraints do not hold for known arguments ([temp.names] 8): unsatisfied, when
-  // given, then says so.
+  // given, then says so. primaryArgs, when given, gets v's own parameters bound (the defaults
+  // filled), which name the instance whichever declaration gives its value.
   VariableDecl* variableTemplateSource(VariableDecl* v, const NamePart& part, const TypeContext& ctx, int depth, bool dependent, Subst& out,
-                                       std::string* unsatisfied = nullptr);
+                                       std::string* unsatisfied = nullptr, Subst* primaryArgs = nullptr);
+  // The same for v's parameters bound already (variableTemplateSource's primaryArgs, an Address of the
+  // instance's: constDesignated): the specialisation they pick, or v, and its arguments in out.
+  // Null while one is unknown or dependent.
+  VariableDecl* variableInstanceSource(VariableDecl* v, const Subst& bound, Subst& out);
 
   // The value of variable template v for the arguments part writes, read under ctx: the
   // initializer of the specialisation they pick, evaluated with them bound. nullopt while an
   // argument is dependent or unknown, or two specialisations match equally well.
   // (enclosing: a member variable template's class instance, `Wrapper<1>::val<2>`, whose arguments its classes' parameters take)
   std::optional<ConstValue> variableTemplateValue(VariableDecl* v, const NamePart& part, const TypeContext& ctx, int depth, const Subst* enclosing = nullptr);
+  // The value of an instance, source the declaration that gives it (variableTemplateSource's, variableInstanceSource's)
+  // and sourceSubst its arguments, a class instance's around it beside: computed once for them.
+  std::optional<ConstValue> variableInstanceValue(VariableDecl* source, Subst sourceSubst);
 
   // The type of `two_v<int>`: the declared type of the specialisation the arguments pick, with them
   // bound (`T` is int); null when they pick none (unsatisfied: as variableTemplateSource's).

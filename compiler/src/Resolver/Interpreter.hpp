@@ -760,6 +760,11 @@
 
   // The declaration's type of what an Address names, its arguments applied.
   const Ty* constTargetType(const ConstTarget& t, int depth);
+  // Whether an Address names a variable template's object: its primary and the primary's arguments (constDesignated).
+  static bool constVariableTemplate(const ConstTarget& t);
+  // The declaration that gives that object's type and value (a specialization its arguments pick, or the primary) and, in s,
+  // that one's arguments, a class template instance's around it beside; null while none is known.
+  VariableDecl* constVariableInstance(const ConstTarget& t, Subst& s);
 
   // What an lvalue of static storage designates (`origin`, `table[1]`, `box.leftTop`, `*where`,
   // `where->y`): the target and the type of the object there.
