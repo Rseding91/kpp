@@ -574,8 +574,10 @@
   int compareFreeWithMember(FunctionDecl* free, const Subst& freeSubst, FunctionDecl* member, const Subst& memberSubst, const Ty* lhs,
                             const Ty* rhs, size_t arity);
 
-  // Whether the free operator f takes the enumeration operands of `lhs op rhs` as they are, so that
-  // it is the user's operator for that enum (`Flags operator|(Flags, Flags)`) rather than one
-  // reached through a conversion to some class; f is a non-template function.
-  bool takesEnumOperands(FunctionDecl* f, const Ty* lhs, const Ty* rhs);
+  // Whether the free operator f takes the enumeration operands of an operator as they are (`lhs op rhs`, `op operand`,
+  // a postfix `operand op`'s operand and int), so that it is the user's operator for that enum (`Flags operator|(Flags,
+  // Flags)`) rather than one reached through a conversion to some class. A template's parameters are deduced from the
+  // operands (with classArgs, a friend's class's arguments), and its parameters of their types take them as they are
+  // (OpenTTD's `template <typename E, enable_if_t<is_enum_sequential_v<E>, bool> = true> E operator+(E, int)`).
+  bool takesEnumOperands(FunctionDecl* f, const std::vector<const Ty*>& operands, const Subst* classArgs = nullptr);
 

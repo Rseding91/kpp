@@ -11328,17 +11328,18 @@ auto GlobalScope::Impl::Walker::enumUnaryOperator(P op, bool postfix, const Ty* 
       operands.push_back(types.intType());
     return returnTypeOfCall(f, &subst, none, nullptr, nullptr, &operands);
   }
-  if (!f || isMember || !f->templateParams.empty())
-    return nullptr;
-  // Only one that takes the enumeration as it is (not through a conversion to some class).
-  const Ty* ft = impl.declaredTypeOf(f, nullptr, 0);
-  if (!ft || ft->kind != TyKind::Function || ft->args.size() != (twoOperands ? 2u : 1u) ||
-      types.unqualified(types.stripRef(ft->args[0])) != types.unqualified(types.stripRef(operand)))
+  // Only one that takes the enumeration as it is (not through a conversion to some class); a template's for the
+  // arguments the operands deduce (OpenTTD's `++zoom` of `template <typename E, enable_if_t<...> = true> E&
+  // operator++(E&)`).
+  std::vector<const Ty*> operands{operand};
+  if (twoOperands)
+    operands.push_back(types.intType());
+  if (!f || isMember || !impl.takesEnumOperands(f, operands, subst.empty() ? nullptr : &subst))
     return nullptr;
   if (chosen)
     *chosen = f;
   Span<Expr*> none;
-  return returnTypeOfCall(f, nullptr, none, nullptr);
+  return returnTypeOfCall(f, subst.empty() ? nullptr : &subst, none, nullptr, nullptr, &operands);
 }
 
 auto GlobalScope::Impl::Walker::enumOperator(P op, const Ty* lhs, const Ty* rhs, uint32_t token, FunctionDecl** chosen, bool* member) -> const Ty*
@@ -11358,12 +11359,13 @@ auto GlobalScope::Impl::Walker::enumOperator(P op, const Ty* lhs, const Ty* rhs,
     std::vector<const Ty*> operands{rhs};
     return returnTypeOfCall(f, &subst, none, nullptr, nullptr, &operands);
   }
-  if (!f || isMember || !impl.takesEnumOperands(f, lhs, rhs))
+  std::vector<const Ty*> operands{lhs, rhs};
+  if (!f || isMember || !lhs || !rhs || !impl.takesEnumOperands(f, operands, subst.empty() ? nullptr : &subst))
     return nullptr;
   if (chosen)
     *chosen = f;
   Span<Expr*> none;
-  return returnTypeOfCall(f, subst.empty() ? nullptr : &subst, none, nullptr);
+  return returnTypeOfCall(f, subst.empty() ? nullptr : &subst, none, nullptr, nullptr, &operands);
 }
 
 auto GlobalScope::Impl::Walker::unparenthesized(Expr* e) -> Expr*

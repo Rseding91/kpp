@@ -1386,7 +1386,7 @@ std::vector<std::string> GlobalScope::topLevelClashes()
 FunctionDecl* GlobalScope::enumOperator(uint32_t punctuator, const Ty* lhs, const Ty* rhs, Decl* context)
 {
   FunctionDecl* f = findFreeOperator(punctuator, lhs, rhs, context);
-  return impl->takesEnumOperands(f, lhs, rhs) ? f : nullptr;
+  return lhs && rhs && impl->takesEnumOperands(f, {lhs, rhs}) ? f : nullptr;
 }
 
 const Ty* GlobalScope::typeOfDecl(Decl* d) { return impl->declaredTypeOf(d, nullptr, 0); }

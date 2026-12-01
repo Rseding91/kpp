@@ -10159,15 +10159,21 @@ auto GlobalScope::Impl::constAssign(BinaryExpr* b, const TypeContext& ctx, int d
       return constRead(*place);
     }
   }
-  if (target && target->kind == TyKind::Enum && op != P::Assign && b->call == OperatorCall::Function && b->callee && !b->calleeMember &&
-      b->callee->templateParams.empty())
+  if (target && target->kind == TyKind::Enum && op != P::Assign && b->call == OperatorCall::Function && b->callee && !b->calleeMember)
   {
     // `flags |= other` with an operator|=(Flags&, Flags) declared: that function, as the checker
     // chose it (Walker::enumOperator) and codegen calls it, given the left operand where it is
-    // (language/enum_operand_calls_user_defined_operator).
+    // (language/enum_operand_calls_user_defined_operator); a template's under the arguments the operands deduce
+    // (`zoom += 2` of OpenTTD's `template <typename E, enable_if_t<...> = true> E& operator+=(E&, int)`, which the
+    // checker chooses since 2026-12-01: language/enum_operand_calls_operator_template).
+    Subst args;
+    const Ty* left = b->lhs->ty && b->lhs->ty->isKnown() && !types.isDependent(b->lhs->ty) ? argumentType(b->lhs, b->lhs->ty, types) : types.lref(target);
+    const Ty* right = b->rhs->ty && b->rhs->ty->isKnown() && !types.isDependent(b->rhs->ty) ? argumentType(b->rhs, b->rhs->ty, types) : constTypeOfValue(*r);
+    if (!constEnumOperatorArgs(b->callee, {left, right}, args))
+      return std::nullopt;
     std::vector<std::optional<ConstPlace>> places{place, std::nullopt};
     std::vector<uint8_t> categories{1, 0};
-    return constCallOn(b->callee, Subst{}, {*old, *r}, nullptr, depth + 1, nullptr, &places, &categories);
+    return constCallOn(b->callee, args, {*old, *r}, nullptr, depth + 1, nullptr, &places, &categories);
   }
   std::optional<ConstValue> v = r;
   if (op != P::Assign)
@@ -10234,14 +10240,24 @@ auto GlobalScope::Impl::constEnumUnary(UnaryExpr* u, P op, const TypeContext& ct
               own ? debugName(own->name.last().symbol).c_str() : "the built-in operator", f ? debugName(f->name.last().symbol).c_str() : "the built-in operator");
     f = own;
   }
-  if (!f || !f->templateParams.empty())
+  if (!f)
     return std::nullopt; // the built-in operator
   // `!flags`, `~flags`, `++d`, `d++`: the operator function declared for the enumeration that the
   // checker chose (Walker::enumUnaryOperator, design.md 24), as codegen calls it, its operand where it
-  // is for a reference parameter; postfix given 0 too (language/enum_operand_calls_user_defined_operator).
+  // is for a reference parameter; postfix given 0 too (language/enum_operand_calls_user_defined_operator). A
+  // template's under the arguments the operand deduces (OpenTTD's `++zoom` of `template <typename E, enable_if_t<...> =
+  // true> E& operator++(E&)`; until 2026-12-01 the built-in increment: language/enum_operand_calls_operator_template).
   std::optional<ConstPlace> at = constPure(u->operand) ? constPlaceOf(u->operand, ctx, depth + 1, true) : std::nullopt;
   std::optional<ConstValue> v = at ? constRead(*at) : constValue(u->operand, ctx, depth + 1);
   if (!v)
+    return std::optional<ConstValue>();
+  Subst fnArgs;
+  std::vector<const Ty*> argTypes{operand && operand->isKnown() && !types.isDependent(operand) ? operand
+                                  : at                                                         ? types.lref(constTypeOfValue(*v))
+                                                                                               : constTypeOfValue(*v)};
+  if (postfix)
+    argTypes.push_back(types.intType());
+  if (!constEnumOperatorArgs(f, argTypes, fnArgs))
     return std::optional<ConstValue>();
   std::vector<ConstValue> args{*v};
   std::vector<std::optional<ConstPlace>> places{at};
@@ -10252,7 +10268,23 @@ auto GlobalScope::Impl::constEnumUnary(UnaryExpr* u, P op, const TypeContext& ct
     places.push_back(std::nullopt);
     categories.push_back(0);
   }
-  return constCallOn(f, Subst{}, args, nullptr, depth + 1, nullptr, &places, &categories);
+  return constCallOn(f, fnArgs, args, nullptr, depth + 1, nullptr, &places, &categories);
+}
+
+auto GlobalScope::Impl::constEnumOperatorArgs(FunctionDecl* f, const std::vector<const Ty*>& operandTypes, Subst& out) -> bool
+{
+  out = Subst{};
+  if (f->templateParams.empty())
+    return true;
+  for (const Ty* t : operandTypes)
+    if (!t || !t->isKnown() || types.isDependent(t))
+      return false;
+  deduceCall(f, declaredTypeOf(f, nullptr, 0), operandTypes, out);
+  fillDefaultTemplateArgs(f, out);
+  for (Decl* p : f->templateParams)
+    if (const Ty* bound = out.find(p); !bound || !bound->isKnown() || types.isDependent(bound))
+      return false;
+  return true;
 }
 
 auto GlobalScope::Impl::constIncrement(UnaryExpr* u, bool increment, const TypeContext& ctx, int depth, std::optional<ConstPlace>* where) -> std::optional<ConstValue>

@@ -4329,16 +4329,30 @@ auto GlobalScope::Impl::chooseAmong(const std::vector<FunctionDecl*>& candidates
   return pick->f;
 }
 
-auto GlobalScope::Impl::takesEnumOperands(FunctionDecl* f, const Ty* lhs, const Ty* rhs) -> bool
+auto GlobalScope::Impl::takesEnumOperands(FunctionDecl* f, const std::vector<const Ty*>& operands, const Subst* classArgs) -> bool
 {
-  if (!f || !f->templateParams.empty())
+  if (!f)
     return false;
-  const Ty* ft = declaredTypeOf(f, nullptr, 0);
-  if (!ft || ft->kind != TyKind::Function || ft->args.size() != 2 || !lhs || !rhs)
+  for (const Ty* o : operands)
+    if (!o)
+      return false;
+  // (a template's own parameters deduced from the operands, its defaults filled, as binaryOperatorRanks has them: until
+  // 2026-12-01 a template was never the enumeration's operator, and `Zoom::Min + 2` was codegen's "+ on a value of an
+  // enum class", `++zoom` called nothing: language/enum_operand_calls_operator_template)
+  Subst deduced = classArgs ? *classArgs : Subst{};
+  if (!f->templateParams.empty())
+  {
+    deduceCall(f, declaredTypeOf(f, deduced.empty() ? nullptr : &deduced, 0), operands, deduced);
+    fillDefaultTemplateArgs(f, deduced);
+    for (Decl* p : f->templateParams)
+      if (const Ty* bound = deduced.find(p); !bound || !bound->isKnown() || types.isDependent(bound))
+        return false;
+  }
+  const Ty* ft = declaredTypeOf(f, deduced.empty() ? nullptr : &deduced, 0);
+  if (!ft || ft->kind != TyKind::Function || ft->args.size() != operands.size())
     return false;
-  const Ty* operands[2] = {types.unqualified(types.stripRef(lhs)), types.unqualified(types.stripRef(rhs))};
-  for (int i = 0; i < 2; ++i)
-    if (operands[i]->kind == TyKind::Enum && types.unqualified(types.stripRef(ft->args[i])) != operands[i])
+  for (size_t i = 0; i < operands.size(); ++i)
+    if (const Ty* o = types.unqualified(types.stripRef(operands[i])); o->kind == TyKind::Enum && types.unqualified(types.stripRef(ft->args[i])) != o)
       return false;
   return true;
 }

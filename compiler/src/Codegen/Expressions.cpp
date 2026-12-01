@@ -2531,15 +2531,25 @@ auto codegen::Emitter::unary(UnaryExpr* u) -> Value
         // StrongType::Integer::mixin<TType, TBaseType> has `friend TType operator++(TType& lhs, int)`, under the instance
         // the operands name, as callChosenOperator has the prefix one (until 2026-12-01 under none: an error that the
         // function was emitted without its class's arguments).
-        const Ty* classTy = friendClass(chosen, {argumentType(u->operand, u->operand->ty, types), types.intType(32)}, u);
+        std::vector<const Ty*> argTypes{argumentType(u->operand, u->operand->ty, types), types.intType(32)};
+        const Ty* classTy = friendClass(chosen, argTypes, u);
         TemplateArgs fnArgs = classTy ? global.classArgsOf(classTy) : TemplateArgs{};
+        // (a template's own arguments, as the operand and the int deduce them: OpenTTD's `zoom++` of `template <typename E,
+        // enable_if_t<...> = true> E operator++(E&, int)`, until 2026-12-01 never chosen: language/
+        // enum_operand_calls_operator_template)
+        if (!chosen->templateParams.empty())
+        {
+          global.deduceArgs(chosen, argTypes, fnArgs);
+          if (fnArgs.pairs.size() < chosen->templateParams.size() + (classTy ? classTy->args.size() : 0))
+            unsupported(u, "a call to " + qualifiedName(chosen) + " whose template arguments could not be deduced");
+        }
         const Ty* ft;
         Signature s;
         std::string intType;
         {
           ArgsScope scope(*this, &fnArgs);
           ft = declType(chosen);
-          if (!ft || ft->kind != TyKind::Function || ft->args.size() != 2 || ft->args[0]->kind != TyKind::LRef || !chosen->templateParams.empty())
+          if (!ft || ft->kind != TyKind::Function || ft->args.size() != 2 || ft->args[0]->kind != TyKind::LRef)
             unsupported(u, "a postfix " + std::string(punctuatorSpelling(op)) + " whose operator function " + qualifiedName(chosen) +
                              " takes no reference to the operand and an int");
           s = signatureOf(chosen);
@@ -2929,7 +2939,7 @@ auto codegen::Emitter::binary(BinaryExpr* b) -> Value
     {
       verifyOperatorCall(b, OperatorCall::Function, f, false);
       Expr* args[2] = {b->lhs, b->rhs};
-      return callRvalue(callFunction(f, {}, nullptr, "", operatorResult(b), Span<Expr*>{args, 2}, b), b);
+      return callChosenOperator(b, f, false, Span<Expr*>{args, 2}); // (a template's under the arguments the operands deduce)
     }
   // `a == b`, `a < b` of two typed unions of one type with no operator of their own: as
   // std::variant's, by the alternative held, then its values (design.md 8.5).

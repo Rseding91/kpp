@@ -898,6 +898,10 @@
     std::optional<ConstPlace> place;
     uint8_t category = 1;
   };
+  // A free operator function template's arguments, for an enumeration's operator the checker chose
+  // (Walker::enumOperator, enumUnaryOperator), as the operands' types deduce them there (takesEnumOperands): false
+  // where they do not; none for a function.
+  bool constEnumOperatorArgs(FunctionDecl* f, const std::vector<const Ty*>& operandTypes, Subst& out);
   // An operand's type as overload resolution sees it (argumentType): an lvalue as `T&`, `const T&`
   // where it is reached as const, so that `a << b` of an lvalue b takes `const Acc&` over `Acc&&`.
   const Ty* constOperandType(const ConstValue& v, const ConstOperand* o);
