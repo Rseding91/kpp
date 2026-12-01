@@ -3111,7 +3111,7 @@ auto GlobalScope::Impl::Walker::hiddenObjectType(VariableDecl* v) -> const Ty*
     if (const Ty* deduced = locals.deducedTypeOf(v))
       t = deduced; // the object as this walk deduced it (also a range-for variable's)
     else if (v->init && v->init->ty)
-      t = impl.deduceVariable(v, t, v->init->ty, v->init);
+      t = constexprConst(v, impl.deduceVariable(v, t, v->init->ty, v->init));
     else if (const Ty* cached = v->cachedType.load(std::memory_order_acquire); cached && !impl.containsAuto(cached))
       t = cached;
     else
@@ -3206,8 +3206,12 @@ auto GlobalScope::Impl::Walker::typeOfResolvedName(const Lookup& l, const NamePa
           return deduced; // a local (or range-for variable) as this walk deduced it
         // (Only a known initializer type: an unknown one is there or not by whether the
         // variable's own walk came first, and the use was then counted as auto's or not.)
+        // A constexpr one is const, as declaredTypeOf gives it where it deduces the type: `decltype(table)` of a namespace's
+        // `constexpr auto table = makeTuple(...)` in a template instance, whose substitution skips the cached type (until
+        // 2026-12-01 not const there, so OpenTTD's `CallbackArgsHelper<void(*const)(Commands, ...)>` matched none of its
+        // `std::tuple_element_t<Tcb, decltype(_callback_tuple)>`, and the dispatch table built with them was no constant).
         if (v->init && v->init->ty && v->init->ty->isKnown() && v->init->kind != NodeKind::BraceInitExpr)
-          return impl.deduceVariable(v, t, v->init->ty, v->init);
+          return constexprConst(v, impl.deduceVariable(v, t, v->init->ty, v->init));
         return unknown(Why::Auto);
       }
       return t;

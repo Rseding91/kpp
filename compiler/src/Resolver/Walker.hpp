@@ -492,6 +492,13 @@
     // The hidden object of `auto [a, b] = e;` (v) as this walk deduced it; null when not known.
     const Ty* hiddenObjectType(VariableDecl* v);
 
+    // A type deduced for v, const when v is constexpr (not a reference), as the declaration's own walk and declaredTypeOf
+    // make it.
+    const Ty* constexprConst(const VariableDecl* v, const Ty* t)
+    {
+      return t && (v->flags & DF_Constexpr) && t->isKnown() && !t->isReference() ? types.qualified(t, true, false) : t;
+    }
+
     // `auto [a, b] = pair;`: the type of the binding named `symbol`, the matching data member (or
     // array element) of the hidden object the declaration names; null when symbol is no binding.
     // (A tuple-like binding names a variable of its own: tupleBindings.)
