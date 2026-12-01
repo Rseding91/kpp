@@ -415,6 +415,38 @@
     // d3d11.h's inline function, which it has only for C++ (the import's C has none).
     {"D3D11CalcSubresource", "((UINT)($1) + (UINT)($2) * (UINT)($3))"}};
 
+  // sys/select.h's fd_set macros off Windows (--convert-platform linux, freebsd), where a set is an array of bits, as
+  // glibc's bits/select.h and FreeBSD's sys/select.h write them (`__FDS_BITS(s)[__FD_ELT(d)] |= __FD_MASK(d)`, by
+  // __fd_mask, which both declare; FD_ZERO a set of none): the tables above have Windows', a count and an array of
+  // sockets (winsock2.h's, `kppFdSet((SOCKET)(fd), set)`), which OpenTTD's POSIX network code took on Linux (24 errors:
+  // its SOCKET is Windows' alone, and Linux's fd_set has no fd_count).
+  const std::map<std::string, std::string> posixArgumentMacros = {
+    {"FD_ZERO", "(*(fd_set*)($1) = fd_set{})"},
+    {"FD_SET", "((void)(((__fd_mask*)($2))[($1) / (8 * (i32)sizeof(__fd_mask))] |= (__fd_mask)1 << (($1) % (8 * (i32)sizeof(__fd_mask)))))"},
+    {"FD_CLR", "((void)(((__fd_mask*)($2))[($1) / (8 * (i32)sizeof(__fd_mask))] &= ~((__fd_mask)1 << (($1) % (8 * (i32)sizeof(__fd_mask))))))"},
+    {"FD_ISSET",
+     "((((__fd_mask*)($2))[($1) / (8 * (i32)sizeof(__fd_mask))] & ((__fd_mask)1 << (($1) % (8 * (i32)sizeof(__fd_mask))))) != 0)"}};
+
+  // The argument macro of this name for the platform converted for (convertPlatform), or null: off Windows
+  // posixArgumentMacros' before the tables' own.
+  const std::string* argumentMacroFor(const std::string& name)
+  {
+    if (convertPlatform != "windows")
+      if (auto p = posixArgumentMacros.find(name); p != posixArgumentMacros.end())
+        return &p->second;
+    auto a = argumentMacros.find(name);
+    return a == argumentMacros.end() ? nullptr : &a->second;
+  }
+
+  // A known function-like macro's replacement for that platform, or null (off Windows FD_ZERO is posixArgumentMacros').
+  const std::string* knownFunctionMacroFor(const std::string& name)
+  {
+    if (convertPlatform != "windows" && posixArgumentMacros.count(name))
+      return nullptr;
+    auto k = knownFunctionMacros.find(name);
+    return k == knownFunctionMacros.end() ? nullptr : &k->second;
+  }
+
   // Header macros the conversion defines its own way, wherever a header defines them. UnitTest++'s
   // CHECK_INTERNAL, which every check macro (CHECK, CHECK_EQUAL, ...) expands to, wrote a try and three
   // catches out at each check; its replacement is one call of UnitTest::checkInternal

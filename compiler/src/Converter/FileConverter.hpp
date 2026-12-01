@@ -835,7 +835,7 @@
           // Util/Enums.hpp's ENUM as a readable class, ...); the first header to define a name gives
           // its definition.
           static const std::set<std::string> rewrittenByName = {"ENUM", "ENUM_IMPL", "ENUM_IMPL_NOSTRING", "BITFIELD", "MAKE_OPTIONAL"};
-          if (knownMacros.count(name) || knownFunctionMacros.count(name) || argumentMacros.count(name) || rewrittenByName.count(name) ||
+          if (knownMacros.count(name) || knownFunctionMacros.count(name) || argumentMacros.count(name) || argumentMacroFor(name) || rewrittenByName.count(name) ||
               localMacros.count(name) || kppReleaseAssert(name, macro.first, macro.second))
             continue;
           LocalMacro m;

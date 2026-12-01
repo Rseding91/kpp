@@ -785,23 +785,23 @@
                 continue;
               }
             }
-            auto kf = declaresFunction(name) ? knownFunctionMacros.end() : knownFunctionMacros.find(name);
-            size_t close = kf != knownFunctionMacros.end() && j < result.size() && result[j] == '(' ? closingParen(result, j) : std::string::npos;
+            const std::string* kf = declaresFunction(name) ? nullptr : knownFunctionMacroFor(name);
+            size_t close = kf && j < result.size() && result[j] == '(' ? closingParen(result, j) : std::string::npos;
             if (close != std::string::npos)
             {
               // As in convertTokens: $1 stands for the argument text.
-              size_t dollar = kf->second.find("$1");
+              size_t dollar = kf->find("$1");
               if (dollar == std::string::npos)
-                next += withFileAndLine(kf->second, useOffset);
+                next += withFileAndLine(*kf, useOffset);
               else
-                next += withFileAndLine(kf->second.substr(0, dollar), useOffset) + result.substr(j + 1, close - j - 1) +
-                        withFileAndLine(kf->second.substr(dollar + 2), useOffset);
+                next += withFileAndLine(kf->substr(0, dollar), useOffset) + result.substr(j + 1, close - j - 1) +
+                        withFileAndLine(kf->substr(dollar + 2), useOffset);
               changed = true;
               i = close + 1;
               continue;
             }
-            auto am = declaresFunction(name) ? argumentMacros.end() : argumentMacros.find(name);
-            close = am != argumentMacros.end() && j < result.size() && result[j] == '(' ? closingParen(result, j) : std::string::npos;
+            const std::string* am = declaresFunction(name) ? nullptr : argumentMacroFor(name);
+            close = am && j < result.size() && result[j] == '(' ? closingParen(result, j) : std::string::npos;
             if (close != std::string::npos)
             {
               // The arguments are text here already: $N and #N both come from it.
@@ -831,9 +831,9 @@
                   argStart = k + 1;
                 }
               }
-              if (args.size() == arityOf(am->second))
+              if (args.size() == arityOf(*am))
               {
-                next += expandArguments(am->second, args, args);
+                next += expandArguments(*am, args, args);
                 changed = true;
                 i = close + 1;
                 continue;
@@ -4387,12 +4387,12 @@
               }
             }
           }
-          auto am = declaresFunction(name) ? argumentMacros.end() : argumentMacros.find(name);
-          if (am != argumentMacros.end() && toks[i + 1].is(P::LParen))
+          const std::string* am = declaresFunction(name) ? nullptr : argumentMacroFor(name);
+          if (am && toks[i + 1].is(P::LParen))
           {
             // Recorded with its arguments' token ranges; the tokens inside stay in the stream for
             // the other rewrites, and run() replaces the whole use.
-            ArgumentMacroUse use{t.offset, 0, {}, &am->second};
+            ArgumentMacroUse use{t.offset, 0, {}, am};
             uint32_t j = i + 2, argStart = j;
             int depth = 0;
             for (; j < toks.size(); ++j)
@@ -4413,7 +4413,7 @@
               use.args.push_back({toks[argStart].offset, endOffset(j - 1)});
               use.end = endOffset(j);
             }
-            if (use.end && use.args.size() == arityOf(am->second))
+            if (use.end && use.args.size() == arityOf(*am))
             {
               argumentMacroUses.push_back(std::move(use));
               counts.add("argument macro expanded");
@@ -4422,8 +4422,8 @@
               todo(t.offset, name + " with arguments it does not take: left as written");
             continue;
           }
-          auto kf = declaresFunction(name) ? knownFunctionMacros.end() : knownFunctionMacros.find(name);
-          if (kf != knownFunctionMacros.end() && toks[i + 1].is(P::LParen))
+          const std::string* kf = declaresFunction(name) ? nullptr : knownFunctionMacroFor(name);
+          if (kf && toks[i + 1].is(P::LParen))
           {
             int depth = 0;
             uint32_t j = i + 1;
@@ -4438,9 +4438,9 @@
             {
               // The text before $1 replaces `MACRO(`, the text after it the closing `)`; the
               // argument's own tokens stay in the stream for the other rewrites.
-              size_t dollar = kf->second.find("$1");
-              std::string before = withFileAndLine(dollar == std::string::npos ? kf->second : kf->second.substr(0, dollar), t.offset);
-              std::string after = withFileAndLine(dollar == std::string::npos ? std::string() : kf->second.substr(dollar + 2), t.offset);
+              size_t dollar = kf->find("$1");
+              std::string before = withFileAndLine(dollar == std::string::npos ? *kf : kf->substr(0, dollar), t.offset);
+              std::string after = withFileAndLine(dollar == std::string::npos ? std::string() : kf->substr(dollar + 2), t.offset);
               if (dollar == std::string::npos && j > i + 2)
               {
                 // The arguments go with the macro (LOG_DEBUG is `((void)0)` here); the use stays

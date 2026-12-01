@@ -335,7 +335,7 @@
         body.pop_back();
       while (!body.empty() && isspace((unsigned char)body.front()))
         body.erase(body.begin());
-      if (knownMacros.count(name) || knownFunctionMacros.count(name) || argumentMacros.count(name))
+      if (knownMacros.count(name) || knownFunctionMacros.count(name) || argumentMacros.count(name) || argumentMacroFor(name))
       {
         counts.add("macro known");
         return ""; // its uses are rewritten
