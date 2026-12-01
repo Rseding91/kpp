@@ -1000,7 +1000,7 @@ namespace
           part.opToken = 0;
           return true;
         }
-        if (suffix[0] != '_' && !out.isLibrary)
+        if (suffix[0] != '_' && !out.isLibrary && !roles) // (format mode reads the library's files as a program's)
           errorAt(literal, keptMessage("operator\"\"" + suffix + ": a literal suffix that does not start with '_' is the standard "
                                        "library's (C++ reserves it, [over.literal] 8): name it _" + suffix));
         part.special = 0;
