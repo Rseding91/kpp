@@ -2412,6 +2412,58 @@ Expr* GlobalScope::instanceInitializer(VariableDecl* v, const TemplateArgs& args
     return v->init;
   Impl& impl = *this->impl;
   Subst subst = toSubst(args);
+  // A walker of v's initializer in this instance: in v's scope, its template parameters and the loop variables of subst named,
+  // `this` the instance's.
+  auto setUp = [&](Impl::Walker& w)
+  {
+    for (Decl* p = v; p; p = p->parent)
+      for (Decl* tp : p->templateParams)
+        w.locals.push(static_cast<TemplateParamDecl*>(tp)->name, tp);
+    pushLoopVariables(w.locals, subst);
+    w.scope = impl.lexicalScopeOf(v);
+    if (v->name.parts.size() > 1)
+      w.scope = w.semanticScopeFor(v, v->name);
+    w.activeSubst = &subst;
+    if (Decl* cls = Impl::enclosingClassDecl(w.scope))
+      w.thisType = impl.thisTypeOf(impl.substitute(impl.selfType(cls), subst));
+  };
+  // A data member's default initializer (not a static member's, a constant's or a variable template's): code generation asks
+  // for it where it emits a construction that uses it, which is where C++ instantiates it ([class.base.init] 9, [temp.inst] 3),
+  // so it is checked in this instance now, once, as walkDecl checks a plain class's (Walker::checkInitialization), by a walk
+  // of a copy of its own, the one code generation reads typed as before. Until 2026-12-01 none was: an instance's copy was
+  // typed alone, and `T held = 5;` of a T that two constructors take equally well ran the first, silently. Not one holding a
+  // lambda (Impl::hasLambda): its closure is the class the instance's copy declares (indexLambdaBodies), which a second copy
+  // would declare again.
+  if (v->parent && v->parent->kind == NodeKind::ClassDecl && !(v->flags & (DF_Static | DF_Typedef | DF_Extern)) && !Impl::hasLambda(v->init))
+  {
+    const Ty* classTy = impl.substitute(impl.selfType(v->parent), subst);
+    bool producer = false;
+    Impl::InstanceRecord* checked = nullptr;
+    if (classTy && classTy->kind == TyKind::Class && classTy->isKnown() && !impl.types.isDependent(classTy) && !Impl::mentionsUnknown(classTy))
+      checked = impl.claimInstance(v, subst, impl.types.pointer(classTy), producer); // (the typing's record has no this type)
+    if (producer)
+    {
+      {
+        RecordInto into(&checked->deps); // (its errors this record's: a compile server's next build forgets them with it)
+        Expr* copy = InstanceCopier(impl.instanceArena()).expression(v->init);
+        ResolveStats scratch;
+        Impl::Walker w(impl, scratch, *v->file->tokens, v->file->text);
+        FileOfLookups walkedFile(v->file);
+        setUp(w);
+        w.file = v->file;
+        w.usedMemberInitializer = true;
+        const Ty* initTy = w.walkExpr(copy);
+        const Ty* declared = impl.declaredTypeOf(v, &subst, 0);
+        if (declared && declared->isKnown() && !impl.containsAuto(declared) && !Impl::mentionsUnknown(declared))
+        {
+          w.bindTemplateAddresses(copy, declared);
+          w.checkInitialization(v, copy, initTy, declared);
+        }
+      }
+      checked->state.store(2, std::memory_order_release);
+      checked->state.notify_all();
+    }
+  }
   bool producer;
   Impl::InstanceRecord* record = impl.claimInstance(v, subst, nullptr, producer);
   std::optional<RecordInto> into; // what typing the instance reads is its own
@@ -2430,16 +2482,7 @@ Expr* GlobalScope::instanceInitializer(VariableDecl* v, const TemplateArgs& args
   ResolveStats scratch;
   Impl::Walker w(impl, scratch, *v->file->tokens, v->file->text);
   FileOfLookups walkedFile(v->file);
-  for (Decl* p = v; p; p = p->parent)
-    for (Decl* tp : p->templateParams)
-      w.locals.push(static_cast<TemplateParamDecl*>(tp)->name, tp);
-  pushLoopVariables(w.locals, subst);
-  w.scope = impl.lexicalScopeOf(v);
-  if (v->name.parts.size() > 1)
-    w.scope = w.semanticScopeFor(v, v->name);
-  w.activeSubst = &subst;
-  if (Decl* cls = Impl::enclosingClassDecl(w.scope))
-    w.thisType = impl.thisTypeOf(impl.substitute(impl.selfType(cls), subst));
+  setUp(w);
   impl.indexLambdaBodies(copy, w.scope, &subst); // (the classes its lambdas declare: the copy's, as a function instance's are)
   w.walkExpr(copy);
   record->state.store(2, std::memory_order_release);

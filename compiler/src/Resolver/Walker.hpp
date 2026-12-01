@@ -975,6 +975,9 @@
     // `Strict s = {5};`, `return {5};`: copy-list-initialisation whose chosen constructor is explicit
     // ([over.match.list]).
     void checkExplicitListCopy(BraceInitExpr* b, const Ty* to);
+    // A variable's initializer init (v's, or a copy of a class template's default member initializer an instance uses) checked
+    // against the type it initializes, declared (initTy: init's type, as the walk gave it): walkDecl's checks of it.
+    void checkInitialization(VariableDecl* v, Expr* init, const Ty* initTy, const Ty* declared);
     // `switch (flag)` on a class: it converts implicitly to an integer or an enum ([stmt.switch] 2, the conversion
     // codegen's chooseConversion takes; explicit by default, a marked one, design.md "Explicit by default",
     // rule 4). A typed union switches on its tag.
@@ -1133,6 +1136,9 @@
     // that function (its parameters are constants there).
     FunctionDecl* initializersOf = nullptr; // the constructor whose member initializers are walked
     FunctionDecl* initializedBy = nullptr;  // the same, through their checks: an instance's errors there are its own
+    // A class template's default member initializer in an instance code generation constructs (GlobalScope::instanceInitializer):
+    // its errors are the instance's once that uses it, reported as walked (reportInInstance), the walk being made only then.
+    bool usedMemberInitializer = false;
     std::unordered_set<const Ty*> implicitDefaults; // the classes whose implicit default constructor's members were demanded
     bool insideConsteval() const;
     // Whether an immediate evaluation fails here (why: the evaluator's reason); not when it needs a

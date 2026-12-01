@@ -721,13 +721,18 @@ auto GlobalScope::Impl::Walker::reportInInstance(uint32_t token, std::string mes
   // (a constructor's member initializers are its instance's as its body is: until 2026-12-01 none was reported, `: held(x)`
   // of a `T held` that two constructors take equally well, or `: small{y}` narrowing, ran silently)
   FunctionDecl* owner = bodyOf ? bodyOf : initializedBy;
-  if (!owner || undecidedBranches > 0)
+  if ((!owner && !usedMemberInitializer) || undecidedBranches > 0)
     return;
   // (not where the instance was asked for: the first request to claim it, which varies with the
   // threads' order, and the error is to be the same at every thread count)
   std::string instance = instanceDescription();
   if (!instance.empty())
     message += " (in " + instance + ")";
+  if (!owner)
+  {
+    impl.reportCheckerError(file, token, message); // (a default member initializer's, walked where code generation uses it)
+    return;
+  }
   std::lock_guard lock(impl.checkerErrorsMutex);
   impl.instanceNameErrors[owner].push_back(CheckerError{file, token, message});
 }
@@ -14412,52 +14417,7 @@ auto GlobalScope::Impl::Walker::walkDecl(Decl* d) -> void
       checkElidedBound(v, declared);
       if (v->init && !v->bracedInit)
         noteZeroNull(v->init, declared); // `Node* a = 0;`
-      if (v->init && declared && !impl.containsAuto(declared))
-        checkClosureTo(v->init, declared, v->token); // `Function<void()> f = [&] { ... text ... };`
-      if (v->init && declared && !impl.containsAuto(declared))
-      {
-        checkClosureConversion(v->init, declared, v->init->token); // `decltype(l1) f = l2;`, `const decltype(l1)& r = l2;`
-        if (v->init->kind == NodeKind::BraceInitExpr)
-          checkAggregateClosures(static_cast<BraceInitExpr*>(v->init), declared); // `Holder h{l2};`
-      }
-      // `int count = item;`, `Item* raw = item;`: a class copy-initializing a scalar (not `T x(args)` or a brace list,
-      // which take explicit conversion operators too).
-      if (v->init && declared && !impl.containsAuto(declared) && !v->bracedInit && v->init->kind != NodeKind::BraceInitExpr &&
-          !(v->init->kind == NodeKind::FunctionalCastExpr && static_cast<FunctionalCastExpr*>(v->init)->type == v->type))
-      {
-        checkClassToScalar(argumentType(v->init, initTy, types), declared, v->init->token, false, v->init);
-        checkExplicitCopy(argumentType(v->init, initTy, types), declared, v->init->token, v->init); // `Strict s = 5;` (an lvalue as one: `B&& x = a;` takes `implicit B(A&)`)
-      }
-      // `Problem p{4, "bad ", point};`, `Problem p = {4, "bad ", point};`: the list's elements for a Text constructor (design.md 14).
-      if (v->init && declared && !impl.containsAuto(declared) && v->init->kind == NodeKind::BraceInitExpr &&
-          static_cast<BraceInitExpr*>(v->init)->designators.empty() && !static_cast<BraceInitExpr*>(v->init)->text)
-        packListText(static_cast<BraceInitExpr*>(v->init)->args, declared, v->init->token);
-      if (v->init && declared && !impl.containsAuto(declared) && !v->bracedInit && v->init->kind == NodeKind::BraceInitExpr)
-        checkExplicitListCopy(static_cast<BraceInitExpr*>(v->init), declared); // `Strict s = {5};`
-      if (v->init && declared && !impl.containsAuto(declared) && v->bracedInit && v->init->kind == NodeKind::BraceInitExpr)
-        checkAggregateList(declared, static_cast<BraceInitExpr*>(v->init)); // `Target t{source};`, `P p{.name = "a"};`
-      if (v->init && declared && declared->kind == TyKind::Array && v->init->kind == NodeKind::FunctionalCastExpr && !static_cast<FunctionalCastExpr*>(v->init)->braced)
-        checkParenthesizedArray(static_cast<FunctionalCastExpr*>(v->init)->args, declared, v->init->token); // `int a[3](1, 2)` (C++20)
-      // `int x{1.5};`, `char c = {300};`, `int a[2] = {1, 2.5};`: a brace list narrowing an element.
-      if (v->init && declared && !impl.containsAuto(declared) && v->init->kind == NodeKind::BraceInitExpr &&
-          static_cast<BraceInitExpr*>(v->init)->designators.empty() && !static_cast<BraceInitExpr*>(v->init)->text)
-        checkListNarrowing(static_cast<BraceInitExpr*>(v->init)->args, declared);
-      // `int& r = c;` with `const int c`, `int& e{c};`: a non-const reference given a const object.
-      if (v->init && declared && declared->isReference() && !impl.containsAuto(declared) && !v->name.empty())
-      {
-        Expr* bound = v->init;
-        const Ty* boundTy = initTy;
-        if (v->bracedInit && bound->kind == NodeKind::BraceInitExpr && static_cast<BraceInitExpr*>(bound)->args.size() == 1)
-        {
-          bound = static_cast<BraceInitExpr*>(bound)->args[0];
-          boundTy = bound ? bound->ty : nullptr;
-        }
-        if (bound && bound->kind != NodeKind::BraceInitExpr && boundTy)
-        {
-          checkConstDropped(bound->token, std::string(symbols.name(v->name.last().symbol)), declared, argumentType(bound, boundTy, types));
-          checkTemporaryBound(bound->token, std::string(symbols.name(v->name.last().symbol)), declared, argumentType(bound, boundTy, types)); // `int& r = value();`
-        }
-      }
+      checkInitialization(v, v->init, initTy, declared);
       bool isDraft = declared && declared->kind == TyKind::Class && declared->decl && (declared->decl->attributes & ATTR_Draft);
       if ((!declared || isDraft || Impl::mentionsUnknown(declared)) && v->type && !probesSharedNodes())
       {
@@ -14651,6 +14611,61 @@ auto GlobalScope::Impl::Walker::walkDecl(Decl* d) -> void
     default: break;
   }
   locals.pop(mark);
+}
+
+// The checks of a variable's initializer init (v's own, or a copy of a class template's default member initializer an instance
+// uses: GlobalScope::instanceInitializer), of type initTy, against the type it initializes, declared: a closure's conversions, a
+// class copy-initializing a scalar, an explicit or ambiguous conversion, a brace list's (a Text constructor's elements, an
+// explicit constructor's, an aggregate's, an array's in parentheses, narrowing) and a reference's (to a const object, a
+// temporary).
+auto GlobalScope::Impl::Walker::checkInitialization(VariableDecl* v, Expr* init, const Ty* initTy, const Ty* declared) -> void
+{
+  if (init && declared && !impl.containsAuto(declared))
+    checkClosureTo(init, declared, v->token); // `Function<void()> f = [&] { ... text ... };`
+  if (init && declared && !impl.containsAuto(declared))
+  {
+    checkClosureConversion(init, declared, init->token); // `decltype(l1) f = l2;`, `const decltype(l1)& r = l2;`
+    if (init->kind == NodeKind::BraceInitExpr)
+      checkAggregateClosures(static_cast<BraceInitExpr*>(init), declared); // `Holder h{l2};`
+  }
+  // `int count = item;`, `Item* raw = item;`: a class copy-initializing a scalar (not `T x(args)` or a brace list,
+  // which take explicit conversion operators too).
+  if (init && declared && !impl.containsAuto(declared) && !v->bracedInit && init->kind != NodeKind::BraceInitExpr &&
+      !(init->kind == NodeKind::FunctionalCastExpr && static_cast<FunctionalCastExpr*>(init)->type == v->type))
+  {
+    checkClassToScalar(argumentType(init, initTy, types), declared, init->token, false, init);
+    checkExplicitCopy(argumentType(init, initTy, types), declared, init->token, init); // `Strict s = 5;` (an lvalue as one: `B&& x = a;` takes `implicit B(A&)`)
+  }
+  // `Problem p{4, "bad ", point};`, `Problem p = {4, "bad ", point};`: the list's elements for a Text constructor (design.md 14).
+  if (init && declared && !impl.containsAuto(declared) && init->kind == NodeKind::BraceInitExpr &&
+      static_cast<BraceInitExpr*>(init)->designators.empty() && !static_cast<BraceInitExpr*>(init)->text)
+    packListText(static_cast<BraceInitExpr*>(init)->args, declared, init->token);
+  if (init && declared && !impl.containsAuto(declared) && !v->bracedInit && init->kind == NodeKind::BraceInitExpr)
+    checkExplicitListCopy(static_cast<BraceInitExpr*>(init), declared); // `Strict s = {5};`
+  if (init && declared && !impl.containsAuto(declared) && v->bracedInit && init->kind == NodeKind::BraceInitExpr)
+    checkAggregateList(declared, static_cast<BraceInitExpr*>(init)); // `Target t{source};`, `P p{.name = "a"};`
+  if (init && declared && declared->kind == TyKind::Array && init->kind == NodeKind::FunctionalCastExpr && !static_cast<FunctionalCastExpr*>(init)->braced)
+    checkParenthesizedArray(static_cast<FunctionalCastExpr*>(init)->args, declared, init->token); // `int a[3](1, 2)` (C++20)
+  // `int x{1.5};`, `char c = {300};`, `int a[2] = {1, 2.5};`: a brace list narrowing an element.
+  if (init && declared && !impl.containsAuto(declared) && init->kind == NodeKind::BraceInitExpr &&
+      static_cast<BraceInitExpr*>(init)->designators.empty() && !static_cast<BraceInitExpr*>(init)->text)
+    checkListNarrowing(static_cast<BraceInitExpr*>(init)->args, declared);
+  // `int& r = c;` with `const int c`, `int& e{c};`: a non-const reference given a const object.
+  if (init && declared && declared->isReference() && !impl.containsAuto(declared) && !v->name.empty())
+  {
+    Expr* bound = init;
+    const Ty* boundTy = initTy;
+    if (v->bracedInit && bound->kind == NodeKind::BraceInitExpr && static_cast<BraceInitExpr*>(bound)->args.size() == 1)
+    {
+      bound = static_cast<BraceInitExpr*>(bound)->args[0];
+      boundTy = bound ? bound->ty : nullptr;
+    }
+    if (bound && bound->kind != NodeKind::BraceInitExpr && boundTy)
+    {
+      checkConstDropped(bound->token, std::string(symbols.name(v->name.last().symbol)), declared, argumentType(bound, boundTy, types));
+      checkTemporaryBound(bound->token, std::string(symbols.name(v->name.last().symbol)), declared, argumentType(bound, boundTy, types)); // `int& r = value();`
+    }
+  }
 }
 
 auto GlobalScope::Impl::Walker::declareLocal(Decl* d) -> void
