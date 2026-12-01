@@ -9937,7 +9937,7 @@ auto GlobalScope::Impl::constParameterType(ParamDecl* p, const TypeContext& fctx
   // which its MaxSizeof calls with a local array): bound as the array it was given, a copy, its reads through the
   // pointer it is were no constant (until 2026-11-22: no TVariant's size, "the requires clause of DestructItems cannot
   // be evaluated" for Unreal's FCbAttachment).
-  return type && type->kind == TyKind::Array ? types.decay(type) : type;
+  return type && (type->kind == TyKind::Array || type->kind == TyKind::Function) ? types.decay(type) : type; // (a function's: a pointer to it)
 }
 
 auto GlobalScope::Impl::constBindParameter(ParamDecl* p, const Ty* type, size_t i, const std::vector<ConstValue>& args, Expr* defaultValue, const TypeContext& fctx, int depth,

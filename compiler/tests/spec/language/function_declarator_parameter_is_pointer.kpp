@@ -1,0 +1,15 @@
+// spec: a parameter written with a function declarator, `void call(void callback(i32), i32 v)` and `T applyTo(T f(T), T v)`, is a pointer to the function, as one declared with a function type's alias is (language/function_parameter_is_pointer); clang's and g++'s output
+// found by the OpenTTD thread (2026-12-01), beside the adjustment: kpp's parser took a `(` after a parameter's name for no function declarator, as in a body, where `T x(...)` is a variable (design.md 22): "expected ')' after parameters"
+void changed(i32 v) { std::println("changed ", v); }
+i32 twice(i32 v) { return 2 * v; }
+void call(void callback(i32), i32 v) { callback(v); }
+
+template<typename T>
+T applyTo(T f(T), T v) { return f(v); }
+
+i32 main()
+{
+  call(changed, 9);
+  std::println(applyTo(twice, 4));
+  return 0;
+}

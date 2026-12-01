@@ -1,0 +1,56 @@
+// spec: a parameter declared as a function is a pointer to the function ([dcl.fct] 5, as an array parameter is a pointer to its element): `void call(Callback callback)` of `using Callback = void(i32);` takes a function, null or a lambda without captures, calls it through the pointer it holds, compares it with null, has a pointer's size and decltype, also in a template's instance (`Holder(F f)` with F a function type), a function type (`using Taker = void(Callback, i32);` is `void(void (*)(i32), i32)`) and a typedef's (`typedef i32 Transform(i32);`); clang's and g++'s output
+// found by the OpenTTD thread (2026-12-01): the parameter kept the function type, and a call through it called the parameter's own slot, silently (a segfault); null and a lambda were no argument for it
+// openttd: settings_internal.h's IntSettingDesc, BoolSettingDesc, StringSettingDesc ... take `PreChangeCheck pre_check, PostChangeCallback post_callback` of `using PreChangeCheck = bool(int32_t &value);`, given nullptr or a function by every settings table
+using PreChangeCheck = bool(i32& value);
+using PostChangeCallback = void(i32 newValue);
+using Taker = void(PostChangeCallback callback, i32 v);
+typedef i32 Transform(i32 value);
+
+struct Desc
+{
+  Desc(PreChangeCheck preCheck, PostChangeCallback post) : preCheck(preCheck), post(post) {}
+
+  PreChangeCheck* preCheck;
+  PostChangeCallback* post;
+};
+
+template<typename F>
+struct Holder
+{
+  Holder(F f) : f(f) {}
+
+  F* f;
+};
+
+void changed(i32 v) { std::println("changed ", v); }
+i32 twice(i32 v) { return 2 * v; }
+
+bool check(i32& v)
+{
+  v = 3;
+  return true;
+}
+
+void call(PostChangeCallback callback, i32 v) { callback(v); }
+i32 transform(Transform f, i32 v) { return f(v); }
+bool isSet(PostChangeCallback callback = nullptr) { return callback != nullptr; }
+usize sizeOfParameter(PostChangeCallback callback) { return sizeof(callback); }
+bool isPointer(PostChangeCallback callback) { return std::isSame<decltype(callback), PostChangeCallback*>; }
+
+i32 main()
+{
+  Desc a(nullptr, changed);
+  Desc b(check, nullptr);
+  i32 x = 0;
+  bool ok = b.preCheck(x);
+  a.post(x);
+  call(changed, 9);
+  call([](i32 v) { std::println("lambda ", v); }, 11);
+  Holder<PostChangeCallback> holder(changed);
+  holder.f(12);
+  Taker* taker = &call;
+  taker(changed, 13);
+  std::println(ok, " ", x, " ", a.preCheck == nullptr, " ", b.post == nullptr, " ", transform(twice, 21));
+  std::println(isSet(), " ", isSet(changed), " ", sizeOfParameter(changed), " ", isPointer(changed), " ", std::isSame<Taker, void(void (*)(i32), i32)>);
+  return 0;
+}

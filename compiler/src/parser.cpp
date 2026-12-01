@@ -3338,8 +3338,11 @@ namespace
       if (at(P::LParen) && !d.name.empty())
       {
         // Function, unless this is a variable with parenthesised initializer. Decide by looking
-        // at the contents: a parameter list starts with a type or is empty.
-        if (looksLikeParameterList(scope))
+        // at the contents: a parameter list starts with a type or is empty. A parameter's own
+        // declarator has no such initializer: `void call(void callback(i32))` declares a parameter
+        // of a function type, a pointer to the function ([dcl.fct] 5; until 2026-12-01 "expected ')'
+        // after parameters" in kpp, whose `T x(...)` in a body is a variable).
+        if (&d == parameterDeclarator || looksLikeParameterList(scope))
         {
           if (scope == Scope::Namespace && dialect == Dialect::Cpp) // (in kpp it is a function: design.md 22)
             d.objectArgs = bareNameArguments();
@@ -3699,7 +3702,11 @@ namespace
         p->isPack = true;
       Declarator d;
       d.type = p->type;
-      parseDeclarator(d, Scope::Local);
+      {
+        Restore<const Declarator*> restoreParameter(parameterDeclarator);
+        parameterDeclarator = &d;
+        parseDeclarator(d, Scope::Local);
+      }
       p->type = d.type;
       p->isPack = p->isPack || d.isPack;
       p->attributes |= pendingAttributes & ATTR_MaybeUnused;
@@ -9322,6 +9329,7 @@ namespace
     bool externC = false; // Inside extern "C".
     Dialect dialect = Dialect::Cpp; // what the file is written in (parser.hpp)
     bool typedefDeclarators = false; // the declarators being parsed are a typedef's (design.md 22)
+    const Declarator* parameterDeclarator = nullptr; // the declarator of the parameter being parsed (parseParameter)
     std::vector<ParenExpr*> safeHolders; // the `?->`s of the postfix chains being parsed (parsePostfix)
     // The `u[]`s parsed and not yet written as their statement's switch (parseStatement): the first token of u, the `[`.
     struct EveryAlternative { uint32_t valueStart, open; };

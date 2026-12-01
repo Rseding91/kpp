@@ -2567,9 +2567,9 @@ auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) 
       {
         const Ty* pt = convertType(static_cast<ParamDecl*>(p)->type, ctx, depth);
         // As a function's own (FunctionDecl): an array parameter is a pointer to its element
-        // (`unsigned (*)(unsigned rep[3])` is `unsigned (*)(unsigned*)`), a top-level const is no
-        // part of the type.
-        if (pt && pt->kind == TyKind::Array)
+        // (`unsigned (*)(unsigned rep[3])` is `unsigned (*)(unsigned*)`), a function parameter a pointer to the
+        // function, a top-level const is no part of the type.
+        if (pt && (pt->kind == TyKind::Array || pt->kind == TyKind::Function))
           pt = types.decay(pt);
         if (pt && !pt->isReference() && pt->kind != TyKind::Pack)
           pt = types.unqualified(pt);
@@ -3271,7 +3271,9 @@ auto GlobalScope::Impl::computeDeclaredType(Decl* d, const Subst* subst, int dep
       if (pd->isPack && subst && t && !packForm && !packParamOf(t))
         if (const Ty* elements = expandedPattern(pd, ctx, depth))
           return elements;
-      return t && t->kind == TyKind::Array ? types.decay(t) : t; // `double m[3][3]` is a pointer parameter
+      // `double m[3][3]` is a pointer parameter, and so is `PreChangeCheck check` of a function type, a pointer to it ([dcl.fct] 5;
+      // until 2026-12-01 the function type: a call through it called the parameter's own slot)
+      return t && (t->kind == TyKind::Array || t->kind == TyKind::Function) ? types.decay(t) : t;
     }
     case NodeKind::EnumeratorDecl:
       return d->parent && d->parent->kind == NodeKind::EnumDecl ? enumTypeIn(d->parent, subst) : types.intType();
@@ -3307,8 +3309,8 @@ auto GlobalScope::Impl::computeDeclaredType(Decl* d, const Subst* subst, int dep
       {
         auto* pd = static_cast<ParamDecl*>(p);
         const Ty* pt = convertType(pd->type, pctx, depth + 1);
-        if (pt && pt->kind == TyKind::Array)
-          pt = types.decay(pt); // `f(double m[3][3])` takes a pointer, as in C
+        if (pt && (pt->kind == TyKind::Array || pt->kind == TyKind::Function))
+          pt = types.decay(pt); // `f(double m[3][3])` takes a pointer, as in C, and `f(void callback(i32))` a pointer to the function
         if (pt && !pt->isReference() && pt->kind != TyKind::Pack)
           pt = types.unqualified(pt); // `f(const int x)` is f(int): the const is the definition's business
         if (pd->isPack && spliceIfPack(pt, params))
@@ -3320,7 +3322,7 @@ auto GlobalScope::Impl::computeDeclaredType(Decl* d, const Subst* subst, int dep
           // `const Box<Ts>&... boxes` with Ts bound: the pattern once per element, one parameter each ([temp.variadic] 5);
           // until 2026-11-10 one parameter, the pack spliced into the class's arguments (Box<int, char>), so no call took it
           for (const Ty* e : elements->args)
-            params.push_back(e->kind == TyKind::Array ? types.decay(e) : !e->isReference() ? types.unqualified(e) : e);
+            params.push_back(e->kind == TyKind::Array || e->kind == TyKind::Function ? types.decay(e) : !e->isReference() ? types.unqualified(e) : e);
         }
         else
         {
