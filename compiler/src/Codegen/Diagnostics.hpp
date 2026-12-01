@@ -32,6 +32,10 @@
     };
     std::string lastFailure; // the message of the last fail(), without its place (a failed layout or global repeats it at every use)
     bool lastFailureShown = true; // and whether it was shown (fail's shown)
+    // and whether the failure itself asked to be shown, before what the function it failed in made of that (a checker
+    // error in that function hides an unknown type's failure): what a remembered layout keeps, which each use judges
+    // anew, as a failed global's or closure's use does, so that its lines do not depend on which function asked first
+    bool lastFailureAsked = true;
     // An error that abandons what is being emitted (the function, layout or global it is in).
     // shown: false when the failure follows from a checker error: a name or a type the checker
     // reported as not declared (followsUndeclared), which the build fails with already.

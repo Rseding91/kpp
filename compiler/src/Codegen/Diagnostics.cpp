@@ -110,6 +110,7 @@ auto codegen::Emitter::fail(Node* at, const std::string& message, bool shown) ->
   // expression that holds an error the checker reported (`undefinedName(1)`, a call given
   // `NOT_A_NAME`): the build fails with that error already, and this one only repeats it (an
   // editor showed both). A failure elsewhere in the same function is shown.
+  lastFailureAsked = shown;
   if (shown && ((message.find("unknown type") != std::string::npos && global.checkerErrorIn(checkerChecked)) || holdsCheckerError(at)))
     shown = false;
   lastFailure = message;
