@@ -60,7 +60,8 @@ key equality), made when the container is constructed and copied along with it, 
 that carry state work.
 
 The function objects: `Less<T>` (`a < b`), `Greater<T>` (`b < a`), `EqualTo<T>` (`a == b`),
-`Hash<T>` (`hashOf(a)`) and `Identity` (std::identity: its argument as it is, as the same reference). `Less<>`, `Greater<>` and `EqualTo<>` (T left at its default, void)
+`NotEqualTo<T>` (`a != b`), `Hash<T>` (`hashOf(a)`) and `Identity` (std::identity: its argument as it is, as the same
+reference). `Less<>`, `Greater<>`, `EqualTo<>` and `NotEqualTo<>` (T left at its default, void)
 take operands of any two types and are **transparent**: they declare a member type
 `is_transparent`. When an ordered container's comparator is transparent (any comparator that
 declares `is_transparent`; `isTransparent<C>` tells), its lookups (find, contains, count,

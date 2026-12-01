@@ -88,5 +88,12 @@ indices (`get<I>(t)...`). `MakeIndexSequence<n>` is `IndexSequence<0, 1, ..., n 
 `IndexSequenceFor<T...>` is `MakeIndexSequence<sizeof...(T)>`. `IndexSequence<...>::size()` is
 the number of its constants.
 
+`IntegerSequence<T, i1, ..., in>` (std::integer_sequence): the same of constants of the integer type
+T, each converted to T (`IntegerSequence<u8, 1>` is `IntegerSequence<u8, u8(1)>`); its `value_type` is
+T and its `size()` a usize, as in C++. `MakeIntegerSequence<T, n>` is `IntegerSequence<T, 0, 1, ...,
+n - 1>`. IndexSequence is a class of its own, not `IntegerSequence<i32, ...>`: a function template
+taking an IntegerSequence does not take an IndexSequence, where C++'s index_sequence is an
+integer_sequence of size_t.
+
 Costs: a Tuple is as big as a struct of its elements in some order (padding included); get,
 construction and comparison cost what the elements' own operations cost, with no more indirection.

@@ -163,6 +163,9 @@ iterator included; the functions return the position after the last element writ
   many (std::erase_if). A map's or set's (the predicate takes the entry) and a List's one by one,
   the other elements' iterators staying valid; a Vector's, Deque's or String's by removeIf and one
   erase, the others keeping their order. O(n) predicate calls (2026-10-30).
+- `erase(container, value)`: erases a sequence's (Vector, Deque, List, String) elements equal to value
+  and returns how many (std::erase), as eraseIf with `element == value`. A map or set has none, as in
+  C++: its `erase(key)` is a member.
 - `unique(first, last [, same])`: keeps the first of every run of equal neighbours, moved to the
   front; returns the end of the kept ones.
 - `swapRanges(first1, last1, first2)`: exchanges the range with the one of its length from first2;

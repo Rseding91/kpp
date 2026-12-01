@@ -163,6 +163,10 @@ isStandardLayout) on 2026-11-30. The type traits that converted code named and l
 isRvalueReference, isVolatile, isObject, isScalar, isEmpty, isDefaultConstructible), with AddVolatile, CommonType (std::common_type_t, a program's specialization of std::common_type not consulted), conjunction,
 disjunction, addressOf and launder in core/.
 
+IndexSequence (std::index_sequence, tuple.md) is a class of its own, of i32 constants, where C++'s index_sequence is
+an integer_sequence of size_t: a function template that takes an `IntegerSequence<T, I...>` deduces nothing from an
+IndexSequence (an error), and `IndexSequence<...>::size()` is an i32 (2026-12-01).
+
 Not in the library by decision: `<regex>`. Its one user is cxxopts, whose five fixed patterns are
 hand-written matchers in the conversion's overrides (docs/path-to-factorio.md, "cxxopts"); a
 library Regex comes with a second user.

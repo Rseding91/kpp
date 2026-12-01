@@ -386,3 +386,27 @@ template<i32 N>
 using MakeIndexSequence = typename IndexSequenceOf<N, IndexSequence<>>::Type;
 template<typename... T>
 using IndexSequenceFor = MakeIndexSequence<i32(sizeof...(T))>;
+
+// A sequence of constants of the integer type T as a type (std::integer_sequence): `IntegerSequence<u16, 0, 1, 2>`;
+// MakeIntegerSequence<T, N> is IntegerSequence<T, 0, ..., N - 1>. IndexSequence, of i32, is a class of its own.
+template<typename T, T... I>
+struct IntegerSequence
+{
+  using value_type = T;
+
+  static constexpr usize size() { return sizeof...(I); }
+};
+
+template<typename T, i64 N, typename S>
+struct IntegerSequenceOf {};
+
+template<typename T, i64 N, T... I>
+struct IntegerSequenceOf<T, N, IntegerSequence<T, I...>>
+{
+  using Type = typename IntegerSequenceOf<T, N - 1, IntegerSequence<T, T(N - 1), I...>>::Type;
+};
+
+template<typename T, T... I>
+struct IntegerSequenceOf<T, 0, IntegerSequence<T, I...>> { using Type = IntegerSequence<T, I...>; };
+template<typename T, T N>
+using MakeIntegerSequence = typename IntegerSequenceOf<T, i64(N), IntegerSequence<T>>::Type;
