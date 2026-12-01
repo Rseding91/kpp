@@ -2247,8 +2247,11 @@ auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) 
       // and an alias it found would be ill-formed). Found, the alias was its own argument: an endless
       // NamedBool<NamedBool<...>>, cut at some depth, so that a call taking it resolved or not by the
       // order of the threads (the game's tests, 2026-11-05). The class the namespace gets instead.
-      if (n->elaborated && n->name.parts.size() == 1 && !n->name.parts[0].hasTemplateArgs && l.found != Found::No && l.decl &&
-          (l.decl->kind == NodeKind::UsingAliasDecl || (l.decl->kind == NodeKind::VariableDecl && (l.decl->flags & DF_Typedef))))
+      auto aliasFound = [&] {
+        return l.found != Found::No && l.decl &&
+               (l.decl->kind == NodeKind::UsingAliasDecl || (l.decl->kind == NodeKind::VariableDecl && (l.decl->flags & DF_Typedef)));
+      };
+      if (n->elaborated && n->name.parts.size() == 1 && !n->name.parts[0].hasTemplateArgs && aliasFound())
         l = Lookup{};
       if (l.found == Found::Local && l.decl && l.decl->when && n->resolved && n->resolved != l.decl && n->resolved->when)
       {
@@ -2257,8 +2260,16 @@ auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) 
       }
       if (l.found == Found::Local && l.decl && l.decl->when && l.decl->whenKnown == 0)
         return types.unknown(); // a local a false `when` declares: no type (the walk said so where it is used)
-      if (l.decl && l.decl->kind == NodeKind::UsingAliasDecl && static_cast<UsingAliasDecl*>(l.decl)->type == t && n->name.parts.size() == 1)
-        l = lookupPastAlias(static_cast<UsingAliasDecl*>(l.decl), n->name.parts[0].symbol, depth + 1); // `using Option = Option<DataType>;`
+      // An alias's own name in its type is what is around the alias, as C++ declares it after its type ([basic.scope.pdecl]
+      // 3): `using Option = Option<DataType>;`, and a typedef's, `typedef struct Pool<Titem, Tindex> Pool;` in a class nested
+      // in Pool (OpenTTD's PoolItem, whose members name the pool as Pool; until 2026-12-01 the typedef was its own type, no
+      // type, and each call through it was codegen's "a call that did not resolve"). And an elaborated name with template
+      // arguments names a class template's instance, never an alias found first (C++ finds none such, [dcl.type.elab] 4):
+      // `template <struct Pool<Titem, Tindex> *Tpool>` of that class.
+      if (aliasFound() && n->name.parts.size() == 1 &&
+          ((n->elaborated && n->name.parts[0].hasTemplateArgs) ||
+           (l.decl->kind == NodeKind::UsingAliasDecl ? static_cast<UsingAliasDecl*>(l.decl)->type : static_cast<VariableDecl*>(l.decl)->type) == t))
+        l = lookupPastAlias(l.decl, n->name.parts[0].symbol, depth + 1);
       if (n->name.parts.size() >= 2 && !n->name.last().hasTemplateArgs && n->name.parts[n->name.parts.size() - 2].hasTemplateArgs)
       {
         // `Num<I>::Type` with I still a parameter: the member of whichever specialisation the

@@ -134,9 +134,10 @@
   Lookup sameNameTogether(const Lookup& a0, const Lookup& b0, int depth);
 
   // A name in an alias's own definition, `using Option = Option<DataType>;` in a class deriving the
-  // template: not yet the alias (C++ declares it after its type), but what the class's bases or
-  // the enclosing scopes declare.
-  Lookup lookupPastAlias(UsingAliasDecl* alias, uint32_t symbol, int depth);
+  // template, `typedef struct Pool<Titem> Pool;` in a class nested in Pool: not yet the alias (C++
+  // declares it after its type), but what the class's bases or the enclosing scopes declare. A
+  // `using` alias or a typedef.
+  Lookup lookupPastAlias(Decl* alias, uint32_t symbol, int depth);
 
   // The namespaces argument-dependent lookup searches for an argument of type t: a class's or an
   // enumeration's innermost enclosing namespace, the global one too, and those of a class

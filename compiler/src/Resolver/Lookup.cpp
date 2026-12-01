@@ -177,6 +177,13 @@ auto GlobalScope::Impl::scopeOfType(Type* type, Scope* context, const LocalStack
     {
       const QualifiedName& name = static_cast<NamedType*>(type)->name;
       Lookup l = lookupQualified(name, context, locals, depth + 1);
+      // An alias's own name in its type, as convertType has it: what is around the alias (`typedef struct Pool<Titem,
+      // Tindex> Pool;` in a class nested in Pool, then `Pool::IterateWrapper<Titem>`: Pool's scope; until 2026-12-01 the
+      // typedef itself, whose scope it was being asked for, so none).
+      if (l.decl && name.parts.size() == 1 &&
+          ((l.decl->kind == NodeKind::UsingAliasDecl && static_cast<UsingAliasDecl*>(l.decl)->type == type) ||
+           (l.decl->kind == NodeKind::VariableDecl && (l.decl->flags & DF_Typedef) && static_cast<VariableDecl*>(l.decl)->type == type)))
+        l = lookupPastAlias(l.decl, name.parts[0].symbol, depth + 1);
       // `struct S : IntegralConstant<bool, true>`: arguments that pick a specialisation name
       // its scope, not the primary template's.
       if (l.decl && l.decl->kind == NodeKind::ClassDecl && !name.empty() && name.last().hasTemplateArgs && l.overloads)
@@ -1065,7 +1072,7 @@ auto GlobalScope::Impl::sameNameTogether(const Lookup& a0, const Lookup& b0, int
   return out;
 }
 
-auto GlobalScope::Impl::lookupPastAlias(UsingAliasDecl* alias, uint32_t symbol, int depth) -> Lookup
+auto GlobalScope::Impl::lookupPastAlias(Decl* alias, uint32_t symbol, int depth) -> Lookup
 {
   Lookup out;
   Scope* s = lexicalScopeOf(alias);
