@@ -1074,14 +1074,7 @@ auto GlobalScope::Impl::constValueIn(Expr* e, const TypeContext& ctx, int depth)
       auto* f = static_cast<FunctionalCastExpr*>(e);
       bool noValue = f->args.empty() || (f->args.size() == 1 && f->args[0] && f->args[0]->kind == NodeKind::BraceInitExpr &&
                                          static_cast<BraceInitExpr*>(f->args[0])->args.empty());
-      const Ty* t = f->type ? convertType(f->type, ctx, depth + 1) : nullptr;
-      // `Pair { "mask", X }`, `Array { ... }`: a class template named without its arguments, the
-      // ones the walk deduced (class template argument deduction), unless they depend on an
-      // instance's.
-      if ((!t || !t->isKnown() || isUndeducedClassTemplate(types.unqualified(t))) && f->ty)
-        if (const Ty* deduced = types.unqualified(types.stripRef(f->ty));
-            deduced->kind == TyKind::Class && deduced->isKnown() && !types.isDependent(deduced) && !mentionsUnknown(deduced))
-          t = deduced;
+      const Ty* t = constCastType(f, ctx, depth);
       if (std::optional<std::optional<ConstValue>> made = constClassCast(f, t, ctx, depth))
         return *made;
       if (enumWithConstructors(t) && (noValue || f->args.size() > 1))
@@ -2164,7 +2157,13 @@ auto GlobalScope::Impl::constArguments(Span<Expr*> args, const TypeContext& ctx,
       return false;
     values.push_back(*v);
     if (places)
+    {
       places->push_back(called ? called : once ? std::nullopt : constPlaceOf(a, ctx, depth + 1));
+      // `addr(FIRST)`: a variable of static storage duration, which a reference parameter refers to there (`&r` is FIRST's
+      // address, as in C++). It held a copy of the value, whose address was the evaluation's: no constant.
+      if (!places->back() && !called && !calledValue && !once && category == 1)
+        places->back() = constStaticPlace(a, ctx, depth + 1);
+    }
     if (categories)
     {
       categories->push_back(category);
@@ -2896,7 +2895,8 @@ auto GlobalScope::Impl::constMemberCall(CallExpr* c, const TypeContext& ctx, int
                    : pointee && pointee->kind == TyKind::Class && !types.isDependent(pointee) && !mentionsUnknown(pointee) ? pointee : nullptr;
   Scope* s = object ? classScopeOf(object) : nullptr;
   Lookup l;
-  if (!s || (!qualified && !lookupMember(s, m->member.parts[0].symbol, l, depth + 1)))
+  // (`a.operator<(b)`: an operator by its symbol, functionSymbol's; until 2026-12-01 by the part's, none, "cannot evaluate yet")
+  if (!s || (!qualified && !lookupMember(s, functionSymbol(m->member), l, depth + 1)))
     return std::nullopt;
   if (!qualified && l.decl && l.decl->kind == NodeKind::VariableDecl && !(l.decl->flags & (DF_Static | DF_Typedef)))
     return through ? std::nullopt : constCallObject(m, c, ctx, depth, l.decl); // `this->hasher(key)`: a member object's operator()
@@ -2997,6 +2997,8 @@ auto GlobalScope::Impl::constMemberCall(CallExpr* c, const TypeContext& ctx, int
     place = constThisPlace(ctx);
   else if (m->op == P::Dot)
     place = constPlaceOf(m->base, ctx, depth + 1, true);
+  if (!place && m->op == P::Dot && constPure(m->base))
+    place = constStaticPlace(m->base, ctx, depth + 1); // `FIRST.self()`: on FIRST, `&this` its address
   std::optional<ConstValue> pointer;
   if (through)
   {
@@ -3685,6 +3687,15 @@ auto GlobalScope::Impl::constBinaryValues(P op, const ConstValue& l, const Const
   if (!l.isObject() && !r.isObject() && (!enums || (node->call != OperatorCall::Function && !verifyInterpreterDecisions())))
     return constArith().binary(op, l, r);
   auto boolean = [this](bool b) { return ConstValue::integer(b, types.boolType()); };
+  // `u == U::A`, `U::A != u` of a typed union (design.md 8.5): the tag it holds against the enumerator, as codegen
+  // compares them (compareTag; until 2026-12-01 no constant).
+  if ((op == P::EqEq || op == P::NotEq) && classObject(l) != classObject(r))
+  {
+    const ConstValue& given = classObject(l) ? r : l;
+    const Ty* gt = given.kind == ConstValue::Kind::Int && given.type ? types.unqualified(types.stripRef(given.type)) : nullptr;
+    if (std::optional<ConstValue> tag = gt && gt->kind == TyKind::Enum ? constUnionTag(classObject(l) ? l : r, depth + 1) : std::nullopt)
+      return boolean((tag->i == given.i) == (op == P::EqEq));
+  }
   bool comparison = op == P::EqEq || op == P::NotEq || op == P::Less || op == P::Greater || op == P::LessEq || op == P::GreaterEq;
   // The class's own operator, run on the left object; then a free one. With the operands' places
   // (ao, bo): run where they are.
@@ -3708,14 +3719,15 @@ auto GlobalScope::Impl::constBinaryValues(P op, const ConstValue& l, const Const
   // The operator function the checker recorded on the node (design.md 24), for the node's own
   // operator on its own operands: the one rule for which function `a op b` calls, which ranks a
   // class's member and the free ones together (C++'s [over.match.oper]; this interpreter's own
-  // lookup below, for a rewritten or unrecorded operator, ranks them alike). Not a template's (the
-  // arguments it was deduced with are not recorded) nor a friend of a class template's instance
-  // (its class's arguments neither).
+  // lookup below, for a rewritten or unrecorded operator, ranks them alike). Not a free template's (the
+  // arguments it was deduced with are not recorded: bindFree deduces them again for the one looked up), a member
+  // template's only with its own arguments deduced again from the operand (direct's binding), nor a friend of a
+  // class template's instance (its class's arguments neither).
   auto recorded = [&](P o, const ConstOperand* ao, const ConstOperand* bo) -> FunctionDecl* {
     if (!node || o != op || ao != lo || bo != ro || node->call != OperatorCall::Function || !node->callee || verifyInterpreterDecisions())
       return nullptr;
     FunctionDecl* f = node->callee;
-    if (!f->templateParams.empty())
+    if (!f->templateParams.empty() && !node->calleeMember)
       return nullptr;
     if (node->calleeMember)
       return f->parent && f->parent->kind == NodeKind::ClassDecl && f->parent->ownScope ? f : nullptr;
@@ -3755,7 +3767,12 @@ auto GlobalScope::Impl::constBinaryValues(P op, const ConstValue& l, const Const
       FunctionDecl* f = chosen;
       if (f)
         subst = memberSubst(types.unqualified(types.stripRef(a.type)), f->parent->ownScope, depth + 1);
-      else if ((f = constClassOperator(a.type, o, {constOperandType(b, bo)}, subst, depth)) && !memberOperatorExact(f, subst, constOperandType(b, bo), 2))
+      // (a member operator template where the class has no function of the operator: `!(a == b)` for `a != b`, which the
+      // checker records no function of, over `template<class U> bool operator==(const U&) const`; its own arguments bound
+      // below)
+      else if (((f = constClassOperator(a.type, o, {constOperandType(b, bo)}, subst, depth)) ||
+                (f = constClassOperator(a.type, o, {constOperandType(b, bo)}, subst, depth, true))) &&
+               !memberOperatorExact(f, subst, constOperandType(b, bo), 2))
       {
         // The member and the free operators ranked together, as the checker ranks them
         // (freeOperatorBeatsMember): a free one taking the operands strictly better is called.
@@ -3782,6 +3799,24 @@ auto GlobalScope::Impl::constBinaryValues(P op, const ConstValue& l, const Const
             return same ? std::optional<ConstValue>(boolean(o == P::EqEq ? *same : !*same)) : std::optional<ConstValue>();
           }
           return std::optional<ConstValue>(); // a defaulted <=> as a value (a strong_ordering): not here
+        }
+        if (!f->templateParams.empty())
+        {
+          // A member operator template's own parameters, as the other operand's expression deduces them (`d1 < d2` of
+          // Duration's `template<class Rep2, class Period2> bool operator<(const Duration<Rep2, Period2>&) const`),
+          // bound as the rewritten relation's below binds them: until 2026-12-01 its body was run with them unbound,
+          // "cannot evaluate yet". Without the operands' expressions (an evaluation's own comparison) it is not run.
+          if (!node || !ao || !bo || !((ao == lo && bo == ro) || (ao == ro && bo == lo)))
+            return std::optional<ConstValue>();
+          CallExpr call{};
+          call.kind = NodeKind::CallExpr;
+          call.token = node->token;
+          Expr* operand = bo == ro ? node->rhs : node->lhs;
+          call.args = Span<Expr*>{&operand, 1};
+          LocalStack own;
+          std::vector<uint8_t> categories{bo->category};
+          if (!constBindTemplate(f, {}, &call, {b}, ctx, depth, subst, own, &categories))
+            return std::optional<ConstValue>();
         }
         std::optional<ConstValue> self = a;
         if (ao && bo)
@@ -4047,7 +4082,7 @@ auto GlobalScope::Impl::constDynamicPlace(const ConstPlace& place, int depth) ->
 
 auto GlobalScope::Impl::constBaseDeclaring(const Ty* t, const Decl* cls, std::vector<size_t>& path, int depth) -> const Ty*
 {
-  const ConstClassLayout* layout = t && depth <= 16 ? constLayoutOf(t, depth) : nullptr;
+  const ConstClassLayout* layout = t && depth <= maxNestedLevels ? constLayoutOf(t, depth) : nullptr;
   if (!layout)
     return nullptr;
   if (layout->decl == cls)
@@ -4838,6 +4873,19 @@ auto GlobalScope::Impl::constFromObject(const Ty* u, const ConstValue& v, const 
   return constCopyConstruct(u, v, at, category == 2, depth + 1, target);
 }
 
+auto GlobalScope::Impl::constCastType(FunctionalCastExpr* f, const TypeContext& ctx, int depth) -> const Ty*
+{
+  const Ty* t = f->type ? convertType(f->type, ctx, depth + 1) : nullptr;
+  // `Pair { "mask", X }`, `Array { ... }`: a class template named without its arguments, the
+  // ones the walk deduced (class template argument deduction), unless they depend on an
+  // instance's.
+  if ((!t || !t->isKnown() || isUndeducedClassTemplate(types.unqualified(t))) && f->ty)
+    if (const Ty* deduced = types.unqualified(types.stripRef(f->ty));
+        deduced->kind == TyKind::Class && deduced->isKnown() && !types.isDependent(deduced) && !mentionsUnknown(deduced))
+      t = deduced;
+  return t;
+}
+
 auto GlobalScope::Impl::constClassCast(FunctionalCastExpr* f, const Ty* t, const TypeContext& ctx, int depth, const ConstPlace* target)
   -> std::optional<std::optional<ConstValue>>
 {
@@ -4930,13 +4978,23 @@ auto GlobalScope::Impl::constInitializeIn(const Ty* t, Expr* init, const TypeCon
         return converted(*evaluated);
       if (evaluated)
         return constConvertTo(evaluated, u, depth); // (evaluated once: `C c = *it++;`)
-      // `T x(args)`, `T x = T(args)`: the constructor run where the object lives (target).
+      // `T x(args)`, `T x = T(args)`: the constructor run where the object lives (target). A cast to
+      // another type is a value converted below: `B b = A{1, 2};` ran B(i32, i32) with A's
+      // arguments (31 where run time gave B(A)'s 122), `Base b = Derived{5};` Base(5), and
+      // `Data d = u32{4};` of a typed union was no constant, until 2026-12-01 (spec
+      // language/consteval_local_from_another_class_converts).
       Expr* bare = init;
       while (bare && bare->kind == NodeKind::ParenExpr)
         bare = static_cast<ParenExpr*>(bare)->inner;
       if (target && bare && bare->kind == NodeKind::FunctionalCastExpr && u->kind == TyKind::Class)
-        if (std::optional<std::optional<ConstValue>> made = constClassCast(static_cast<FunctionalCastExpr*>(bare), u, ctx, depth, target))
-          return *made;
+      {
+        auto* cast = static_cast<FunctionalCastExpr*>(bare);
+        const Ty* named = constCastType(cast, ctx, depth);
+        named = named ? types.unqualified(types.stripRef(named)) : nullptr;
+        if (named && (named == u || (isUndeducedClassTemplate(named) && named->decl == u->decl)))
+          if (std::optional<std::optional<ConstValue>> made = constClassCast(cast, u, ctx, depth, target))
+            return *made;
+      }
       if (target && bare && bare->kind == NodeKind::CallExpr && u->kind == TyKind::Class)
       {
         // `Ring q = Ring(4);`: a call naming the class (constCall's class branch), of this class.
@@ -5238,6 +5296,11 @@ auto GlobalScope::Impl::constIsAggregate(const Ty* t, int depth, bool anonymousM
   const ConstClassLayout* layout = constLayoutOf(t, depth);
   if (!layout || !layout->constructors.empty() || constInheritsConstructors(*layout) || (layout->anonymous && !anonymousMembers))
     return false;
+  // (a typed union is none, as the walk and codegen have it: a value sets the alternative of its type, `Var v = {1,
+  // u32{5}}` with a union member; until 2026-12-01 the braces of its tag were elided, "a value of 5 out of its
+  // enumeration's range")
+  if (layout->decl && layout->decl->isTypedUnion)
+    return false;
   for (Decl* m : membersRead(layout->decl))
     if (m->kind == NodeKind::FunctionDecl && (m->flags & DF_Virtual))
       return false;
@@ -5372,7 +5435,13 @@ auto GlobalScope::Impl::constTypedUnion(const Ty* t, const ConstClassLayout& lay
         ++found;
       }
     if (found != 1)
-      return std::nullopt; // no alternative, or several, of the value's type
+    {
+      // (no alternative, or several, of the value's type: codegen's words, alternativeForValue)
+      if (constWhy().empty() && given && !given->isBraceList())
+        constWhy() = found ? "a " + types.toString(given, &symbols) + " is ambiguous for the typed union " + types.toString(t, &symbols)
+                           : "the typed union " + types.toString(t, &symbols) + " has no alternative of type " + types.toString(given, &symbols);
+      return std::nullopt;
+    }
     rest = args;
   }
   const Ty* alternative = which < def->alternatives.size() ? alternativeType(which) : nullptr;
@@ -5407,6 +5476,57 @@ auto GlobalScope::Impl::constTypedUnion(const Ty* t, const ConstClassLayout& lay
     parts.push_back(*part);
   }
   return ConstValue::object(t, std::move(parts));
+}
+
+auto GlobalScope::Impl::constUnionTag(const ConstValue& v, int depth) -> std::optional<ConstValue>
+{
+  const Ty* t = v.isObject() && v.parts && v.type && !v.type->isBraceList() ? types.unqualified(types.stripRef(v.type)) : nullptr;
+  const ConstClassLayout* layout = t && t->kind == TyKind::Class ? constLayoutOf(t, depth + 1) : nullptr;
+  if (!layout || !layout->decl || !layout->decl->isTypedUnion)
+    return std::nullopt;
+  for (size_t i = 0; i < layout->fields.size(); ++i)
+    if (layout->fields[i] && layout->fields[i] == layout->decl->tagField)
+    {
+      size_t at = layout->bases.size() + i;
+      if (at >= v.parts->size() || (*v.parts)[at].kind != ConstValue::Kind::Int)
+        return std::nullopt;
+      return (*v.parts)[at];
+    }
+  return std::nullopt;
+}
+
+auto GlobalScope::Impl::constUnionAlternative(const ConstValue& v, int64_t which, int depth) -> std::optional<ConstValue>
+{
+  std::optional<ConstValue> tag = constUnionTag(v, depth);
+  if (!tag)
+    return std::nullopt;
+  const ConstClassLayout* layout = constLayoutOf(types.unqualified(types.stripRef(v.type)), depth + 1);
+  ClassDecl* def = layout->decl;
+  if (which < 0 || uint64_t(which) >= def->alternatives.size())
+    return std::nullopt;
+  if (tag->i != which)
+  {
+    if (constWhy().empty())
+      constWhy() = "the typed union holds another alternative";
+    return std::nullopt;
+  }
+  for (size_t i = 0; i < layout->fields.size(); ++i)
+  {
+    size_t at = layout->bases.size() + i;
+    if (layout->fields[i] || at >= v.parts->size() || !(*v.parts)[at].isObject() || !(*v.parts)[at].parts)
+      continue;
+    const ConstValue& storage = (*v.parts)[at];
+    const ConstClassLayout* inner = constLayoutOf(layout->fieldTypes[i], depth + 1);
+    for (size_t k = 0; inner && k < inner->fields.size(); ++k)
+      if (inner->fields[k] == def->alternatives[size_t(which)])
+      {
+        size_t part = inner->bases.size() + k;
+        if (part >= storage.parts->size() || (*storage.parts)[part].isUnset())
+          return std::nullopt;
+        return (*storage.parts)[part];
+      }
+  }
+  return std::nullopt;
 }
 
 auto GlobalScope::Impl::constConstruct(const Ty* t, const std::vector<ConstValue>& args, bool implicitOnly, int depth, const Span<Expr*>* written, const ConstPlace* target,
@@ -6152,8 +6272,9 @@ auto GlobalScope::Impl::constAddressOf(Expr* operand, const TypeContext& ctx, in
   {
     // `&v[0]`: an element a class's operator[] designates where the run holds it (a heap block, a
     // local): its address. Only of an operand without side effects, which a designation that
-    // failed above may have evaluated already.
-    std::optional<ConstPlace> at = constPure(x) ? constPlaceOf(x, ctx, depth + 1, true) : std::nullopt;
+    // failed above may have evaluated already, or of a call, which it did not (`&pick(FIRST)`, run
+    // once here: what its reference result refers to).
+    std::optional<ConstPlace> at = constPure(x) || x->kind == NodeKind::CallExpr ? constPlaceOf(x, ctx, depth + 1, true) : std::nullopt;
     if (!at || !at->type || at->type->isReference() || !constAddressable(*at))
       return std::nullopt;
     return ConstValue::address(types.pointer(at->type), constStorageTarget(*at));
@@ -7424,8 +7545,80 @@ auto GlobalScope::Impl::constAllocations() -> std::vector<ConstAllocation>&
   return allocations;
 }
 
+auto GlobalScope::Impl::constStatics() -> ConstStatics&
+{
+  static thread_local ConstStatics statics;
+  return statics;
+}
+
+auto GlobalScope::Impl::constStaticPlace(Expr* x, const TypeContext& ctx, int depth) -> std::optional<ConstPlace>
+{
+  while (x && x->kind == NodeKind::ParenExpr)
+    x = static_cast<ParenExpr*>(x)->inner;
+  if (!x || depth > maxNestedLevels || constEvaluating() == 0)
+    return std::nullopt; // (outside an evaluation nothing would clear it: a compile server's next build reads the variables anew)
+  // The members on the way (`G.m.x`): a bit field's value is what a reference binds (a temporary of it), and a mutable
+  // one's part is no const lvalue in a const object.
+  bool mutablePart = false;
+  for (Expr* e = x; e;)
+  {
+    if (e->kind == NodeKind::ParenExpr)
+      e = static_cast<ParenExpr*>(e)->inner;
+    else if (e->kind == NodeKind::IndexExpr)
+      e = static_cast<IndexExpr*>(e)->base;
+    else if (e->kind == NodeKind::MemberExpr)
+    {
+      auto* m = static_cast<MemberExpr*>(e);
+      if (m->resolved && m->resolved->kind == NodeKind::VariableDecl && static_cast<VariableDecl*>(m->resolved)->bitfield)
+        return std::nullopt;
+      mutablePart = mutablePart || (m->resolved && (m->resolved->flags & DF_Mutable));
+      e = m->op == P::Dot ? m->base : nullptr;
+    }
+    else
+      break;
+  }
+  std::optional<ConstDesignated> a = constDesignated(x, ctx, depth + 1);
+  Decl* d = a && !a->target.storage ? a->target.decl : nullptr;
+  if (!d || d->kind != NodeKind::VariableDecl || (d->flags & DF_ThreadLocal) || !a->type || a->type->isReference())
+    return std::nullopt; // (a thread_local's address is no constant, [expr.const] 11)
+  ConstTarget variable = a->target;
+  variable.path.clear();
+  ConstStatics& statics = constStatics();
+  size_t index = SIZE_MAX;
+  if (auto it = statics.of.find(d); it != statics.of.end())
+    for (size_t i : it->second)
+      if (statics.variables[i] == variable)
+        index = i;
+  if (index == SIZE_MAX)
+  {
+    const Ty* type = constTargetType(variable, depth + 1);
+    if (!type || type->isReference())
+      return std::nullopt;
+    // Its value as a constant expression reads it: unset where none may (`i32 counter;`), a read of it no constant.
+    std::optional<ConstValue> value = constReadTarget(ConstValue::address(types.pointer(type), variable), depth + 1);
+    ConstBinding b{static_cast<VariableDecl*>(d)->name.last().symbol, value ? *value : ConstValue::unset(type)};
+    b.type = type;
+    b.writable = !isConstObject(type) && !(d->flags & DF_Constexpr); // (what a reference to it is typed as; no write reaches it)
+    b.decl = d;
+    index = statics.bindings.size();
+    statics.bindings.push_back(std::move(b));
+    statics.variables.push_back(std::move(variable));
+    statics.of[d].push_back(index);
+  }
+  ConstPlace place{&statics.bindings, index, a->target.path, a->type};
+  place.readOnly = !statics.bindings[index].writable || a->type->isConst;
+  place.mutablePart = mutablePart;
+  return place;
+}
+
 auto GlobalScope::Impl::constStorageTarget(const ConstPlace& place) -> ConstTarget
 {
+  if (ConstPlace at = constResolve(place); at.env == &constStatics().bindings)
+  {
+    ConstTarget t = constStatics().variables[at.index]; // a variable of static storage duration: its own address
+    t.path = std::move(at.path);
+    return t;
+  }
   static thread_local uint64_t serials = 0;
   ConstBinding& b = place.binding();
   if (!b.serial)
@@ -7975,7 +8168,8 @@ auto GlobalScope::Impl::constMemset(const ConstValue& to, const ConstValue& byte
 auto GlobalScope::Impl::constAddressable(const ConstPlace& p) -> bool
 {
   const ConstBinding& b = p.binding();
-  return b.owns || b.pack || b.symbol == constThisSymbol || p.env == &constHeap(); // (a by-value parameter pack's elements live as long as the run)
+  // (a by-value parameter pack's elements live as long as the run; a static, as long as the program: constStaticPlace)
+  return b.owns || b.pack || b.symbol == constThisSymbol || p.env == &constHeap() || p.env == &constStatics().bindings;
 }
 
 auto GlobalScope::Impl::constTextOf(const std::vector<ConstValue>& values, const std::vector<std::optional<ConstPlace>>* places, size_t from, int depth) -> std::optional<ConstValue>
@@ -9206,6 +9400,8 @@ auto GlobalScope::Impl::constPlaceOf(Expr* e, const TypeContext& ctx, int depth,
     std::optional<ConstPlace> base = m->base->kind == NodeKind::ThisExpr && m->op == P::Arrow ? constThisPlace(ctx)
                                    : m->op == P::Dot                                         ? constPlaceOf(m->base, ctx, depth + 1, true)
                                                                                               : std::nullopt;
+    if (!base && m->op == P::Dot && constPure(m->base))
+      base = constStaticPlace(m->base, ctx, depth + 1); // `FIRST.lastRef()`: a part of FIRST
     std::optional<ConstValue> object = base ? constRead(*base) : std::nullopt;
     if (!object || !object->isObject() || !object->type || object->type->isBraceList())
       return std::nullopt;
@@ -9319,6 +9515,14 @@ auto GlobalScope::Impl::constWrite(const ConstPlace& place, const ConstValue& v)
   ConstPlace p = constResolve(place);
   if (constFreedPlace(p, "a write to"))
     return false;
+  if (p.env == &constStatics().bindings)
+  {
+    // A variable of static storage duration (constStaticPlace): a constant expression changes no object whose lifetime
+    // began outside it ([expr.const] 5.16), and its binding is a copy of the variable's value, which the program never sees.
+    if (constWhy().empty())
+      constWhy() = "a write to " + std::string(symbols.name(p.binding().symbol)) + ", a variable whose lifetime began outside the evaluation";
+    return false;
+  }
   return constSetPart(p.binding().value, p.path, 0, place.bits ? constFitBits(v, place.type, place.bits) : v);
 }
 
@@ -9504,6 +9708,12 @@ auto GlobalScope::Impl::constIndex(IndexExpr* x, const TypeContext& ctx, int dep
   std::optional<ConstValue> base = constValue(x->base, ctx, depth + 1);
   if (!base)
     return std::nullopt;
+  // `D[U::A]` of a typed union no place holds (a constexpr global's, a call's result): the alternative the tag names.
+  if (constUnionTag(*base, depth + 1))
+  {
+    std::optional<ConstValue> which = constValue(x->args[0], ctx, depth + 1);
+    return which && which->kind == ConstValue::Kind::Int ? constUnionAlternative(*base, which->i, depth + 1) : std::nullopt;
+  }
   if (base->isObject() && base->type && types.unqualified(base->type)->kind == TyKind::Class)
     return constOperatorCall(*base, opSymbols[uint32_t(P::LBracket)], x->args, ctx, depth, constObjectOf(x->base, *base));
   std::optional<ConstValue> index = constValue(x->args[0], ctx, depth + 1);
@@ -10669,6 +10879,16 @@ auto GlobalScope::Impl::constDeclare(VariableDecl* v, const TypeContext& ctx, st
         constWhy() = "a reference to the result of a call that refers to no object the evaluation holds";
       return ConstFlow::Failed; // it ran: never twice
     }
+    if (!at && v->init && v->init->ty && type->inner && constPure(v->init))
+    {
+      // `const Range& r = FIRST;`: FIRST, whose address `&r` is. Of its type or a base's only: anything else converts
+      // (`const StringView& v = NAME;` of a String NAME), the reference refers to a temporary.
+      const Ty* want = types.unqualified(type->inner);
+      const Ty* have = types.unqualified(types.stripRef(v->init->ty));
+      if (have == want || (have->kind == TyKind::Array && unqualifiedDeep(have) == unqualifiedDeep(want)) ||
+          (have->kind == TyKind::Class && want->kind == TyKind::Class && constBasePath(have, want, depth + 1)))
+        at = constStaticPlace(v->init, ctx, depth + 1);
+    }
     // `long&& r = i;` or `const double& d = i;` with i an int: a temporary of the reference's own
     // type, converted from i, which r's writes never reach ([dcl.init.ref] 5.4.2); never i's place
     // (r = 5 changed i, 55 where C++ gives 15; a constexpr local's constant showed it, 2026-11-06).
@@ -11179,6 +11399,8 @@ auto GlobalScope::Impl::constStatementIn(Stmt* s, const TypeContext& ctx, std::v
         if (!constEndTemps(temps, depth, value.has_value()))
           return ConstFlow::Failed;
       }
+      if (value && value->isObject())
+        value = constUnionTag(*value, depth + 1); // `switch (u)` of a typed union: its tag picks the label (design.md 8.5)
       if (!value || value->isFloat())
         return ConstFlow::Failed;
       Span<Stmt*> stmts = static_cast<BlockStmt*>(sw->body)->stmts;

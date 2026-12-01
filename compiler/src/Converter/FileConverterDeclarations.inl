@@ -932,6 +932,7 @@
       VariantDeclaration v;
       v.info = &variants->all[it->second];
       v.member = member;
+      v.declares = !(member && v.info->shared); // (a shared member's union is an anonymous variant's)
       v.memberStart = declStart(d);
       if (member)
       {
@@ -1032,16 +1033,46 @@
 
     // The variant an expression is declared as: a variable, parameter or member whose type is one of
     // the variant aliases (or a variant member itself), or a call of a function returning one.
-    const VariantInfo* variantOfType(Type* t)
+    // file: the one t is written in (its tokens are that file's), this one when none is given.
+    const VariantInfo* variantOfType(Type* t, const ParsedFile* file = nullptr)
     {
       while (t && (t->kind == NodeKind::LRefType || t->kind == NodeKind::RRefType || t->kind == NodeKind::ConstType))
         t = t->kind == NodeKind::LRefType ? static_cast<LRefType*>(t)->referenced
           : t->kind == NodeKind::RRefType ? static_cast<RRefType*>(t)->referenced
                                           : static_cast<ConstType*>(t)->inner;
+      if (t && isStdVariant(t, symbols))
+      {
+        // An anonymous variant's union: where it is written (Variants::byToken), or for one in this file's function
+        // bodies, which have none of their own, by its alternatives as written (Variants::byKey).
+        if (!file)
+          file = in.parsed;
+        if (auto it = variants->byToken.find({file, t->token}); it != variants->byToken.end())
+          return &variants->all[it->second];
+        if (file != in.parsed)
+          return nullptr;
+        uint32_t variantStart = UINT32_MAX, variantClose = 0;
+        std::vector<std::pair<uint32_t, uint32_t>> args = variantArgumentTokens(toks, text, t->token, uint32_t(toks.size()), variantStart, variantClose);
+        if (args.empty() || variantStart > t->token + 1) // (the type's own tokens: `std` or the `::` before it)
+          return nullptr;
+        auto it = variants->byKey.find(variantKey(variantAlternatives(args, toks, text)));
+        return it == variants->byKey.end() ? nullptr : &variants->all[it->second];
+      }
       if (!t || t->kind != NodeKind::NamedType || !static_cast<NamedType*>(t)->resolved)
         return nullptr;
       auto it = variants->byDecl.find(static_cast<NamedType*>(t)->resolved);
       return it == variants->byDecl.end() ? nullptr : &variants->all[it->second];
+    }
+    // An anonymous variant's union where a use writes it: its name, or where a scope around it declares that name its
+    // qualified one (as an alias's union always is).
+    std::string unionNameAt(const VariantInfo& info, uint32_t offset) const
+    {
+      if (info.qualified != "::" + info.unionName)
+        return info.qualified;
+      for (const ScopeRange& r : scopeRanges)
+        if (r.begin <= offset && offset < r.end && scopeNames)
+          if (auto it = scopeNames->find(r.key); it != scopeNames->end() && it->second.count(info.unionName))
+            return info.qualified;
+      return info.unionName;
     }
     // An argument that is a variable of a GUID type (GUID, IID, CLSID, WIC's pixel format GUID), by
     // name: C++ passes it to a REFGUID-like parameter, a reference, which C's (and so the import's
@@ -1138,12 +1169,14 @@
       Type* first = nullptr;
       Type* second = nullptr;
       bool iterator = false;
+      const ParsedFile* file = nullptr; // the file the types are written in: their tokens are its
     };
     std::map<Decl*, Expr*> rangeForRanges; // a range-for's variable: its range
     // A std container's element: a map's key and value pair, an array's or a sequence's T.
     SeenType elementOf(const SeenType& of)
     {
       SeenType element;
+      element.file = of.file;
       if (!of.type)
         return element;
       Type* t = of.type;
@@ -1184,6 +1217,7 @@
       if (!t || t->kind != NodeKind::AutoType)
       {
         seen.type = type;
+        seen.file = d->file;
         return seen;
       }
       if (auto it = rangeForRanges.find(d); it != rangeForRanges.end())
@@ -1222,6 +1256,7 @@
             }
           std::string_view name = symbols.name(member->member.parts[0].symbol);
           seen.type = name == "first" ? base.first : name == "second" ? base.second : nullptr;
+          seen.file = base.file;
           return seen;
         }
         case NodeKind::IndexExpr:
@@ -1230,7 +1265,10 @@
           SeenType base = typeOfExpr(index->base, depth + 1);
           SeenType element = elementOf(base);
           if (element.first) // a map's [] is its value
+          {
             seen.type = element.second;
+            seen.file = element.file;
+          }
           else
             seen = element;
           return seen;
@@ -1265,7 +1303,7 @@
             return seen;
           seen = elementOf(base);
           if (name == "at" && seen.first)
-            seen = SeenType{seen.second};
+            seen = SeenType{seen.second, nullptr, nullptr, false, seen.file};
           seen.iterator = iterator;
           return seen;
         }
@@ -1552,17 +1590,17 @@
         Decl* f = callee->kind == NodeKind::NameExpr ? static_cast<NameExpr*>(callee)->resolved
                 : callee->kind == NodeKind::MemberExpr ? static_cast<MemberExpr*>(callee)->resolved
                                                        : nullptr;
-        return f && f->kind == NodeKind::FunctionDecl ? variantOfType(static_cast<FunctionDecl*>(f)->returnType) : nullptr;
+        if (f && f->kind == NodeKind::FunctionDecl)
+          return variantOfType(static_cast<FunctionDecl*>(f)->returnType, f->file);
       }
-      if (!d)
-        return nullptr;
-      if (auto it = variants->byDecl.find(d); it != variants->byDecl.end())
-        return &variants->all[it->second]; // a member declared as std::variant<...>
-      if (d->kind == NodeKind::VariableDecl)
-        return variantOfType(static_cast<VariableDecl*>(d)->type);
-      if (d->kind == NodeKind::ParamDecl)
-        return variantOfType(static_cast<ParamDecl*>(d)->type);
-      return nullptr;
+      if (d)
+        if (auto it = variants->byDecl.find(d); it != variants->byDecl.end())
+          return &variants->all[it->second]; // a member declared as std::variant<...>
+      // A variable or parameter by its declared type; a range-for's `auto` one, an element (`table[i]`) or a std
+      // container's front() by its container's (OpenTTD's `for (const auto &cl : _default_climate_cargo[l])` of a
+      // `std::variant<CargoLabel, int>` array's row).
+      SeenType seen = typeOfExpr(e, 0);
+      return seen.type && !seen.first && !seen.iterator ? variantOfType(seen.type, seen.file) : nullptr;
     }
 
     // `std::get<T>(x)` and its relatives at token i (`std`): recorded with the call's arguments; run()
@@ -1636,8 +1674,10 @@
     // An alternative's type as the union enum lists it. Inside the union, its alternatives' names
     // come first, so a name in the type spelled like one of them (`Patrolling` next to the
     // alternative Patrolling, `EntityWithQualityID` in `Pair<EntityWithQualityID, ...>`) is written
-    // qualified: by the innermost scope at offset that declares it, or as global.
-    std::string qualifiedAlternativeType(const std::string& type, const VariantInfo& info, uint32_t offset) const
+    // qualified: by the innermost scope at offset that declares it, or as global. global: the union is
+    // declared in the global namespace (an anonymous variant's), so is every name a scope around offset
+    // declares (`IndustryTileSpec`'s own types, a namespace's).
+    std::string qualifiedAlternativeType(const std::string& type, const VariantInfo& info, uint32_t offset, bool global = false) const
     {
       std::string out;
       for (size_t i = 0; i < type.size();)
@@ -1658,15 +1698,14 @@
         bool collides = false;
         for (const VariantAlternative& a : info.alternatives)
           collides = collides || (!laterPart && a.name == id);
-        if (collides)
-        {
-          std::string scope;
+        std::string scope;
+        if (collides || (global && !laterPart))
           for (const ScopeRange& r : scopeRanges)
             if (r.begin <= offset && offset < r.end && scopeNames)
               if (auto it = scopeNames->find(r.key); it != scopeNames->end() && it->second.count(id))
                 scope = r.key;
+        if (collides || !scope.empty())
           out += "::" + scope;
-        }
         out += id;
         i = e;
       }
@@ -1737,7 +1776,7 @@
         const VariantInfo* info = nullptr;
         int matches = 0;
         for (const VariantInfo& v : variants->all)
-          if (v.qualified.ends_with(name))
+          if (v.qualified.ends_with(name) && !(info && info->qualified == v.qualified)) // (a shared member's is one union)
           {
             info = &v;
             ++matches;
@@ -2085,13 +2124,47 @@
       return lineEnd < text.size() && text[lineEnd] == '\n' ? lineEnd + 1 : offset;
     }
 
-    // Whether a macro's expansion is a declaration of its own, ending in its `;` or `}`.
-    static bool declarationMacro(const LocalMacro& m)
+    // Whether a macro's expansion is a declaration of its own, ending in its `;` or `}`: its body's, or that of the
+    // local macro its body ends calling, as used at useOffset. OpenTTD's airport.cpp has `#define AIRPORT(name, ...)
+    // AIRPORT_GENERIC(name, ...)`, AIRPORT_GENERIC's body `static const AirportFTAClass _airportfta_ ## name(...);`.
+    bool declarationMacro(const LocalMacro& m, uint32_t useOffset, int depth = 0) const
     {
-      size_t end = m.body.size();
-      while (end > 0 && (isspace((unsigned char)m.body[end - 1]) || m.body[end - 1] == '\\'))
+      const std::string& body = m.body;
+      size_t end = body.size();
+      while (end > 0 && (isspace((unsigned char)body[end - 1]) || body[end - 1] == '\\'))
         --end;
-      return end > 0 && (m.body[end - 1] == ';' || m.body[end - 1] == '}');
+      if (end > 0 && (body[end - 1] == ';' || body[end - 1] == '}'))
+        return true;
+      if (end == 0 || body[end - 1] != ')' || depth > 16)
+        return false;
+      // The `(` the last `)` closes, outside literals; then the name before it.
+      std::vector<size_t> open;
+      size_t call = std::string::npos;
+      for (size_t k = 0; k < end; ++k)
+        if (body[k] == '"' || body[k] == '\'')
+        {
+          for (char quote = body[k++]; k < end && body[k] != quote; ++k)
+            k += body[k] == '\\';
+        }
+        else if (body[k] == '(')
+          open.push_back(k);
+        else if (body[k] == ')' && !open.empty())
+        {
+          call = open.back();
+          open.pop_back();
+        }
+      if (call == std::string::npos || !open.empty())
+        return false;
+      size_t nameEnd = call;
+      while (nameEnd > 0 && isspace((unsigned char)body[nameEnd - 1]))
+        --nameEnd;
+      size_t nameStart = nameEnd;
+      while (nameStart > 0 && isIdentChar(body[nameStart - 1]))
+        --nameStart;
+      if (nameStart == nameEnd || (nameStart > 0 && body[nameStart - 1] == '#'))
+        return false;
+      const LocalMacro* inner = localMacroAt(body.substr(nameStart, nameEnd - nameStart), useOffset);
+      return inner && inner != &m && declarationMacro(*inner, useOffset, depth + 1);
     }
 
     // A declaration's first token: d->token, but not the uses of a macro before it whose expansion is a declaration of
@@ -2106,7 +2179,7 @@
       {
         auto use = std::lower_bound(localMacroUses.begin(), localMacroUses.end(), toks[first].offset,
                                     [](const LocalMacroUse& u, uint32_t offset) { return u.begin < offset; });
-        if (use == localMacroUses.end() || use->begin != toks[first].offset || !declarationMacro(*use->macro))
+        if (use == localMacroUses.end() || use->begin != toks[first].offset || !declarationMacro(*use->macro, use->begin))
           break;
         uint32_t next = first;
         while (next < d->endToken && toks[next].offset < use->end)

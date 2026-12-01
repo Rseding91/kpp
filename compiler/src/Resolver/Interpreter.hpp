@@ -208,6 +208,7 @@
     constStorage().clear();
     constHeap().clear();
     constAllocations().clear();
+    constStatics().clear();
     constGlobalValues().clear();
     constNamedReturns().clear();
     byteLayouts().clear();
@@ -231,6 +232,7 @@
     }
     constHeap().clear();
     constAllocations().clear();
+    constStatics().clear();
     constGlobalValues().clear();
     byteLayouts().clear();
     if (v)
@@ -618,6 +620,9 @@
   // that is an object of the class itself copied or moved by the class's constructor
   // (constFromObject), which constConstruct, given values without their categories, takes as it is.
   std::optional<ConstValue> constConstructFrom(const Ty* t, Span<Expr*> args, const TypeContext& ctx, int depth, const ConstPlace* target = nullptr);
+  // The type a functional cast names: its written type, or for a class template written without
+  // its arguments (`Pair{1, 2}`) the instance the walk deduced.
+  const Ty* constCastType(FunctionalCastExpr* f, const TypeContext& ctx, int depth);
   // `T(args)`, `T{args}`, `T()` of a class type t (a FunctionalCastExpr, also `T x(args)`'s): the
   // object made (none when it is no constant), or nullopt when t is no class. target: where it
   // lives, its constructor run there (constRunConstructor).
@@ -689,6 +694,11 @@
   // constant tag and that alternative's arguments: the tag, and that alternative alive in the
   // storage (the others not). Nullopt for anything else.
   std::optional<ConstValue> constTypedUnion(const Ty* t, const ConstClassLayout& layout, const std::vector<ConstValue>& args, int depth);
+  // A typed union's value read as codegen reads it: the tag it holds (an integer of its Tag type: `u == U::A`, `switch
+  // (u)`), and the alternative of tag `which` (`u[U::A]`), which it must hold ("the typed union holds another
+  // alternative", constWhy). Nullopt for a value of no typed union.
+  std::optional<ConstValue> constUnionTag(const ConstValue& v, int depth);
+  std::optional<ConstValue> constUnionAlternative(const ConstValue& v, int64_t which, int depth);
 
   // categories: the arguments' value categories (constArguments'), where no written argument says them:
   // a class object's decides the constructor as written types do (an lvalue copied, never moved).
@@ -957,8 +967,31 @@
   static std::vector<ConstBinding>& constHeap();
   static std::vector<ConstAllocation>& constAllocations();
 
+  // The variables of static storage duration the outermost evaluation refers to where it holds no object (constStaticPlace):
+  // a binding of each one's value, which no write reaches (constWrite), beside the variable, whose address an Address of
+  // a place in the binding is (constStorageTarget). Begin and end with the evaluation, as its memory does.
+  struct ConstStatics
+  {
+    std::vector<ConstBinding> bindings;
+    std::vector<ConstTarget> variables;                    // bindings[i]'s
+    std::unordered_map<const Decl*, std::vector<size_t>> of; // a declaration's bindings, one per instance of its class
+
+    void clear()
+    {
+      bindings.clear();
+      variables.clear();
+      of.clear();
+    }
+  };
+  static ConstStatics& constStatics();
+  // An lvalue of static storage duration the run holds no place of (`FIRST`, `TABLE[1]`, `DERIVED.id`, `*where`), as a
+  // place among the statics: what a reference bound to it refers to and a member function called on it runs on, so that
+  // `&r` and `&this` are its address (`addr(FIRST) == &FIRST`), as in C++; they held a copy of its value, whose address
+  // was the evaluation's (no constant). Nullopt for anything else (a bit field, a thread_local, a reference variable).
+  std::optional<ConstPlace> constStaticPlace(Expr* x, const TypeContext& ctx, int depth);
+
   // An Address of the object at place (a binding of a running frame, a part of it): the serial
-  // its binding is named by from now on.
+  // its binding is named by from now on; of a static's (constStatics), the variable's address.
   ConstTarget constStorageTarget(const ConstPlace& place);
 
   std::string constStorageName(const ConstStorage& s);

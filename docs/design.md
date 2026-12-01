@@ -208,7 +208,7 @@ builds win less unless machine code is cached per function.
   a class with a base its parameters decide. Until then only an instance said, and of its
   signature nothing: the call's type was unknown and codegen's error was about what took it. First
   for a function template's signature, then for the rest once the converter dropped cxxopts'
-  stringstream_parser, whose std::StringStream (kpp's stdlib has none) was the converted game's one
+  stringstream_parser, whose std::StringStream (kpp's stdlib had none then) was the converted game's one
   such name, in a template nothing instantiated (C, 6457ebe19). Specs
   templates/undeclared_type_in_a_template_signature_is_error and
   templates/undeclared_type_in_a_template_body_is_error.
@@ -4908,7 +4908,11 @@ type), by whichever thread asks first:
   parameters and body copied, its captures and closure the lambda's).
 - GlobalScope::privateInstance: for the one emitter that re-types a function once per pack element
   (or `for constexpr` element), a copy of the instantiation nobody else reads; its lambdas keep the
-  instantiation's closure types.
+  instantiation's closure types, and its nodes the types the instantiation's walk wrote (since
+  2026-12-01: walking the copy again was 6.8% of codegen's CPU time in the game's debug build). A
+  copy holding what that walk made of its own (a local class or enum, a tuple-like binding's hidden
+  variables, a call's arguments arranged by type) is copied again without the types and walked;
+  KPP_CHECK_PRIVATE_COPY=1 compares each copy that kept them with one walked so.
 
 retypeFor survives only for that per-element re-typing of a private copy; nothing writes into a
 template's own nodes after the generic pass. With that, codegen emits on all threads (level by

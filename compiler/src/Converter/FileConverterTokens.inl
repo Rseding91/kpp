@@ -592,10 +592,24 @@
         size_t before = text.find_last_not_of(" \t\r\n", i == 0 ? std::string::npos : i - 1);
         if (i > 0 && before != std::string::npos && !strchr(";{}", text[before]))
           continue;
-        size_t typeEnd = i;
+        // (after its specifiers: OpenTTD's AIRPORT_GENERIC, `static const AirportFTAClass _airportfta_ ## name(...);`)
+        size_t typeStart = i;
+        for (;;)
+        {
+          size_t wordEnd = typeStart;
+          while (wordEnd < text.size() && isIdentChar(text[wordEnd]))
+            ++wordEnd;
+          std::string_view word = std::string_view(text).substr(typeStart, wordEnd - typeStart);
+          size_t next = text.find_first_not_of(" \t", wordEnd);
+          if ((word != "static" && word != "const" && word != "constexpr" && word != "inline" && word != "thread_local") || next == std::string::npos ||
+              next == wordEnd || !(isalpha((unsigned char)text[next]) || text[next] == '_'))
+            break;
+          typeStart = next;
+        }
+        size_t typeEnd = typeStart;
         while (typeEnd < text.size() && (isIdentChar(text[typeEnd]) || (text[typeEnd] == ':' && typeEnd + 1 < text.size() && text[typeEnd + 1] == ':')))
           typeEnd += text[typeEnd] == ':' ? 2 : 1;
-        std::string type = text.substr(i, typeEnd - i);
+        std::string type = text.substr(typeStart, typeEnd - typeStart);
         if (!braceableClasses->count(type))
           continue;
         size_t name = text.find_first_not_of(" \t", typeEnd);
@@ -1170,6 +1184,21 @@
     bool memberAccessAt(uint32_t i) const
     {
       return i > 0 && (toks[i - 1].is(P::Dot) || (toks[i - 1].is(P::Arrow) && i + 1 < toks.size() && toks[i + 1].is(P::LParen)));
+    }
+
+    // std::chrono's names, as the library's time types and functions (Time.kpp, docs/stdlib/time.md): what
+    // `std::chrono::NAME` is written as, and a bare NAME after `using namespace std::chrono;`.
+    static const std::map<std::string_view, std::string>& chronoNames()
+    {
+      static const std::map<std::string_view, std::string> names = {
+        {"nanoseconds", "Nanoseconds"}, {"microseconds", "Microseconds"}, {"milliseconds", "Milliseconds"},
+        {"seconds", "Seconds"}, {"minutes", "Minutes"}, {"hours", "Hours"}, {"days", "Days"},
+        {"weeks", "Weeks"}, {"months", "Months"}, {"years", "Years"},
+        {"duration", "Duration"}, {"time_point", "TimePoint"}, {"steady_clock", "SteadyClock"},
+        {"system_clock", "SystemClock"}, {"high_resolution_clock", "HighResolutionClock"}, {"file_clock", "FileClock"},
+        {"hh_mm_ss", "HoursMinutesSeconds"}, {"duration_cast", "durationCast"}, {"time_point_cast", "timePointCast"},
+        {"floor", "floor"}, {"ceil", "ceil"}, {"round", "round"}, {"abs", "abs"}};
+      return names;
     }
 
     // A printf-style format's conversions, in the order of the arguments they read: the conversion
@@ -3579,6 +3608,20 @@
           {
             removeWholeLine(t.offset, endOffset(j));
             counts.add("using namespace for chrono removed");
+            if (path == "std::chrono")
+            {
+              // Its names are found bare to the end of the block it is in (OpenTTD's framerate_gui.cpp:
+              // `using namespace std::chrono;` in a function, then `time_point_cast<microseconds>(high_resolution_clock::now())`):
+              // written as `std::chrono::NAME` is (chronoUsingEnd).
+              uint32_t end = j + 1;
+              for (int depth = 0; end < toks.size(); ++end)
+                if (toks[end].is(P::LBrace))
+                  ++depth;
+                else if (toks[end].is(P::RBrace) && depth-- == 0)
+                  break;
+              chronoUsingEnd = std::max(chronoUsingEnd, end);
+              chronoLocals.clear();
+            }
             i = j;
             continue;
           }
@@ -3599,6 +3642,25 @@
           }
           todo(t.offset, "using std::" + name + ": a std name the converter has no kpp name for");
         }
+        if (i < chronoUsingEnd && t.getKind() == TokenKind::Identifier &&
+            !(i > 0 && (toks[i - 1].is(P::Dot) || toks[i - 1].is(P::Arrow) || toks[i - 1].is(P::ColonColon))))
+          if (auto c = chronoNames().find(spelling(i)); c != chronoNames().end())
+          {
+            // A name `using namespace std::chrono;` finds: std::chrono's, unless the block declares one of its own
+            // (`int hours = 2;`, found first, from there on). floor, ceil and round are chrono's with a template
+            // argument (`floor<seconds>(d)`; `floor(x)` is the C library's, as C++ finds it), and abs is left as it
+            // is written: chrono's takes a duration, which the call's argument says, not the name.
+            std::string name(spelling(i));
+            if (declaredNameAt(i))
+              chronoLocals.insert(name);
+            else if (!chronoLocals.contains(name) && name != "abs" &&
+                     (!(name == "floor" || name == "ceil" || name == "round") || toks[i + 1].is(P::Less)))
+            {
+              replace(t.offset, t.length, "std::" + c->second);
+              counts.add("std::chrono names after using namespace std::chrono renamed");
+              continue;
+            }
+          }
         if (t.getKind() == TokenKind::Identifier && !stdUsingNames.empty() &&
             !(i > 0 && (toks[i - 1].is(P::Dot) || toks[i - 1].is(P::Arrow) || toks[i - 1].is(P::ColonColon))))
           if (auto used = stdUsingNames.find(std::string(spelling(i))); used != stdUsingNames.end())
@@ -3828,17 +3890,8 @@
           }
           if (name == "chrono" && i + 4 < toks.size() && toks[i + 3].is(P::ColonColon) && toks[i + 4].getKind() == TokenKind::Identifier)
           {
-            // std::chrono's names are the library's time types (Time.kpp, docs/stdlib/time.md).
-            static const std::map<std::string_view, std::string> chronoNames = {
-              {"nanoseconds", "Nanoseconds"}, {"microseconds", "Microseconds"}, {"milliseconds", "Milliseconds"},
-              {"seconds", "Seconds"}, {"minutes", "Minutes"}, {"hours", "Hours"}, {"days", "Days"},
-              {"weeks", "Weeks"}, {"months", "Months"}, {"years", "Years"},
-              {"duration", "Duration"}, {"time_point", "TimePoint"}, {"steady_clock", "SteadyClock"},
-              {"system_clock", "SystemClock"}, {"high_resolution_clock", "HighResolutionClock"}, {"file_clock", "FileClock"},
-              {"hh_mm_ss", "HoursMinutesSeconds"}, {"duration_cast", "durationCast"}, {"time_point_cast", "timePointCast"},
-              {"floor", "floor"}, {"ceil", "ceil"}, {"round", "round"}, {"abs", "abs"}};
-            auto c = chronoNames.find(spelling(i + 4));
-            if (c != chronoNames.end())
+            auto c = chronoNames().find(spelling(i + 4));
+            if (c != chronoNames().end())
             {
               replace(t.offset, endOffset(i + 4) - t.offset, "std::" + c->second);
               counts.add("std::chrono renamed");

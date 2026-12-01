@@ -918,11 +918,16 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
           unsupported(e, "typeid of an unknown type (operand: " + std::string(t->operand ? nodeKindName(t->operand->kind) : "none") + ", " +
                              (staticTy ? types.toString(staticTy, &symbols) : std::string("no type")) + ")");
         namePtr = cStringConstant(types.toString(types.unqualified(staticTy), &symbols));
+        // (a type's name does not tell it from another's of the name: a class's descriptor does, a constant of its own any
+        // other type's, `a::Foo*` beside `b::Foo*`, `a::Mode` beside `b::Mode`; until 2026-12-01 such a type had none and
+        // TypeInfo compared the names, the short ones, equal: classes/typeid_tells_types_of_one_name_apart)
         if (const Ty* cls = types.unqualified(staticTy); isClass(cls) && !declaredOnly(cls))
         {
-          identity = descriptorFor(cls, e); // (a class's name does not tell it from another's of the name)
+          identity = descriptorFor(cls, e);
           useDescriptor(structFor(cls, e));
         }
+        else
+          identity = typeIdentity(cls);
       }
       std::string slot = newObjectSlot(infoTy, e);
       const StructInfo& info = structFor(infoTy, e);
