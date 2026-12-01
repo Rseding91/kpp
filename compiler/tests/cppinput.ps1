@@ -4,7 +4,8 @@
 # forms are the ones code bases beside Factorio's use (Unreal Engine's, 2026-11-20), written here by hand.
 # A case of several files has the others in NAME.files\ (its headers too, a .h converted as well), which convert
 # beside it and run with it. A case's NAME.options holds options of its conversion (`--convert-define UNICODE`: a wide
-# build's Windows names). run_tests.cmd runs it.
+# build's Windows names), a file of cppinput\ given by its name (`--convert-predefines NAME.predefines`). run_tests.cmd
+# runs it.
 param([string]$KppExe = "$PSScriptRoot\..\build\kpp.exe")
 $ErrorActionPreference = 'Stop'
 $work = Join-Path $PSScriptRoot '..\build\tests\cppinput'
@@ -27,6 +28,10 @@ foreach ($case in $cases)
   $options = @()
   $optionsFile = Join-Path $PSScriptRoot "cppinput\$name.options"
   if (Test-Path $optionsFile) { $options = @((Get-Content -Raw $optionsFile).Trim() -split '\s+') }
+  $options = @($options | ForEach-Object {
+    $file = Join-Path "$PSScriptRoot\cppinput" $_
+    if ($_ -notmatch '^-' -and (Test-Path -LiteralPath $file -PathType Leaf)) { $file } else { $_ }
+  })
   $ErrorActionPreference = 'Continue' # (kpp writes its errors to stderr)
   $log = & $KppExe --no-std --quiet --convert $out --ext $extensions @options $in 2>&1 | Out-String
   $ErrorActionPreference = 'Stop'

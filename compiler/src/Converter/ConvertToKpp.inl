@@ -1578,6 +1578,14 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
             fc.objectMacros.emplace(name, o->second);
       if (!in.c)
         fc.valueMacros = visibleValueMacros(ip->second);
+      // C++: a string macro the build defines (buildDefines: a -D flag, OpenTTD's `-DPERSONAL_DIR=".openttd"`, given
+      // in --convert-predefines' file) holds in every file, written out at its uses as a header's string macro is (a
+      // header's definition of the name stands). The implementation's (`__VERSION__ "Clang 19.1.5"`, `__INT64_FMTd__`,
+      // names reserved to it) are the C++ compiler's, which kpp is not: a use of one stays an error.
+      if (!in.c)
+        for (const auto& [name, body] : buildDefines())
+          if (isStringLiterals(body) && !(name.size() > 1 && name[0] == '_' && (name[1] == '_' || isupper((unsigned char)name[1]))))
+            fc.objectMacros.emplace(name, body);
       // The converter's own rewrite of a name stands over a header's definition of it, which may
       // differ by configuration: AlwaysInline.hpp's ALWAYS_INLINE is nothing in DEBUG and
       // __forceinline in Release, [[forceinline]] in both (design.md 12).

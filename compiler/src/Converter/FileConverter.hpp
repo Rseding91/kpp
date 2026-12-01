@@ -905,6 +905,10 @@
 
     void remove(uint32_t offset, uint32_t length) { edits.push_back({offset, length, ""}); }
     void insert(uint32_t offset, const std::string& s) { edits.push_back({offset, 0, s}); }
+    // An insertion before whatever a replacement at offset writes there (a macro's text written out, a rename), where
+    // insert()'s is inside the replacement and dropped: the opening of what wraps an expression, whose first token
+    // may be written otherwise (`s += DIR[0] == '.' ? ...`, `s << (".openttd"[0] == '.' ? ...)`).
+    void insertBefore(uint32_t offset, const std::string& s) { edits.push_back({offset, 0, s, true}); }
     void replace(uint32_t offset, uint32_t length, const std::string& s) { edits.push_back({offset, length, s}); }
 
     // s with __FILE__ and __LINE__ replaced by this file's name and the line of offset.
@@ -1081,8 +1085,10 @@
       removeUnparsedDefinitions();
       // (the printf rewrite's closings after its arguments: after every other edit there)
       edits.insert(edits.end(), backEdits.begin(), backEdits.end());
-      // By offset; at the same offset the longest first, so that a removal cancels the edits inside it.
-      auto byOffset = [](const Edit& a, const Edit& b) { return a.offset != b.offset ? a.offset < b.offset : a.length > b.length; };
+      // By offset; at the same offset the longest first, so that a removal cancels the edits inside it (but an
+      // insertBefore's insertion first, before the replacement there).
+      auto byOffset = [](const Edit& a, const Edit& b)
+      { return a.offset != b.offset ? a.offset < b.offset : a.before != b.before ? a.before : a.length > b.length; };
       std::stable_sort(edits.begin(), edits.end(), byOffset);
       // Local macros, now that their arguments' rewrites are known: each use becomes one replacement,
       // which cancels the edits inside it; the innermost first, as a use inside another's argument
