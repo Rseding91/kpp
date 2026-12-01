@@ -2281,6 +2281,7 @@ auto GlobalScope::Impl::constBindTemplate(FunctionDecl* f, const std::vector<con
     bound.pairs.push_back({f->templateParams[i], t});
     params.push(static_cast<TemplateParamDecl*>(f->templateParams[i])->name, f->templateParams[i]);
   }
+  normalizeValueSubst(f->templateParams, bound, depth + 1); // (`typed<u8, 1>()` of `template<class T, T V>`: V a u8)
   return true;
 }
 
@@ -5951,6 +5952,15 @@ auto GlobalScope::Impl::constFunctionAddress(FunctionDecl* f, const QualifiedNam
         return std::nullopt;
       target.args.push_back({p, a});
     }
+  }
+  {
+    // (`&typed<u8, 1>` of `template<class T, T V>`: V a u8, the instance a call `typed<u8, 1>()` runs)
+    Subst values;
+    for (const auto& [param, arg] : target.args)
+      values.pairs.push_back({param, arg});
+    normalizeValueSubst(f->templateParams, values, depth + 1);
+    for (size_t i = 0; i < target.args.size(); ++i)
+      target.args[i].second = values.pairs[i].type;
   }
   const Ty* ft = constTargetType(target, depth);
   // `auto`, `decltype(auto)`: the result the instance's body deduces, as the code generator types the instance

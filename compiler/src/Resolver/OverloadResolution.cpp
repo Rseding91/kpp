@@ -2039,6 +2039,12 @@ auto GlobalScope::Impl::variableTemplateSource(VariableDecl* v, const NamePart& 
       return nullptr; // `isX<A>` naming fewer arguments than the template has, and no default
     bound.pairs.push_back({p, t});
   }
+  // A value in its parameter's type where that names an earlier parameter (`typed<u8, 1>` of `template<class T, T V>`).
+  normalizeValueSubst(v->templateParams, bound, depth + 1);
+  for (size_t i = 0; i < given.size(); ++i)
+    given[i] = bound.pairs[i].type;
+  if (const Ty* pack = lastParam->isPack ? bound.find(lastParam) : nullptr; pack && pack->kind == TyKind::Pack)
+    packElements.assign(pack->args.begin(), pack->args.end());
   std::vector<const Ty*> args;
   for (const Subst::Pair& q : bound.pairs)
     args.push_back(q.type);

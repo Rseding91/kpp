@@ -390,32 +390,77 @@ auto GlobalScope::Impl::directBaseInstances(const Ty* t, Scope* cls, int depth) 
 
 auto GlobalScope::Impl::normalizeValueArgs(Span<Decl*> params, std::vector<const Ty*>& args, Decl* def, int depth) -> void
 {
-  for (size_t i = 0; i < args.size() && i < params.size(); ++i)
+  // (A pack's elements were left as written until 2026-12-01: `IntSeq<u8, 1>` and `IntSeq<u8, u8(1)>` of `template<class
+  // T, T... I>` were two classes, each with its static members, silently; a function deduced I's elements as ints.)
+  for (size_t i = 0; i < args.size() && !params.empty(); ++i)
   {
-    auto* p = static_cast<TemplateParamDecl*>(params[i]);
+    size_t at = std::min(i, params.size() - 1); // the parameter args[i] is for: the last one's pack past its position
+    auto* p = static_cast<TemplateParamDecl*>(params[at]);
+    if (at < i && !p->isPack)
+      break;
     const Ty* a = args[i];
-    if (p->isType || p->isPack || !p->valueType || !a || a->kind != TyKind::Value || a->decl)
+    if (p->isType || !p->valueType || !a || a->kind != TyKind::Value || a->decl)
       continue; // a function as a constant keeps its own type
+    // The parameters before it by name, as its type may name them alone (`template<class T, Mode Mode>`: Mode the
+    // enumeration, not the parameter itself).
     LocalStack own;
     Subst s;
-    for (size_t k = 0; k < params.size(); ++k)
+    for (size_t k = 0; k < at; ++k)
+    {
       own.push(static_cast<TemplateParamDecl*>(params[k])->name, params[k]);
-    for (size_t k = 0; k < i; ++k)
       s.pairs.push_back({params[k], args[k]});
+    }
     TypeContext vctx{lexicalScopeOf(def), &own, s.pairs.empty() ? nullptr : &s, def->file ? def->file->tokens : nullptr,
                      def->file ? def->file->text : std::string_view()};
-    const Ty* of = types.unqualified(convertType(p->valueType, vctx, depth + 1));
-    if (of && of->isKnown() && !types.isDependent(of) && of != a->inner)
-    {
-      // (a floating one by its value, its bits in the parameter's type: a float's 0.5f for a double parameter is 0.5)
-      bool floatingArg = a->inner && types.unqualified(a->inner)->kind == TyKind::Float;
-      if (of->kind == TyKind::Float)
-        args[i] = types.valueType(of, TypeTable::floatBits(floatingArg ? TypeTable::floatOfBits(a->value, types.unqualified(a->inner)->bits)
-                                                                          : a->inner && a->inner->isUnsigned ? double(uint64_t(a->value)) : double(a->value), of->bits));
-      else if (!floatingArg)
-        args[i] = types.valueType(of, of->kind == TyKind::Bool ? int64_t(a->value != 0) : a->value);
-    }
+    args[i] = valueArgumentAs(a, types.unqualified(convertType(p->valueType, vctx, depth + 1)));
   }
+}
+
+auto GlobalScope::Impl::normalizeValueSubst(Span<Decl*> params, Subst& s, int depth) -> void
+{
+  for (size_t i = 0; i < params.size(); ++i)
+  {
+    auto* p = static_cast<TemplateParamDecl*>(params[i]);
+    if (p->isType || !p->valueType)
+      continue;
+    Subst::Pair* bound = nullptr;
+    for (Subst::Pair& pair : s.pairs)
+      if (pair.param == p)
+        bound = &pair;
+    const Ty* a = bound ? bound->type : nullptr;
+    if (!a || !(a->kind == TyKind::Pack || (a->kind == TyKind::Value && !a->decl)))
+      continue;
+    LocalStack own; // (the parameters before it, as normalizeValueArgs has them)
+    for (size_t k = 0; k < i; ++k)
+      own.push(static_cast<TemplateParamDecl*>(params[k])->name, params[k]);
+    TypeContext vctx{lexicalScopeOf(p), &own, &s, p->file ? p->file->tokens : nullptr, p->file ? p->file->text : std::string_view()};
+    const Ty* of = types.unqualified(convertType(p->valueType, vctx, depth + 1));
+    if (!of || !of->isKnown() || types.isDependent(of) || of->kind == TyKind::Pack)
+      continue;
+    if (a->kind != TyKind::Pack)
+    {
+      bound->type = valueArgumentAs(a, of);
+      continue;
+    }
+    std::vector<const Ty*> elements;
+    for (const Ty* e : a->args)
+      elements.push_back(valueArgumentAs(e, of));
+    bound->type = types.pack(Span<const Ty*>{elements.data(), uint32_t(elements.size())});
+  }
+}
+
+auto GlobalScope::Impl::valueArgumentAs(const Ty* a, const Ty* of) -> const Ty*
+{
+  if (!a || a->kind != TyKind::Value || a->decl || !of || !of->isKnown() || types.isDependent(of) || of == a->inner)
+    return a;
+  // (a floating one by its value, its bits in the parameter's type: a float's 0.5f for a double parameter is 0.5)
+  bool floatingArg = a->inner && types.unqualified(a->inner)->kind == TyKind::Float;
+  if (of->kind == TyKind::Float)
+    return types.valueType(of, TypeTable::floatBits(floatingArg ? TypeTable::floatOfBits(a->value, types.unqualified(a->inner)->bits)
+                                                                 : a->inner && a->inner->isUnsigned ? double(uint64_t(a->value)) : double(a->value), of->bits));
+  if (floatingArg)
+    return a;
+  return types.valueType(of, of->kind == TyKind::Bool ? int64_t(a->value != 0) : a->value);
 }
 
 auto GlobalScope::Impl::derivesFromInstance(const Ty* t, Scope* cls, const Ty* base, int depth) -> bool

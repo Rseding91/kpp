@@ -5580,6 +5580,7 @@ auto GlobalScope::Impl::Walker::bindExplicitArgs(Span<Decl*> templateParams, con
     {
       std::vector<const Ty*> rest(given.begin() + i, given.end());
       s.pairs.push_back({param, types.pack(Span<const Ty*>{rest.data(), uint32_t(rest.size())})});
+      impl.normalizeValueSubst(templateParams, s, 0);
       return named;
     }
     s.pairs.push_back({param, given[i]});
@@ -5590,6 +5591,9 @@ auto GlobalScope::Impl::Walker::bindExplicitArgs(Span<Decl*> templateParams, con
     if (last->isPack && !s.find(last))
       s.pairs.push_back({last, types.pack({})}); // `count<int>()`: nothing left for Args
   }
+  // A value in its parameter's type where that names an earlier parameter (`typed<u8, 1>()` of `template<class T, T V>`:
+  // V a u8, as decltype(V) says; until 2026-12-01 the literal's int, silently).
+  impl.normalizeValueSubst(templateParams, s, 0);
   return named;
 }
 

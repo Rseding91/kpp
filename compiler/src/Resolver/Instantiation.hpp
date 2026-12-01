@@ -98,8 +98,15 @@
   // A constant argument has its parameter's type, read with the arguments before it (`template<
   // class T, T V>`: V's type is the first argument), so that `Constant<bool, true>` and
   // `Constant<bool, isSigned<T>>` with a signed T are one class whichever way the constant was
-  // computed (a literal is typed by the parameter's type unbound, a trait as bool).
+  // computed (a literal is typed by the parameter's type unbound, a trait as bool). The arguments
+  // from a pack's position on are its elements (`IntSeq<u8, 1, 2>` of `template<class T, T... I>`).
   void normalizeValueArgs(Span<Decl*> params, std::vector<const Ty*>& args, Decl* def, int depth);
+  // The same of a function template's or variable template's arguments bound in s, a pack's
+  // elements each: `f<u8, 1>()` of `template<class T, T V>` has V a u8.
+  void normalizeValueSubst(Span<Decl*> params, Subst& s, int depth);
+  // Value a converted to type of, where of is known: a float's value by its bits in of's width, an
+  // integer's as of's (a bool's 0 or 1); a function's address, or an argument of no value, as it is.
+  const Ty* valueArgumentAs(const Ty* a, const Ty* of);
 
   // Whether class type t (scope cls) is, or derives from, the class instance `base` exactly,
   // through any of its bases as their arguments make them.
