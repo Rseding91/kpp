@@ -2387,6 +2387,9 @@ auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) 
           TypeContext c2{ctx.scope, ctx.locals, &qs, ctx.tokens, ctx.text};
           c2.elementPacks = ctx.elementPacks; // (its written arguments are a pattern's own nodes still)
           c2.elementIndex = ctx.elementIndex;
+          // (and an expansion's element's: an expansion in them expands the packs whole, `TProperties::mixin<Typedef<TBaseType,
+          // TTag, TProperties...>, TBaseType>...` of OpenTTD's StrongType::Typedef, whose TProperties are class templates)
+          c2.wholePacks = ctx.wholePacks;
           return typeOfTypeDecl(l.decl, l, n->name.last(), c2, depth);
         }
         // `typename Dialog<T>::ResultMapping::value_type` in Dialog's out-of-line member: the
@@ -2410,6 +2413,7 @@ auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) 
           // pack of bases names element k's base (until 2026-11-07 the whole pack's, Leaf<int, char>).
           c2.elementPacks = ctx.elementPacks;
           c2.elementIndex = ctx.elementIndex;
+          c2.wholePacks = ctx.wholePacks;
           return typeOfTypeDecl(l.decl, l, n->name.last(), c2, depth);
         }
       }
@@ -2615,19 +2619,36 @@ auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) 
       Type* pattern = static_cast<PackType*>(t)->pattern;
       TypeContext whole = ctx;
       whole.elementPacks = nullptr; // (an expansion in an expansion's pattern: its packs whole, `g<Ts...>()`)
+      // Inside a pattern converted for one element of another expansion (ctx.wholePacks binds the packs whole, ctx.subst
+      // to that element): this expansion expands the packs it names whole, as C++ expands a pack by the innermost
+      // expansion naming it ([temp.variadic] 5), as the interpreter's expansions do. Until 2026-12-01 they were the
+      // element, so `struct Holder : Mixin<List<Ts...>, Ts>...` derived from Mixin<List<i32>, i32> and Mixin<List<f64>,
+      // f64> where C++'s Holder<i32, f64> derives from Mixin<List<i32, f64>, i32> and Mixin<List<i32, f64>, f64>: a
+      // static member reading `Self::count` through it gave 1 for 2, silently, and OpenTTD's StrongType::Typedef, whose
+      // mixins take the class itself, `TProperties::mixin<Typedef<TBaseType, TTag, TProperties...>, TBaseType>...`,
+      // compared another class (spec templates/nested_expansion_in_a_pack_of_bases).
+      Subst wholeSubst;
+      if (ctx.subst && ctx.wholePacks && ctx.wholePacks != ctx.subst)
+      {
+        wholeSubst = *ctx.subst;
+        for (Subst::Pair& q : wholeSubst.pairs)
+          if (const Ty* w = ctx.wholePacks->find(q.param); w && w->kind == TyKind::Pack && q.type && q.type->kind != TyKind::Pack)
+            q.type = w;
+        whole.subst = &wholeSubst;
+      }
       std::vector<Decl*> packs;
-      if (ctx.subst && !isBarePack(pattern))
-        packsNamedIn(pattern, *ctx.subst, packs, 0, ctx.locals);
+      if (whole.subst && !isBarePack(pattern))
+        packsNamedIn(pattern, *whole.subst, packs, 0, ctx.locals);
       if (packs.empty())
         return convertType(pattern, whole, depth + 1);
-      size_t n = ctx.subst->find(packs[0])->args.size();
+      size_t n = whole.subst->find(packs[0])->args.size();
       for (Decl* pack : packs)
-        if (ctx.subst->find(pack)->args.size() != n)
+        if (whole.subst->find(pack)->args.size() != n)
           return types.unknown(); // packs of different lengths in one expansion
       std::vector<const Ty*> elements;
       for (size_t i = 0; i < n; ++i)
       {
-        Subst element = *ctx.subst;
+        Subst element = *whole.subst;
         for (Subst::Pair& pair : element.pairs)
           if (std::find(packs.begin(), packs.end(), pair.param) != packs.end())
             pair.type = pair.type->args[i];
