@@ -1069,6 +1069,7 @@
           // (A printf-style call's 64-bit arguments: widenFormatArguments, by the format; its
           // 64-bit arguments read as 32 bits, by the declarations:)
           stdToString(call);
+          pathNativeAsString(call);
           if (!rewritePrintfCall(call))
             narrowFormatArguments(call);
           rewriteFmtCall(call, owner);

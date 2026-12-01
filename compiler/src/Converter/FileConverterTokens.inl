@@ -2374,6 +2374,50 @@
         }
       todo(toks[first].offset, "std::to_string without the std:: rename's edit");
     }
+    // A path's native() given to a parameter of a narrow string (std::string_view, std::string) is its string(): C++'s
+    // path off Windows is narrow, its native() the string string() gives, where kpp's path is wide on every target, its
+    // native() a WString (docs/stdlib-conformance.md). OpenTTD's `FS2OTTD(dir_entry.path().filename().native())`, its
+    // FS2OTTD taking a std::string_view off Windows (14 calls); on Windows FS2OTTD takes a std::wstring_view, and the
+    // call stays. A member the program declares is no path's (`handle.native()`), nor one given to any other parameter.
+    void pathNativeAsString(CallExpr* call)
+    {
+      if (in.c || call->callee->kind != NodeKind::NameExpr)
+        return;
+      Decl* f = static_cast<NameExpr*>(call->callee)->resolved;
+      if (!f || f->kind != NodeKind::FunctionDecl)
+        return;
+      auto* function = static_cast<FunctionDecl*>(f);
+      auto narrowString = [&](const Type* t)
+      {
+        while (t && (t->kind == NodeKind::ConstType || t->kind == NodeKind::LRefType))
+          t = t->kind == NodeKind::ConstType ? static_cast<const ConstType*>(t)->inner : static_cast<const LRefType*>(t)->referenced;
+        if (!t || t->kind != NodeKind::NamedType)
+          return false;
+        const QualifiedName& n = static_cast<const NamedType*>(t)->name;
+        return n.parts.size() == 2 && !n.parts[0].hasTemplateArgs && !n.parts[1].hasTemplateArgs && n.parts[0].symbol != UINT32_MAX &&
+               n.parts[1].symbol != UINT32_MAX && symbols.name(n.parts[0].symbol) == "std" &&
+               (symbols.name(n.parts[1].symbol) == "string_view" || symbols.name(n.parts[1].symbol) == "string");
+      };
+      for (size_t i = 0; i < call->args.size() && i < function->params.size(); ++i)
+      {
+        Expr* a = call->args[i];
+        if (!a || a->kind != NodeKind::CallExpr || !static_cast<CallExpr*>(a)->args.empty() || !static_cast<CallExpr*>(a)->callee ||
+            static_cast<CallExpr*>(a)->callee->kind != NodeKind::MemberExpr)
+          continue;
+        auto* m = static_cast<MemberExpr*>(static_cast<CallExpr*>(a)->callee);
+        const QualifiedName& member = m->member;
+        if ((m->resolved && !(m->resolved->file && m->resolved->file->isLibrary)) || member.parts.size() != 1 || member.parts[0].hasTemplateArgs ||
+            member.parts[0].special != 0 || member.parts[0].symbol == UINT32_MAX || symbols.name(member.parts[0].symbol) != "native")
+          continue;
+        if (function->params[i]->kind != NodeKind::ParamDecl || !narrowString(static_cast<ParamDecl*>(function->params[i])->type))
+          continue;
+        uint32_t name = m->token + 1; // (a member's token is its `.` or `->`)
+        if (name >= toks.size() || spelling(name) != "native")
+          continue;
+        replace(toks[name].offset, toks[name].length, "string");
+        counts.add("a path's native() given to a narrow string parameter written string() (kpp's path is wide on every target)");
+      }
+    }
     bool rewritePrintfCall(CallExpr* call)
     {
       if (call->args.empty())
