@@ -1442,7 +1442,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
         }
         else
           continue;
-        if (ext == ".h" || ext == ".hpp" || ext == ".hh")
+        if ((ext == ".h" || ext == ".hpp" || ext == ".hh") && !kppNumberSelfAlias(d, symbols))
           declared[name].push_back({k, writtenType(type, symbols)});
       }
     }

@@ -357,10 +357,13 @@ Container::value_type first(const Container& container) { return container[0]; }
 - **kpp:** built-in names, each one of C++'s types under another name (`i32` is `int`, `i64` is
   `long long`), so overloads and layouts are C++'s. `usize` is `u64`. `int`, `long`, `size_t` and the
   like keep C++'s meanings for C interop and are deprecated elsewhere: `--c-type-warnings` warns at
-  each, off by default so far.
+  each, off by default so far. Like C++'s `int`, the names are built in: only a data member, a member
+  function or an enumerator may take one (`typedef uint8_t u8;` or a local `i16` is an error, which the
+  converter drops or renames), and a bare name of one is kpp's type in every file.
 - **Why:** kovarex: "I always didn't like that they were so ambigous."
 - **See:** [design 13][d13]; specs `language/kpp_number_names_are_types_to_the_parser`,
-  `language/c_type_names_outside_extern_c_warn`, `language/integer_types_are_distinct`.
+  `language/c_type_names_outside_extern_c_warn`, `language/integer_types_are_distinct`,
+  `language/kpp_number_name_declared_is_error`, `language/kpp_number_name_as_a_member_or_enumerator`.
 
 ### A character literal holds at most four characters (built)
 

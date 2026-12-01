@@ -12974,6 +12974,7 @@ auto GlobalScope::Impl::Walker::checkTypeNamesNoVariable(Node* base, uint32_t to
 auto GlobalScope::Impl::Walker::walkParam(ParamDecl* p) -> void
 {
   checkNotThis(p->name, p->token);
+  checkNotNumberName(p->name, p->token, nullptr);
   ++declaredTypes;
   walkType(p->type);
   --declaredTypes;
@@ -13154,6 +13155,22 @@ auto GlobalScope::Impl::Walker::checkNotThis(uint32_t symbol, uint32_t token) ->
     impl.reportCheckerError(file, token, "`super` is built in: it names the first base of the class it is in, and nothing may declare it (design.md 23f)");
 }
 
+// kpp's number types are built in as C++'s int is (design.md 13): no lookup from kpp code finds a declaration of one's name
+// (lookupUnqualified), which until 2026-12-01 replaced the type in every file (a program's `typedef i64 i32;`). So nothing
+// a bare name finds takes one: a type, a variable or function of a namespace, a local, a parameter, a template parameter.
+// A class's (or enum's) data member or member function, which `this.`, an object or the class names (a bit-field `unsigned
+// u32 : 32`), may: member is the declaration when it is a variable or function, null for the others. So may an enumerator.
+auto GlobalScope::Impl::Walker::checkNotNumberName(uint32_t symbol, uint32_t token, const Decl* member) -> void
+{
+  if (!file || file->isImported || probing || activeSubst || !impl.isKppNumberName(symbol))
+    return;
+  if (member && member->parent && (member->parent->kind == NodeKind::ClassDecl || member->parent->kind == NodeKind::EnumDecl))
+    return;
+  impl.reportCheckerError(file, token, "`" + std::string(symbols.name(symbol)) +
+                                           "` is built in: it names a kpp number type, and only a data member, a member function or an "
+                                           "enumerator may take its name (design.md 13)");
+}
+
 auto GlobalScope::Impl::Walker::checkSpecializationNames(Decl* d, const QualifiedName& name) -> void
 {
   // (a variable's partial specialization is one by the arguments its name has: `template<class T> bool hasBig<T, ...>`)
@@ -13199,34 +13216,53 @@ auto GlobalScope::Impl::Walker::walkDecl(Decl* d) -> void
   if (!d)
     return;
   walkWhenCondition(d);
-  switch (d->kind) // (nothing in kpp code is named `This` or `super`: design.md 23c, 23f)
+  switch (d->kind) // (nothing in kpp code is named `This` or `super`, nor a number type but a member: design.md 23c, 23f, 13)
   {
     case NodeKind::ClassDecl: // (a class specialization's arguments: walkClass's inSpecializationPattern)
       if (const QualifiedName& n = static_cast<ClassDecl*>(d)->name; !n.empty())
+      {
         checkNotThis(n.last().symbol, d->token);
+        checkNotNumberName(n.last().symbol, d->token, nullptr);
+      }
       break;
     case NodeKind::EnumDecl:
       if (const QualifiedName& n = static_cast<EnumDecl*>(d)->name; !n.empty())
+      {
         checkNotThis(n.last().symbol, d->token);
+        checkNotNumberName(n.last().symbol, d->token, nullptr);
+      }
       break;
     case NodeKind::FunctionDecl:
       if (const QualifiedName& n = static_cast<FunctionDecl*>(d)->name; !n.empty() && !n.last().special)
+      {
         checkNotThis(n.last().symbol, d->token);
+        if (n.parts.size() == 1) // (one defined outside its class or namespace had its declaration's)
+          checkNotNumberName(n.last().symbol, d->token, d);
+      }
       break;
     case NodeKind::VariableDecl:
       if (const QualifiedName& n = static_cast<VariableDecl*>(d)->name; !n.empty())
       {
         checkNotThis(n.last().symbol, d->token);
+        if (n.parts.size() == 1)
+          checkNotNumberName(n.last().symbol, d->token, (d->flags & DF_Typedef) ? nullptr : d);
         checkSpecializationNames(d, n);
       }
       break;
     case NodeKind::UsingAliasDecl:
       if (!(d->flags & DF_Implicit)) // (not the parser's own `using super = FirstBase;`)
-        if (uint32_t name = static_cast<UsingAliasDecl*>(d)->name; name == impl.symSuper)
+      {
+        uint32_t name = static_cast<UsingAliasDecl*>(d)->name;
+        if (name == impl.symSuper)
           checkNotThis(name, d->token);
+        checkNotNumberName(name, d->token, nullptr);
+      }
       break;
     default: break;
   }
+  for (Decl* p : d->templateParams)
+    if (p && p->kind == NodeKind::TemplateParamDecl)
+      checkNotNumberName(static_cast<TemplateParamDecl*>(p)->name, p->token, nullptr);
   // While the files are resolved, a template function's own walk (the generic one, outside any
   // other unit) is a task for whichever worker is free: one file of heavy templates
   // (ValueToWidget.kpp: 18 template functions of 50 to 100 ms each, 1.26 s of the game's 1.31 s

@@ -119,6 +119,13 @@
           counts.add("replaced by the override file");
           continue;
         }
+        if (kppNumberSelfAlias(d, symbols))
+        {
+          // `typedef uint8_t u8;` (Monocypher's): kpp's u8 is built in, and nothing may declare it (design.md 13)
+          removeDecl(d);
+          counts.add("aliases of a kpp number type by its own name removed (`typedef uint8_t u8;`)");
+          continue;
+        }
         if ((d->flags & DF_Friend) && (d->kind == NodeKind::ClassDecl || d->kind == NodeKind::FunctionDecl))
         {
           // kpp keeps friend (design.md "struct and class", kovarex 2026-11-01): a friend class or

@@ -3018,6 +3018,18 @@
           counts.add("C++ names `This` renamed (kpp's keyword)");
           continue;
         }
+        if (t.getKind() == TokenKind::Identifier && kppNumberName(spelling(i)) &&
+            !(i > 0 && (toks[i - 1].is(P::Dot) || toks[i - 1].is(P::Arrow) || toks[i - 1].is(P::ColonColon))))
+          if (auto l = localNames.find(std::string(spelling(i))); l != localNames.end())
+            if (std::any_of(l->second.begin(), l->second.end(), [&](auto range) { return range.first <= t.offset && t.offset < range.second; }))
+            {
+              // A local or parameter named as one of kpp's number types (Monocypher's `size_t i16 = 0;`), which are built in:
+              // only a data member, member function or enumerator may take one's name (design.md 13). Renamed, where it is in
+              // scope (to its function's end).
+              replace(t.offset, t.length, std::string(spelling(i)) + "_");
+              counts.add("locals and parameters named as a kpp number type renamed (`i16` is i16_)");
+              continue;
+            }
         if (in.c && t.getKind() == TokenKind::Identifier && lookupKeyword(spelling(i)) != UINT32_MAX)
         {
           // A C name that is a C++ keyword (trio's `class`, curl's `new`): kpp has the keyword.

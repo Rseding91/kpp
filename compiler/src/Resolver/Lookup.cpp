@@ -737,6 +737,14 @@ auto GlobalScope::Impl::lookupUnqualified(uint32_t symbol, Scope* context, const
       }
     return out;
   }
+  // kpp's number names (design.md 13) are its types in kpp code, whatever declares the name: only a data member, member
+  // function or enumerator may there, which no bare name finds (Walker::checkNotNumberName), and no declaration replaces
+  // the type (until 2026-12-01 a program's `typedef i64 i32;` made i32 eight bytes in every file, the library's too, and
+  // `struct f32` was f32; a member u32 was a bare u32 in its class). Imported C keeps its
+  // own (a header's `typedef uint8_t u8;`, kpp's u8 when the two agree: design.md, the imported typedefs), and so does
+  // the C++ the converter reads (Monocypher's `size_t i16 = 0;`, which it renames).
+  if (isKppNumberName(symbol) && !converting && !(lookupFile && lookupFile->isImported))
+    return out;
   // (qualifierOnly) A using-declaration of a scope's name stands for what it names ([namespace.udecl] 1): `using
   // Low::Priority;`, then `Priority::Normal` is Low::Priority's, through a using-declaration of that one's name too. Its
   // target is looked up once, where the using-declaration is, so only one that is the same in every instance: a

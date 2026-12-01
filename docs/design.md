@@ -2339,6 +2339,24 @@ kovarex, 2026-11-01:
   another name (`u32` is `unsigned int`, `i64` is `long long`, `u8` is `unsigned char`, `f64` is
   `double`), so C interop, layouts and overloads are C++'s: a converted `f(int)` beside
   `f(int32_t)` is one function.
+- **The names are built in, as C++'s `int` is (2026-12-01).** What a bare name finds may not take one of
+  them, `usize` included: a typedef, an alias, a class or enum, a class's own type, a function or variable of
+  a namespace, a parameter, a template parameter or a local of that name is "`i32` is built in: it names a
+  kpp number type, and only a data member, a member function or an enumerator may take its name (design.md
+  13)". Those three may, as `this.`, an object, the class or the enum names them (`p.u32`, `Format::u8`; a
+  bit-field `unsigned u32 : 32`, as C++'s tests write one). A lookup from kpp code finds no declaration of
+  one, so a bare name of one is kpp's type in every file, beside such a member or declaration too (`sizeof(u32)`
+  in a class with a member u32 is 4), and the library's code is not reported for one. Before, the names were
+  the resolver's fallback where a lookup found nothing: a program's `typedef i64 i32;` made i32 eight bytes in
+  every file, the library's too (an error only where the library's overloads of i32 and i64 became two of one
+  function, and in none without the library), `struct f32` replaced f32 and a namespace's `using u8 = u16;`
+  its u8, silently; a member u32 made a bare u32 in its class the member. Imported C keeps its own typedefs (a
+  header's `typedef uint8_t u8;`, kpp's u8 where the two agree: the imported typedefs, below), and so does
+  the C++ the converter reads. The converter drops a C or C++ alias of a number name for that same type
+  (`typedef uint8_t u8;`, `typedef int32_t i32;`: Monocypher's in OpenTTD, found 2026-12-01, whose `typedef i32
+  i32;` gave 4,509 errors of the library's code), keeps one for another type (an error), and renames a local
+  or parameter of such a name (`size_t i16` is `usize i16_`). Specs language/kpp_number_name_declared_is_error
+  and language/kpp_number_name_as_a_member_or_enumerator, cppinput kpp_number_alias_of_its_own_type.
 - **C's names are for C interop.** These are `int`, `unsigned`, `short`, `long`, `long long`,
   `signed char` and `unsigned char` as numbers, and `int8_t` ... `uint64_t`, `size_t`,
   `ptrdiff_t`, `intptr_t` and `uintptr_t`. They are kept, with C++'s meanings, for the imported C
