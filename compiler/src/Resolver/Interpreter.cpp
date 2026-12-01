@@ -2890,7 +2890,8 @@ auto GlobalScope::Impl::constMemberCall(CallExpr* c, const TypeContext& ctx, int
                    : pointee && pointee->kind == TyKind::Class && !types.isDependent(pointee) && !mentionsUnknown(pointee) ? pointee : nullptr;
   Scope* s = object ? classScopeOf(object) : nullptr;
   Lookup l;
-  if (!s || (!qualified && !lookupMember(s, m->member.parts[0].symbol, l, depth + 1)))
+  // (`a.operator<(b)`: an operator by its symbol, functionSymbol's; until 2026-12-01 by the part's, none, "cannot evaluate yet")
+  if (!s || (!qualified && !lookupMember(s, functionSymbol(m->member), l, depth + 1)))
     return std::nullopt;
   if (!qualified && l.decl && l.decl->kind == NodeKind::VariableDecl && !(l.decl->flags & (DF_Static | DF_Typedef)))
     return through ? std::nullopt : constCallObject(m, c, ctx, depth, l.decl); // `this->hasher(key)`: a member object's operator()
@@ -3701,14 +3702,15 @@ auto GlobalScope::Impl::constBinaryValues(P op, const ConstValue& l, const Const
   // The operator function the checker recorded on the node (design.md 24), for the node's own
   // operator on its own operands: the one rule for which function `a op b` calls, which ranks a
   // class's member and the free ones together (C++'s [over.match.oper]; this interpreter's own
-  // lookup below, for a rewritten or unrecorded operator, ranks them alike). Not a template's (the
-  // arguments it was deduced with are not recorded) nor a friend of a class template's instance
-  // (its class's arguments neither).
+  // lookup below, for a rewritten or unrecorded operator, ranks them alike). Not a free template's (the
+  // arguments it was deduced with are not recorded: bindFree deduces them again for the one looked up), a member
+  // template's only with its own arguments deduced again from the operand (direct's binding), nor a friend of a
+  // class template's instance (its class's arguments neither).
   auto recorded = [&](P o, const ConstOperand* ao, const ConstOperand* bo) -> FunctionDecl* {
     if (!node || o != op || ao != lo || bo != ro || node->call != OperatorCall::Function || !node->callee || verifyInterpreterDecisions())
       return nullptr;
     FunctionDecl* f = node->callee;
-    if (!f->templateParams.empty())
+    if (!f->templateParams.empty() && !node->calleeMember)
       return nullptr;
     if (node->calleeMember)
       return f->parent && f->parent->kind == NodeKind::ClassDecl && f->parent->ownScope ? f : nullptr;
@@ -3748,7 +3750,12 @@ auto GlobalScope::Impl::constBinaryValues(P op, const ConstValue& l, const Const
       FunctionDecl* f = chosen;
       if (f)
         subst = memberSubst(types.unqualified(types.stripRef(a.type)), f->parent->ownScope, depth + 1);
-      else if ((f = constClassOperator(a.type, o, {constOperandType(b, bo)}, subst, depth)) && !memberOperatorExact(f, subst, constOperandType(b, bo), 2))
+      // (a member operator template where the class has no function of the operator: `!(a == b)` for `a != b`, which the
+      // checker records no function of, over `template<class U> bool operator==(const U&) const`; its own arguments bound
+      // below)
+      else if (((f = constClassOperator(a.type, o, {constOperandType(b, bo)}, subst, depth)) ||
+                (f = constClassOperator(a.type, o, {constOperandType(b, bo)}, subst, depth, true))) &&
+               !memberOperatorExact(f, subst, constOperandType(b, bo), 2))
       {
         // The member and the free operators ranked together, as the checker ranks them
         // (freeOperatorBeatsMember): a free one taking the operands strictly better is called.
@@ -3775,6 +3782,24 @@ auto GlobalScope::Impl::constBinaryValues(P op, const ConstValue& l, const Const
             return same ? std::optional<ConstValue>(boolean(o == P::EqEq ? *same : !*same)) : std::optional<ConstValue>();
           }
           return std::optional<ConstValue>(); // a defaulted <=> as a value (a strong_ordering): not here
+        }
+        if (!f->templateParams.empty())
+        {
+          // A member operator template's own parameters, as the other operand's expression deduces them (`d1 < d2` of
+          // Duration's `template<class Rep2, class Period2> bool operator<(const Duration<Rep2, Period2>&) const`),
+          // bound as the rewritten relation's below binds them: until 2026-12-01 its body was run with them unbound,
+          // "cannot evaluate yet". Without the operands' expressions (an evaluation's own comparison) it is not run.
+          if (!node || !ao || !bo || !((ao == lo && bo == ro) || (ao == ro && bo == lo)))
+            return std::optional<ConstValue>();
+          CallExpr call{};
+          call.kind = NodeKind::CallExpr;
+          call.token = node->token;
+          Expr* operand = bo == ro ? node->rhs : node->lhs;
+          call.args = Span<Expr*>{&operand, 1};
+          LocalStack own;
+          std::vector<uint8_t> categories{bo->category};
+          if (!constBindTemplate(f, {}, &call, {b}, ctx, depth, subst, own, &categories))
+            return std::optional<ConstValue>();
         }
         std::optional<ConstValue> self = a;
         if (ao && bo)
