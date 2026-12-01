@@ -2481,7 +2481,7 @@ auto GlobalScope::Impl::Walker::checkMemberBody(Walker& sub, FunctionDecl* f, co
 
 auto GlobalScope::Impl::Walker::instantiateClass(const Ty* classTy, bool allMembers) -> void
 {
-  if (instantiationDepth > 16 || !argsConcrete(types, classTy) || !classTy->decl || !classTy->decl->ownScope)
+  if (instantiationDepth > maxInstantiationDepth || !argsConcrete(types, classTy) || !classTy->decl || !classTy->decl->ownScope)
     return;
   for (const Ty* a : classTy->args)
     if (impl.holdsText(a) && current && classTy->decl->kind == NodeKind::ClassDecl && !static_cast<ClassDecl*>(classTy->decl)->name.empty())
@@ -2553,7 +2553,7 @@ auto GlobalScope::Impl::Walker::checkClassMembers(Walker& sub, const Ty* classTy
 
 auto GlobalScope::Impl::Walker::demandMember(FunctionDecl* f, const Subst* classSubst) -> void
 {
-  if (!f || !classSubst || classSubst->empty() || probing || !f->templateParams.empty() || instantiationDepth > 16)
+  if (!f || !classSubst || classSubst->empty() || probing || !f->templateParams.empty() || instantiationDepth > maxInstantiationDepth)
     return;
   Decl* cls = f->parent && f->parent->kind == NodeKind::ClassDecl ? f->parent : impl.owningClassOf(f);
   if (!cls || cls->kind != NodeKind::ClassDecl || !cls->isTemplate || cls->templateParams.empty() || !cls->ownScope)
@@ -2627,7 +2627,7 @@ auto GlobalScope::Impl::Walker::instantiateFunction(FunctionDecl* f, const Subst
   if (!f->body)
     if (Decl* d = impl.outer->definitionOf(f); d && d->kind == NodeKind::FunctionDecl)
       def = static_cast<FunctionDecl*>(d);
-  if (!def->body || instantiationDepth > 16)
+  if (!def->body || instantiationDepth > maxInstantiationDepth)
     return nullptr;
   if (classSubst)
     for (const Subst::Pair& pair : classSubst->pairs)
@@ -10161,7 +10161,7 @@ auto GlobalScope::Impl::Walker::genericLambdaCall(const Ty* t, CallExpr* c, cons
   c->templateArgCount = uint8_t(own.pairs.size()); // the count last: other threads type the same call
   // The instantiation's own copy of the body, typed once (null while the lambda calls itself
   // through a capture).
-  const Ty* callTy = instantiationDepth > 16 ? nullptr : impl.checkLambdaInstance(t, own, nullptr, &stats);
+  const Ty* callTy = instantiationDepth > maxInstantiationDepth ? nullptr : impl.checkLambdaInstance(t, own, nullptr, &stats);
   return callTy && callTy->kind == TyKind::Function ? callTy->inner : unknown(Why::AutoReturn);
 }
 

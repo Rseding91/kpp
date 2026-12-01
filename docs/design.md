@@ -250,7 +250,9 @@ builds win less unless machine code is cached per function.
   the names grow (the first case, from a wrong deduction, ran for over ten minutes). C++ allows
   1024 nested instantiations, but counts fewer of them (a function body's calls are instantiated
   later, not nested); kpp counts every link of the chain, and the whole Factorio source needs 12.
-  Templates as computation are dropped (above), so deep recursion is not expected.
+  Templates as computation are dropped (above), so deep recursion is not expected. The checker's
+  instantiations nest as deep (Walker::maxInstantiationDepth; 16 until 2026-12-01, which left element
+  15 and on of a Tuple without a type, `std::get<I>` being a chain of I + 2 instances).
 
 ### 4. Our own standard library
 - No C++ std. A smaller, saner library written in kpp: one UTF-8 `String` with small-string

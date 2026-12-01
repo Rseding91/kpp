@@ -15,6 +15,13 @@
     const Ty* thisType = nullptr;
     const Subst* activeSubst = nullptr; // Set while checking a template body for an instantiation.
     int instantiationDepth = 0;
+    // A function or member body instantiated through a chain of more than this many instantiations, each asked for by
+    // the previous one's body, is not checked, and its call has no type (design.md 3, "Instantiation depth"; codegen's
+    // Emitter::maxInstantiationDepth, the same 64, reports such a chain). Until 2026-12-01 16, below codegen's: element 15
+    // of a Tuple, `std::get<15>(t)`, is a chain of 17 get instances (each `Rest::get<I - 1>()`), so OpenTTD's
+    // `PostFromNet(..., std::get<Tcb>(_callback_tuple), ...)` had no type for Tcb 15 and up of its 28 callbacks, and
+    // codegen refused it, "a call to CommandHelper::PostFromNet whose template arguments could not be deduced".
+    static constexpr int maxInstantiationDepth = 64;
     const ParsedFile* file = nullptr; // The file the tokens belong to (for --why sites).
     const ParsedFile* probedFile = nullptr; // A requires-expression's probe, which has no file: the code's, for required `this.`'s error.
     Expr* current = nullptr;          // The expression being typed (for --why sites).
