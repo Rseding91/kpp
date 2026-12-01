@@ -170,6 +170,10 @@ IndexSequence (an error), and `IndexSequence<...>::size()` is an i32 (2026-12-01
 `<charconv>` has fromChars of an integer alone (std::from_chars, string.md; 2026-12-01): from_chars of a floating
 value, to_chars and chars_format are not in the library (a converted call to them is undeclared).
 
+Any (std::any, any.md; 2026-12-01) has no constructor of `in_place_type<T>` and no emplace or makeAny of an
+initializer list: `makeAny<T>(args...)` and `emplace<T>(args...)` make the value in place (a converted
+`std::any(std::in_place_type<T>, ...)` is an error, "'std::in_place_type' is not declared").
+
 Not in the library by decision: `<regex>`. Its one user is cxxopts, whose five fixed patterns are
 hand-written matchers in the conversion's overrides (docs/path-to-factorio.md, "cxxopts"); a
 library Regex comes with a second user.

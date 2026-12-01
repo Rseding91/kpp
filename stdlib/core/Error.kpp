@@ -13,6 +13,7 @@ class BadCast : public Exception
 {
 public:
   BadCast() : Exception(String("bad dynamic_cast")) {}
+  BadCast(const String& message) : Exception(message) {} // (a derived one's: BadAnyCast)
 };
 
 class BadTypeid : public Exception
