@@ -14675,8 +14675,18 @@ auto GlobalScope::Impl::Walker::walkDecl(Decl* d) -> void
       {
         // From the type this walk gave the initializer, not the one on its (shared) node.
         Expr* initExpr = v->init; // (whose value category an `auto&&` takes)
+        // `auto& r(x);`, `const auto& c(x);`, `auto&& f(x);`, `decltype(auto) d(x);`: the parser's `T x(args)` deduces from
+        // its one argument ([dcl.type.auto.deduct] 2.2: E is the expression in the parentheses). Until 2026-12-02 only
+        // `auto x(e)` deduced, its initializer typed as the cast `auto(e)`; the others were codegen's local of unknown type.
+        if (!v->bracedInit && v->init && v->init->kind == NodeKind::FunctionalCastExpr && !static_cast<FunctionalCastExpr*>(v->init)->braced &&
+            static_cast<FunctionalCastExpr*>(v->init)->type == v->type && static_cast<FunctionalCastExpr*>(v->init)->args.size() == 1)
+          if (Expr* only = static_cast<FunctionalCastExpr*>(v->init)->args[0]; only && only->ty)
+          {
+            initTy = only->ty;
+            initExpr = only;
+          }
         if (declared == types.decltypeAutoType())
-          initTy = decltypeOf(v->init, initTy); // `decltype(auto) r = (x);` is a reference
+          initTy = decltypeOf(initExpr, initTy); // `decltype(auto) r = (x);` is a reference
         if (v->bracedInit && v->init && v->init->kind == NodeKind::BraceInitExpr && static_cast<BraceInitExpr*>(v->init)->args.size() == 1)
           if (Expr* only = static_cast<BraceInitExpr*>(v->init)->args[0]; only && only->ty)
           {

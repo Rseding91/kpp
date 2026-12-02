@@ -2294,6 +2294,7 @@ auto GlobalScope::Impl::lookupWritten(const QualifiedName& name, Scope* context,
     if (last)
       return step;
     const Ty* stepTy = nullptr; // the class step names, when its arguments are known
+    const Ty* memberAliasTy = nullptr; // the type a member alias of currentTy stands for, under currentTy's arguments
     if (part.hasTemplateArgs && step.decl && step.decl->kind == NodeKind::ClassDecl)
     {
       // `Limits<int>::max`: the specialisation for these arguments, when there is one.
@@ -2376,14 +2377,23 @@ auto GlobalScope::Impl::lookupWritten(const QualifiedName& name, Scope* context,
     }
     else if (step.scope && step.scope->kind == ScopeKind::Class && step.scope->owner && effectiveParams(step.scope->owner).empty())
       stepTy = types.classType(step.scope->owner, {});
-    else if (subst && !part.hasTemplateArgs && step.scope && step.scope->kind == ScopeKind::Class && step.scope->owner &&
+    else if ((subst || currentTy) && !part.hasTemplateArgs && step.scope && step.scope->kind == ScopeKind::Class && step.scope->owner &&
              step.decl == step.scope->owner && step.decl->kind == NodeKind::ClassDecl)
     {
+      // `Outer<false>::Picked::which`, Picked a class of Outer<C>'s with no parameters of its own: the Picked of that instance,
+      // so that its bases are the ones Outer<false>'s arguments pick. Until 2026-12-02 no class, and a member found in a base
+      // was the static lookup's: the primary's, where the base is a member template of a class with a specialization
+      // (`struct Picked : SelectIfImpl<C>::template Apply<T1, T2> {};`), silently.
+      if (currentTy && currentTy->kind == TyKind::Class && step.foundIn != step.scope)
+        if (const Ty* t = memberTypeOf(currentTy, part.symbol, depth + 1);
+            t && t->kind == TyKind::Class && !types.isDependent(t) && classScopeOf(t) == step.scope)
+          stepTy = t;
       // `typename G::type` in a member of G<N>, instantiated: the injected class name is the
       // instance whose body this is, G<0>, so that its bases are the ones its arguments pick.
-      if (const Ty* self = selfType(step.decl))
-        if (const Ty* sub = types.unqualified(substitute(self, *subst, depth + 1)); sub && sub->kind == TyKind::Class && !types.isDependent(sub))
-          stepTy = sub;
+      if (!stepTy && subst)
+        if (const Ty* self = selfType(step.decl))
+          if (const Ty* sub = types.unqualified(substitute(self, *subst, depth + 1)); sub && sub->kind == TyKind::Class && !types.isDependent(sub))
+            stepTy = sub;
     }
     else if (step.scope && plainAliasType(step.decl))
     {
@@ -2392,7 +2402,16 @@ auto GlobalScope::Impl::lookupWritten(const QualifiedName& name, Scope* context,
       // that a member alias of ScrollBar after it has HorizontalPolicy for Policy.
       Decl* alias = step.decl;
       bool local = step.found == Found::Local;
-      const Ty* at = convertType(plainAliasType(alias), TypeContext{local ? context : lexicalScopeOf(alias), local ? locals : nullptr, subst}, depth + 1);
+      // A member alias of a class whose arguments are known, `AliasBase<false>::Impl` with `using Impl = SelectIfImpl<C>;`:
+      // under them, not under the arguments of the code naming it, where AliasBase's C is no parameter (until 2026-12-02 so,
+      // and the rest of the name was looked up in the primary's scope, silently, where SelectIfImpl<false> is a specialization).
+      const Ty* at = nullptr;
+      if (currentTy && currentTy->kind == TyKind::Class && step.foundIn && step.foundIn->kind == ScopeKind::Class)
+        if (Subst ms = memberSubst(currentTy, step.foundIn, depth); !ms.empty())
+          if (const Ty* member = declaredTypeOf(alias, &ms, depth + 1); member && member->isKnown() && !types.isDependent(member))
+            at = memberAliasTy = types.unqualified(member);
+      if (!at)
+        at = convertType(plainAliasType(alias), TypeContext{local ? context : lexicalScopeOf(alias), local ? locals : nullptr, subst}, depth + 1);
       if (at && at->kind == TyKind::Class && at->decl && !at->args.empty() && !(at->decl->attributes & ATTR_Draft) && !types.isDependent(at) &&
           classScopeOf(at) == step.scope)
         stepTy = at;
@@ -2409,6 +2428,12 @@ auto GlobalScope::Impl::lookupWritten(const QualifiedName& name, Scope* context,
       {
         if (!at || !at->decl || (at->decl->attributes & ATTR_Draft) || types.isDependent(at))
           return false;
+        // (A class template's instance: the specialization its arguments pick, as the instance written out has it. Until
+        // 2026-12-02 the primary's scope, so that `Base<C>::Impl::template Apply<T>` with `using Impl = SelectIfImpl<C>;` was
+        // the primary's Apply where SelectIfImpl<false> is an explicit specialization, silently.)
+        if (at->kind == TyKind::Class)
+          if (const Ty* picked = resolveSpecialization(types.unqualified(at), depth + 1); picked && picked->kind == TyKind::Class && picked->decl)
+            at = picked;
         if (at->kind == TyKind::Class)
           if (Scope* inside = classScopeOf(at))
           {
@@ -2487,7 +2512,8 @@ auto GlobalScope::Impl::lookupWritten(const QualifiedName& name, Scope* context,
     // `using P = Pick<...>;` then `P::value` was the primary's member, silently (TTupleIndex<...>::Value 0); a typedef's
     // until 2026-12-02 (`typedef Pick<T*> P;` in a class template, then `P::value`: the primary's, silently).
     if (step.scope && step.scope->kind == ScopeKind::Class && step.decl && (step.decl->kind == NodeKind::UsingAliasDecl || plainAliasType(step.decl)))
-      if (const Ty* at = typeOfTypeDecl(step.decl, step, part, own, depth + 1); at && at->kind == TyKind::Class && at->decl && !types.isDependent(at))
+      if (const Ty* at = memberAliasTy ? memberAliasTy : typeOfTypeDecl(step.decl, step, part, own, depth + 1);
+          at && at->kind == TyKind::Class && at->decl && !types.isDependent(at))
         if (const Ty* picked = resolveSpecialization(types.unqualified(at), depth + 1); picked && picked->decl)
           if (Scope* inside = classScopeOf(picked); inside && inside != step.scope)
           {

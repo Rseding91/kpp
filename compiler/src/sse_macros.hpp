@@ -5,7 +5,7 @@
 // gives, as C++ types it (`(__m128)__builtin_ia32_shufps(...)`), so that a call's other parts see it:
 // an overload chosen by it, a template argument deduced from it, a class made of it by its
 // constructor. These are the macros of clang 19's xmmintrin.h, emmintrin.h, pmmintrin.h (SSE3),
-// smmintrin.h (SSE4.1), __wmmintrin_aes.h and shaintrin.h that the code generator builds; the walker
+// smmintrin.h (SSE4.1, and SSE4.2's string comparisons), __wmmintrin_aes.h and shaintrin.h that the code generator builds; the walker
 // leaves every `_mm_` and `_MM_` name undeclared without an error, and one the code generator does not
 // build is its error.
 #include <string_view>
@@ -27,11 +27,14 @@ inline const Ty* sseMacroResult(std::string_view name, TypeTable& types)
   if (name == "_mm_shuffle_epi32" || name == "_mm_shufflelo_epi16" || name == "_mm_shufflehi_epi16" || name == "_mm_slli_si128" ||
       name == "_mm_bslli_si128" || name == "_mm_srli_si128" || name == "_mm_insert_epi16" || name == "_mm_insert_epi8" ||
       name == "_mm_insert_epi32" || name == "_mm_insert_epi64" || name == "_mm_aeskeygenassist_si128" ||
-      name == "_mm_sha1rnds4_epu32")
+      name == "_mm_sha1rnds4_epu32" || name == "_mm_cmpistrm" || name == "_mm_cmpestrm")
     return m128i;
   if (name == "_mm_extract_epi16" || name == "_mm_extract_epi8" || name == "_mm_extract_epi32" || name == "_mm_extract_ps" ||
       name == "_MM_SHUFFLE" || name == "_MM_SHUFFLE2")
     return types.intType(32);
+  if (name.size() == 12 && (name.starts_with("_mm_cmpistr") || name.starts_with("_mm_cmpestr")) &&
+      std::string_view("iacosz").find(name[11]) != std::string_view::npos)
+    return types.intType(32); // (int): the index of a match, or a flag of the comparison
   if (name == "_mm_extract_epi64")
     return types.intType(64); // (long long)
   if (name == "_MM_GET_ROUNDING_MODE")

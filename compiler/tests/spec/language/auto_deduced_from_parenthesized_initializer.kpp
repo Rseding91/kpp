@@ -1,0 +1,84 @@
+// spec: a placeholder variable direct-initialized from parentheses deduces from the one expression in them ([dcl.type.auto.deduct] 2.2), as `= e` does: `auto& r(x);` and `const auto& c(x);` bind x itself, `auto&& f(x)` is an lvalue reference to an lvalue and an rvalue reference to an xvalue or a temporary (whose life is the reference's), `decltype(auto) d(x)` is x's declared type and `decltype(auto) e((x))` a reference to x, `auto copy(x)` a copy; so are the init-capture `[&w(x)]` and `auto& [a, b](pair)`, at compile time (`i32& s(x)` too) and in a template's instance (at namespace scope `T x(args)` declares a function, design.md 22)
+// found in Unreal's Core (2026-12-02): `auto& r(x);` was codegen's "a local of unknown type", only `auto x(e)` deducing (its initializer typed as the cast `auto(e)`); `decltype(auto) e((x));` was a copy of x, silently (`e.v += 1` left x as it was), and a constexpr function declaring `i32& s(x);` no constant
+struct Box
+{
+  i32 v = 0;
+};
+
+struct Pair
+{
+  i32 first = 0;
+  i32 second = 0;
+};
+
+class Loud
+{
+public:
+  Loud(i32 id) : id(id) {}
+  ~Loud() { std::println("destroyed ", this.id); }
+
+  i32 id = 0;
+};
+
+Loud make(i32 id) { return Loud(id); }
+
+constexpr i32 bumped(i32 x)
+{
+  auto& r(x);
+  r += 1;
+  i32& s(x);
+  s += 1;
+  const auto& c(x);
+  return c * 10;
+}
+
+template <typename T>
+i32 viaTemplate(T value)
+{
+  auto& r(value);
+  r.v += 1;
+  decltype(auto) e((value));
+  e.v *= 10;
+  decltype(auto) d(value);
+  d.v = 0;
+  return value.v;
+}
+
+int main()
+{
+  Box b(3);
+  auto& r(b);
+  r.v = 7;
+  const auto& c(b);
+  auto&& f(b);
+  f.v += 1;
+  Box spare(1);
+  auto&& m(std::move(spare));
+  m.v += 1;
+  decltype(auto) d(b);
+  d.v = 100;
+  decltype(auto) e((b));
+  e.v += 1;
+  auto copy(b);
+  copy.v = 50;
+  std::println("refs ", b.v, " ", c.v, " ", f.v, " ", m.v, " ", copy.v, " ", d.v, " ", e.v);
+  std::println("types ", std::isSame<decltype(r), Box&>, " ", std::isSame<decltype(c), const Box&>, " ", std::isSame<decltype(f), Box&>, " ",
+               std::isSame<decltype(m), Box&&>, " ", std::isSame<decltype(d), Box>, " ", std::isSame<decltype(e), Box&>, " ",
+               std::isSame<decltype(copy), Box>);
+  {
+    const auto& t(make(1));
+    auto&& u(make(2));
+    std::println("temporaries ", t.id, " ", u.id, " ", std::isSame<decltype(u), Loud&&>);
+  }
+  auto bump = [&w(b)] { w.v += 10; };
+  bump();
+  Pair p(1, 2);
+  auto& [x, y](p);
+  x = 5;
+  auto [s, t](p);
+  s = 9;
+  std::println("captures and bindings ", b.v, " ", p.first, " ", p.second, " ", s, " ", t, " ", y);
+  static_assert(bumped(4) == 60);
+  std::println("constant ", bumped(4), " template ", viaTemplate(Box(2)));
+  return 0;
+}
