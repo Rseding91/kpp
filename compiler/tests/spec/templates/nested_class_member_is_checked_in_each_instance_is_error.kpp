@@ -1,0 +1,29 @@
+// spec: a member function of a class nested in a class template is checked in each instance, as the template's own members are, defined in its class or out of it: a braced argument that names no type and an undeclared name are errors at the member's line
+// pending: no instance of a nested class's member is walked: the braces take C++'s meaning (`Outer<V>::Inner::get` is 1), and the undeclared name is only codegen's "a call that did not resolve" (in Inner<V>::count<V>() const)
+// error: nested_class_member_is_checked_in_each_instance_is_error.kpp:15: error: the braces of a function argument name their type: write `std::StringView{"ab", 1}`, not `{"ab", 1}`
+// error: nested_class_member_is_checked_in_each_instance_is_error.kpp:22: error: 'nothere' is not declared (in T = V)
+struct V
+{
+  static i32 take(std::StringView s) { return i32(s.size()); }
+};
+template <typename T>
+class Outer
+{
+public:
+  struct Inner
+  {
+    i32 get() const { return T::take({"ab", 1}); }
+    i32 count() const;
+  };
+};
+template <typename T>
+i32 Outer<T>::Inner::count() const
+{
+  return nothere::count(T::take("abc"));
+}
+i32 main()
+{
+  Outer<V>::Inner inner;
+  std::println(inner.get(), " ", inner.count());
+  return 0;
+}
