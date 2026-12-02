@@ -342,6 +342,14 @@ auto codegen::Emitter::extendRangeTemporary(const Ty* cls, size_t since, Node* a
     }
 }
 
+// The string literal a range is, parenthesised or not (`for (char c : "GIMS")`), or null.
+static LiteralExpr* stringLiteralRange(Expr* e)
+{
+  while (e && e->kind == NodeKind::ParenExpr)
+    e = static_cast<ParenExpr*>(e)->inner;
+  return e && e->kind == NodeKind::LiteralExpr && static_cast<LiteralExpr*>(e)->literalKind == TokenKind::String ? static_cast<LiteralExpr*>(e) : nullptr;
+}
+
 auto codegen::Emitter::rangeFor(RangeForStmt* f) -> void
 {
   pushScope();
@@ -519,6 +527,18 @@ auto codegen::Emitter::rangeFor(RangeForStmt* f) -> void
     beginV = b.text;
     endV = e.text;
     elementTy = b.ty->inner;
+  }
+  else if (LiteralExpr* text = stringLiteralRange(f->range); text && rt->kind == TyKind::Pointer)
+  {
+    // `for (char c : "GIMS")`: the literal's array, its characters and the terminating zero, as C++ iterates an array to its
+    // bound ([lex.string] 1, [stmt.ranged] 1); OpenTTD's `for (char c : "GIMSbcmnpqrstv")` was "this kind of range" until
+    // 2026-12-02.
+    uint32_t unitBytes = 1;
+    size_t units = stringLiteralUnits(text, unitBytes) + 1;
+    beginV = stringConstant(text);
+    endV = newTemp();
+    fn += "  " + endV + " = getelementptr inbounds i" + std::to_string(unitBytes * 8) + ", ptr " + beginV + ", i64 " + std::to_string(units) + "\n";
+    elementTy = rt->inner;
   }
   else
     unsupported(f, "this kind of range");

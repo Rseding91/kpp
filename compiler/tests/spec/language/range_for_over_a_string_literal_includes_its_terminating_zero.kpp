@@ -1,0 +1,43 @@
+// spec: a range-for over a string literal iterates its array, the characters and the terminating zero, as C++ does (a literal of n characters is an array of n + 1, [lex.string]; a range-for over an array runs to its bound, [stmt.ranged]): `for (char c : "GIMS")` runs five times, the last with '\0'; so do u"...", U"...", u8"..." and L"..." literals, adjacent literals joined, a parenthesised one, and a loop in a constexpr function evaluated at compile time; clang and g++ print the same
+// found by the OpenTTD thread (2026-12-02): openttd.cpp's `for (char c : "GIMSbcmnpqrstv") options.push_back(OptionData{...});` was code generation's "this kind of range"
+constexpr i32 lettersIn()
+{
+  i32 count = 0;
+  for (char c : "abc")
+    count += c == '\0' ? 100 : 1;
+  return count;
+}
+
+i32 main()
+{
+  std::String seen;
+  for (char c : "GIMS")
+    seen << (c == '\0' ? '0' : c);
+  i32 wide = 0;
+  for (auto c : u"xy")
+    wide += c == u'\0' ? 1000 : i32(c);
+  i32 wider = 0;
+  for (const auto& c : U"\U0001F600z")
+    wider += c == U'\0' ? 1 : 2;
+  usize joined = 0;
+  for (char c : "ab" "cd")
+  {
+    (void)c;
+    ++joined;
+  }
+  usize parenthesised = 0;
+  for (char c : ("e"))
+  {
+    (void)c;
+    ++parenthesised;
+  }
+  i32 eight = 0;
+  for (char8_t c : u8"é")
+    eight += i32(c);
+  usize wideL = 0;
+  for (wchar_t c : L"pq")
+    wideL += c == L'\0' ? 10 : 1;
+  static_assert(lettersIn() == 103);
+  std::println(seen, " ", wide, " ", wider, " ", joined, " ", parenthesised, " ", eight, " ", wideL, " ", lettersIn());
+  return 0;
+}
