@@ -12,6 +12,83 @@ namespace projects
     return name;
   }
 
+  // A segment of a solutionFile() pattern matches name: * any characters, ? one.
+  static bool segmentMatches(const char* pattern, const char* name)
+  {
+    for (; *pattern; ++pattern, ++name)
+    {
+      if (*pattern == '*')
+      {
+        for (const char* rest = name;; ++rest)
+        {
+          if (segmentMatches(pattern + 1, rest))
+            return true;
+          if (!*rest)
+            return false;
+        }
+      }
+      if (!*name || (*pattern != '?' && *pattern != *name))
+        return false;
+    }
+    return !*name;
+  }
+
+  // The files under directory that segments[i...] name; ** is any number of directories, none too (a symbolic
+  // link or junction is not followed into).
+  static void filesMatching(const fs::path& directory, const std::vector<std::string>& segments, size_t i,
+                     std::vector<fs::path>& files)
+  {
+    const std::string& segment = segments[i];
+    bool last = i + 1 == segments.size();
+    std::error_code error;
+    if (segment == "**")
+    {
+      filesMatching(directory, segments, i + 1, files);
+      for (const fs::directory_entry& entry : fs::directory_iterator(directory, error))
+        if (!entry.is_symlink(error) && entry.is_directory(error))
+          filesMatching(entry.path(), segments, i, files);
+      return;
+    }
+    if (segment.find_first_of("*?") == std::string::npos)
+    {
+      fs::path path = directory / segment;
+      if (last && fs::is_regular_file(path, error))
+        files.push_back(path);
+      else if (!last && fs::is_directory(path, error))
+        filesMatching(path, segments, i + 1, files);
+      return;
+    }
+    for (const fs::directory_entry& entry : fs::directory_iterator(directory, error))
+      if (segmentMatches(segment.c_str(), entry.path().filename().string().c_str()))
+      {
+        if (last && entry.is_regular_file(error))
+          files.push_back(entry.path());
+        else if (!last && entry.is_directory(error))
+          filesMatching(entry.path(), segments, i + 1, files);
+      }
+  }
+
+  // The files a solutionFile() pattern (absolute, with * and ? in its segments, ** for any directories) names,
+  // sorted. A pattern that ends in ** names every file below.
+  static std::vector<fs::path> filesMatching(const fs::path& pattern)
+  {
+    std::vector<std::string> segments;
+    for (const fs::path& part : pattern.relative_path())
+      if (!part.empty())
+        segments.push_back(part.string());
+    if (segments.empty())
+      return {};
+    if (segments.back() == "**")
+      segments.push_back("*");
+    std::vector<fs::path> files;
+    filesMatching(pattern.root_path(), segments, 0, files);
+    for (fs::path& file : files)
+      file = file.lexically_normal();
+    std::sort(files.begin(), files.end());
+    files.erase(std::unique(files.begin(), files.end()), files.end());
+    return files;
+  }
+
   // One project per target, one solution configuration per named configuration: building builds
   // that cell.
   int generate(const fs::path& root, const Description& d, const Request& request)
@@ -79,17 +156,37 @@ namespace projects
       }
       targets.push_back(target);
     }
-    // Project::solutionFile's: a file that is not there is an error, not an item Visual Studio shows as missing.
+    // build.kpp itself, then Project::solutionFile's: a file that is not there is an error, not an item Visual
+    // Studio shows as missing, and so is a pattern no file matches. Each file once, in the order named.
     std::vector<fs::path> solutionFiles;
+    auto add = [&](const fs::path& path)
+    {
+      if (std::find(solutionFiles.begin(), solutionFiles.end(), path) == solutionFiles.end())
+        solutionFiles.push_back(path);
+    };
+    if (fs::is_regular_file(root / "build.kpp"))
+      add(fs::absolute(root / "build.kpp").lexically_normal());
     for (const std::string& file : d.solutionFiles)
     {
       fs::path path = fs::absolute(rooted(root, file)).lexically_normal();
-      if (!fs::is_regular_file(path))
+      if (file.find_first_of("*?") == std::string::npos)
       {
-        fprintf(stderr, "error: build.kpp's solutionFile(\"%s\"): %s is no file\n", file.c_str(), path.string().c_str());
+        if (!fs::is_regular_file(path))
+        {
+          fprintf(stderr, "error: build.kpp's solutionFile(\"%s\"): %s is no file\n", file.c_str(), path.string().c_str());
+          return 1;
+        }
+        add(path);
+        continue;
+      }
+      std::vector<fs::path> matches = filesMatching(path);
+      if (matches.empty())
+      {
+        fprintf(stderr, "error: build.kpp's solutionFile(\"%s\"): no file matches %s\n", file.c_str(), path.string().c_str());
         return 1;
       }
-      solutionFiles.push_back(path);
+      for (const fs::path& match : matches)
+        add(match);
     }
     fs::path stdlib = defaultStdlib(self);
     return writeIdeFiles(request.visualStudio, request.vsCode, root.filename().string(), root, targets, stdlib,

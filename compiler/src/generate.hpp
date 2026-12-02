@@ -52,8 +52,8 @@ struct IdeTarget
 };
 
 // Writes base\build\visual-studio\<solution>.sln with one project per target, and/or base\.vscode.
-// stdlib (empty: none) is listed as the folder Standard Library; solutionFiles (absolute) are the solution's
-// folder Solution Items.
+// stdlib (empty: none) is listed as the folder Standard Library; solutionFiles (absolute) are in the solution's
+// folder Solution Items, in a folder per directory below base.
 bool writeIdeFiles(bool visualStudio, bool vsCode, const std::string& solution, const std::filesystem::path& base,
                    const std::vector<IdeTarget>& targets, const std::filesystem::path& stdlib,
                    const std::vector<std::string>& extensions, const std::vector<std::filesystem::path>& solutionFiles = {});
