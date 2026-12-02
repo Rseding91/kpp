@@ -1239,6 +1239,9 @@ auto GlobalScope::Impl::constValueIn(Expr* e, const TypeContext& ctx, int depth)
         std::optional<ConstValue> self = v;
         return f && constDefinition(f) ? constCallOn(f, subst, {}, &self, depth + 1) : std::nullopt;
       }
+      if (v && u->call == OperatorCall::Undecided && !verifyInterpreterDecisions())
+        if (std::optional<std::optional<ConstValue>> called = constUndecidedEnumOperator(*op, {*v}, ctx, depth))
+          return *called; // (an enumeration's operator function, where no walk decided this one: `Value<-S>`)
       v = constOperandValue(u->operand, v, ctx, depth); // (`-u3` with an `unsigned u3 : 3`: an int)
       return v ? constArith().unary(*op, *v) : std::nullopt;
     }
@@ -3773,6 +3776,9 @@ auto GlobalScope::Impl::constBinaryValues(P op, const ConstValue& l, const Const
   // built-in operator only where it chose that (language/enum_operand_calls_user_defined_operator).
   auto enumeration = [this](const ConstValue& v) { return v.type && types.unqualified(types.stripRef(v.type))->kind == TyKind::Enum; };
   bool enums = node && !l.isObject() && !r.isObject() && (enumeration(l) || enumeration(r)) && op != P::AndAnd && op != P::OrOr;
+  if (enums && node->call == OperatorCall::Undecided && !verifyInterpreterDecisions())
+    if (std::optional<std::optional<ConstValue>> called = constUndecidedEnumOperator(op, {l, r}, ctx, depth))
+      return *called; // (an enumeration's operator function, where no walk decided this one: `Flags<A | B>`)
   // A kpp enum's own member operator the checker chose (`Dir operator+(const Dir&) const`), run on the left value, as
   // codegen calls it; one that is not const (`a += b`) writes the value it left where the left operand is.
   if (enums && enumeration(l) && node->call == OperatorCall::Function && node->callee && node->calleeMember && !verifyInterpreterDecisions())
@@ -10829,6 +10835,61 @@ auto GlobalScope::Impl::constEnumUnary(UnaryExpr* u, P op, const TypeContext& ct
     categories.push_back(0);
   }
   return constCallOn(f, fnArgs, args, nullptr, depth + 1, nullptr, &places, &categories);
+}
+
+auto GlobalScope::Impl::constUndecidedEnumOperator(P op, const std::vector<ConstValue>& operands, const TypeContext& ctx, int depth)
+    -> std::optional<std::optional<ConstValue>>
+{
+  if (operands.empty() || operands.size() > 2 || op == P::AndAnd || op == P::OrOr || op == P::Comma || isAssignmentOperator(op))
+    return std::nullopt;
+  std::vector<const Ty*> operandTypes;
+  bool anyEnum = false;
+  for (const ConstValue& v : operands)
+  {
+    const Ty* t = v.type ? types.unqualified(types.stripRef(v.type)) : nullptr;
+    if (!t || !t->isKnown() || types.isDependent(t))
+      return std::nullopt;
+    anyEnum = anyEnum || (t->kind == TyKind::Enum && t->decl);
+    operandTypes.push_back(t);
+  }
+  if (!anyEnum)
+    return std::nullopt;
+  uint32_t symbol = opSymbols[uint32_t(op)];
+  // A kpp enum's own member operator, of the left operand's enumeration (`Dir operator-() const`, `Dir operator+(const Dir&)
+  // const`), its object that value.
+  const Ty* first = operandTypes[0];
+  if (Scope* own = first->kind == TyKind::Enum && first->decl ? first->decl->ownScope : nullptr)
+  {
+    Lookup members;
+    if (lookupInScope(own, symbol, members, depth + 1) && members.foundIn == own)
+    {
+      std::vector<FunctionDecl*> candidates;
+      auto take = [&](Decl* d) {
+        if (d && d->kind == NodeKind::FunctionDecl && !(d->flags & DF_Static) && d->templateParams.empty())
+          candidates.push_back(static_cast<FunctionDecl*>(d));
+      };
+      if (members.overloads)
+        for (const Entry& e : *members.overloads)
+          take(e.decl);
+      else
+        take(members.decl);
+      std::vector<const Ty*> argTypes(operandTypes.begin() + 1, operandTypes.end());
+      bool ambiguous = false;
+      FunctionDecl* f = candidates.empty() ? nullptr : chooseAmong(candidates, argTypes, nullptr, first, ambiguous);
+      if (f && !ambiguous)
+      {
+        ConstValue self = operands[0];
+        return std::optional<std::optional<ConstValue>>(constEnumMethod(f, self, std::vector<ConstValue>(operands.begin() + 1, operands.end()), depth + 1));
+      }
+    }
+  }
+  // A free one that takes the enumeration as it is (not through a conversion to some class), a template's under the
+  // arguments the operands deduce, as enumOperator chooses it.
+  FunctionDecl* f = constFreeFunction(symbol, operandTypes, ctx.scope, true);
+  Subst fnArgs;
+  if (!f || !takesEnumOperands(f, operandTypes) || !constEnumOperatorArgs(f, operandTypes, fnArgs))
+    return std::nullopt; // the built-in operator
+  return std::optional<std::optional<ConstValue>>(constCallOn(f, fnArgs, operands, nullptr, depth + 1));
 }
 
 auto GlobalScope::Impl::constEnumOperatorArgs(FunctionDecl* f, const std::vector<const Ty*>& operandTypes, Subst& out) -> bool

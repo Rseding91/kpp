@@ -1343,6 +1343,13 @@
   // A unary operator on an enumeration operand that calls an operator function (`!flags`, `++d`):
   // that call's result (none when it is no constant), or nullopt for the built-in operator.
   std::optional<std::optional<ConstValue>> constEnumUnary(UnaryExpr* u, P op, const TypeContext& ctx, int depth);
+  // An operator on enumeration values that no walk decided (OperatorCall::Undecided): a template argument's in a
+  // declaration, `Value<-S>` of `template<Sign S> Value<-S> negate(const Value<S>&)`, whose walk saw S's type depend on
+  // the template. The operator function the checker's lookup (enumUnaryOperator, enumOperator) finds for the values'
+  // types, a kpp enum's own member one first, run on them: its call's result (none when it is no constant), or nullopt
+  // for the built-in operator, where there is none. Until 2026-12-02 always the built-in one: `-S` of Sign::Positive was
+  // Sign(-1) where C++ calls `constexpr Sign operator-(Sign)`, silently (VerseCompiler's `TIntOrInfinity<-OperandSign>`).
+  std::optional<std::optional<ConstValue>> constUndecidedEnumOperator(P op, const std::vector<ConstValue>& operands, const TypeContext& ctx, int depth);
 
   static bool isAssignmentOperator(P op);
 
