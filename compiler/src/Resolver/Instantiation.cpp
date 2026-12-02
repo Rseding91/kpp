@@ -2849,11 +2849,18 @@ auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) 
             q.type = w;
         whole.subst = &wholeSubst;
       }
+      // An expression's pattern (`IndexSequence<(I * 2)...>`, the parser's PackType of one): each element's constant, as a
+      // template argument (spec templates/expression_expanded_in_template_arguments).
+      auto ofElement = [&](const TypeContext& c) -> const Ty*
+      {
+        return uint8_t(pattern->kind) > uint8_t(NodeKind::PackType) ? templateArgument(pattern, nullptr, c, depth + 1)
+                                                                    : convertType(pattern, c, depth + 1);
+      };
       std::vector<Decl*> packs;
       if (whole.subst && !isBarePack(pattern))
         packsNamedIn(pattern, *whole.subst, packs, 0, ctx.locals, ctx.scope);
       if (packs.empty())
-        return convertType(pattern, whole, depth + 1);
+        return ofElement(whole);
       size_t n = whole.subst->find(packs[0])->args.size();
       for (Decl* pack : packs)
         if (whole.subst->find(pack)->args.size() != n)
@@ -2868,7 +2875,7 @@ auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) 
         TypeContext ectx = whole;
         ectx.subst = &element;
         ectx.wholePacks = ctx.wholePacks ? ctx.wholePacks : ctx.subst;
-        elements.push_back(convertType(pattern, ectx, depth + 1));
+        elements.push_back(ofElement(ectx));
       }
       return types.pack(Span<const Ty*>{elements.data(), uint32_t(elements.size())});
     }

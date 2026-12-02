@@ -1079,9 +1079,12 @@ namespace
             break;
           }
           scratch.push_back(arg);
-          if (accept(P::Ellipsis) && uint8_t(arg->kind) <= uint8_t(NodeKind::PackType) && arg->kind != NodeKind::PackType)
+          if (accept(P::Ellipsis) && arg->kind != NodeKind::PackType)
           {
-            // `isSame<Args...>`: the argument is the pack's expansion.
+            // `isSame<Args...>`: the argument is the pack's expansion; `IndexSequence<(I * 2)...>` an expression's, its
+            // pattern an expression (convertType's PackType takes each element's constant). Until 2026-12-02 the `...`
+            // after an expression was read and dropped: the argument was the expression of the whole pack, no constant,
+            // and the class no type, silently (spec templates/expression_expanded_in_template_arguments).
             PackType* pack = node<PackType>(arg->token);
             pack->pattern = static_cast<Type*>(arg);
             scratch.back() = pack;

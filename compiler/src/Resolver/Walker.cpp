@@ -13901,7 +13901,7 @@ auto GlobalScope::Impl::Walker::walkType(Type* t) -> void
     case NodeKind::PackType:
     {
       PatternScope pattern(*this, true);
-      walkType(static_cast<PackType*>(t)->pattern);
+      walkNode(static_cast<PackType*>(t)->pattern); // (a type's, or an expression's: `IndexSequence<(I * 2)...>`)
       break;
     }
     case NodeKind::ArrayType:
