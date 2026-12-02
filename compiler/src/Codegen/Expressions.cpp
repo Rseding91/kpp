@@ -3262,8 +3262,17 @@ auto codegen::Emitter::binary(BinaryExpr* b) -> Value
       rhs = bitfieldOperand(b->rhs, rhs); // (`i /= u3`: an int division, u3 a bit-field)
     if (scalarAssignment)
       verifyOperatorCall(b, OperatorCall::Builtin);
+    // The class's scalar, converted on (`wide = number` through its operator int); but to an enumeration C++'s one built-in
+    // candidate, `E& operator=(E&, E)` ([over.built]), takes the class's conversion to E itself, an `operator T()`
+    // template's too: OpenTTD's `this->mode = this->window_number;` (WindowNumber's operator int32_t beside it) was "int32
+    // does not convert to the enumeration" until 2026-12-02.
     if (scalarAssignment)
-      rhs = convert(rhs, global.scalarConversionOf(rhs.ty) ? global.scalarConversionOf(rhs.ty) : t, b, false, ConversionContext::Copy);
+    {
+      const Ty* via = global.scalarConversionOf(rhs.ty);
+      if (!via || (op == P::Assign && types.unqualified(t)->kind == TyKind::Enum))
+        via = t;
+      rhs = convert(rhs, via, b, false, ConversionContext::Copy);
+    }
     std::string addr = lvalue(b->lhs);
     const BitfieldInfo* bits = bitfieldNamed(b->lhs);
     assignedAt = bits ? nullptr : b; // (a bit field has no place to refer to)

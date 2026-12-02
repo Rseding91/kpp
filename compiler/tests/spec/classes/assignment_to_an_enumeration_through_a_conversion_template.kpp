@@ -1,0 +1,43 @@
+// spec: an object of a class with an `operator i32()` and an `operator T()` template for enumerations, assigned to an enumeration (`mode = number`), converts by the template, to the enumeration itself, as its initialization `Mode init = number;` does: C++'s one built-in candidate for it is `E& operator=(E&, E)`, which takes no int; assigned to an i64 it converts through its operator i32; clang and g++ print the same
+// found by the OpenTTD thread (2026-12-02): genworld_gui.cpp's `this->mode = this->window_number;` (WindowNumber has `operator int32_t()` beside `template <typename T> requires (std::is_enum_v<T> || std::is_class_v<T>) operator T()`) was code generation's "a value of type int32 does not convert to the enumeration GenerateLandscapeWindowMode without a cast": the assignment converted the object to its int first
+enum Mode : u8
+{
+  Generate,
+  Heightmap,
+  Scenario,
+};
+
+enum class Kind : u8
+{
+  { Train, Road, Ship }
+};
+
+struct Number
+{
+  implicit Number(i32 v) : value(v) {}
+
+  implicit constexpr operator i32() const { return this.value; }
+
+  template<typename T>
+    requires std::isEnum<T>
+  implicit constexpr operator T() const
+  {
+    return static_cast<T>(this.value);
+  }
+
+  i32 value = 0;
+};
+
+i32 main()
+{
+  Number number(2);
+  Mode init = number;
+  Mode mode = Mode::Generate;
+  mode = number;
+  Kind kind = Kind::Train;
+  kind = Number(1);
+  i64 wide = 0;
+  wide = number;
+  std::println(i32(init), " ", i32(mode), " ", i32(kind), " ", wide);
+  return 0;
+}
