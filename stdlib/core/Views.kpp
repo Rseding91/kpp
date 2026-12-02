@@ -155,8 +155,14 @@ public:
   TransformIterator() {}
   TransformIterator(It position, const F* f) : position(position), f(f) {}
 
-  // f of the element, with the reference f returns.
-  decltype(auto) operator*() const { return (*this.f)(*this.position); }
+  // f of the element, with the reference f returns; a pointer to a member reads the element through it, as std::invoke
+  // does (`ranges | transformView(&Range::label)`).
+  decltype(auto) operator*() const
+  {
+    if constexpr (isMemberPointer<F>)
+      return invoke(*this.f, *this.position);
+    return (*this.f)(*this.position);
+  }
 
   TransformIterator<It, F>& operator++()
   {
