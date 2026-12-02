@@ -1,0 +1,9 @@
+skip 18
+cmpistri 2 8
+24010000000000000000000000000000
+0000ff0000ff0000ff00000000000000
+flags 0 1 0 1 1
+cmpestri 4 16
+ffffffffffffffffffffff0000000000
+flags 0 1 0 1 1
+words 3

@@ -1283,6 +1283,42 @@ auto codegen::Emitter::sseMore(const std::string& name, CallExpr* c) -> std::opt
     }
     return asInt(call2("llvm.x86." + operation, v4i, v4i, a, b), v4i);
   }
+  // --- SSE4.2's string comparisons ---
+  if (name.size() == 12 && (name.starts_with("_mm_cmpistr") || name.starts_with("_mm_cmpestr")) &&
+      std::string_view("imacosz").find(name[11]) != std::string_view::npos)
+  {
+    // Two strings of 16 bytes (or 8 words) compared as the immediate says, their lengths implicit (each ends at its first
+    // zero: cmpistr) or given beside them (cmpestr): the index of the first or last match (i), the matches as a mask (m), or
+    // a flag of the comparison (a: no carry and no zero, c: carry, o: overflow, s: sign, z: zero). RapidJSON's whitespace skip.
+    bool lengths = name[7] == 'e';
+    char result = name[11];
+    sseExtension("sse4.2");
+    need(lengths ? 5 : 3);
+    std::string intrinsic = std::string("llvm.x86.sse42.pcmp") + (lengths ? "e" : "i") +
+                            (result == 'm' ? std::string("strm") : result == 'i' ? std::string("stri") : std::string("stri") + result) + "128";
+    std::string ret = result == 'm' ? ll(v16i8) : "i32";
+    std::string params, args;
+    std::string a = arg(0, v16i8);
+    if (lengths)
+    {
+      std::string lengthA = sseScalar(c->args[1], types.intType(32), c);
+      std::string b = arg(2, v16i8);
+      std::string lengthB = sseScalar(c->args[3], types.intType(32), c);
+      params = ll(v16i8) + ", i32, " + ll(v16i8) + ", i32, i8";
+      args = ll(v16i8) + " " + a + ", i32 " + lengthA + ", " + ll(v16i8) + " " + b + ", i32 " + lengthB + ", i8 " +
+             std::to_string(constArg(4) & 0xFF);
+    }
+    else
+    {
+      std::string b = arg(1, v16i8);
+      params = ll(v16i8) + ", " + ll(v16i8) + ", i8";
+      args = ll(v16i8) + " " + a + ", " + ll(v16i8) + " " + b + ", i8 " + std::to_string(constArg(2) & 0xFF);
+    }
+    std::string r = sseCall(sseIntrinsic(intrinsic, ret, params), ret, args);
+    if (result == 'm')
+      return asInt(r, v16i8);
+    return Value{r, types.intType(32)};
+  }
   return std::nullopt; // not an SSE operation the code generator has
 }
 

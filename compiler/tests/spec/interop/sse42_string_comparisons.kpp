@@ -1,0 +1,73 @@
+// spec: SSE4.2's string comparisons, the macros of clang's smmintrin.h (_mm_cmpistri, _mm_cmpistrm, _mm_cmpistra, _mm_cmpistrc, _mm_cmpistro, _mm_cmpistrs and _mm_cmpistrz, of implicit lengths, and the same of explicit ones, _mm_cmpestri to _mm_cmpestrz: RapidJSON's whitespace skip, a set's first and last match and its masks, a substring, a range, words), each the instruction in a function compiled for SSE4.2, as MSVC compiles them anywhere: whether the processor has it is the program's to ask (cpuid); clang and g++ print the same for the same program in C++ (-msse4.2)
+// found converting Unreal Engine's Json: RapidJSON's SkipWhitespace_SIMD (_mm_cmpistri, "a call that did not resolve")
+// arch: x86_64 (x86's SSE4.2: intrin.h and cpuid.h, which another processor's C headers refuse)
+extern "C" import "intrin.h";
+extern "C" import "cpuid.h";
+
+// RapidJSON's SkipWhitespace_SIMD (reader.h): the first character from p that is no JSON whitespace
+const char* skipWhitespace(const char* p)
+{
+  static const char whitespace[16] = " \n\r\t";
+  const __m128i w = _mm_loadu_si128(reinterpret_cast<const __m128i*>(&whitespace[0]));
+  for (;; p += 16)
+  {
+    const __m128i s = _mm_loadu_si128(reinterpret_cast<const __m128i*>(p));
+    const i32 r = _mm_cmpistri(w, s, _SIDD_UBYTE_OPS | _SIDD_CMP_EQUAL_ANY | _SIDD_LEAST_SIGNIFICANT | _SIDD_NEGATIVE_POLARITY);
+    if (r != 16)
+      return p + r;
+  }
+}
+
+void printMask(__m128i m)
+{
+  u8 bytes[16] = {};
+  _mm_storeu_si128((__m128i*)bytes, m);
+  std::String line;
+  for (i32 i = 0; i < 16; ++i)
+    line << std::hex(bytes[i], 2);
+  std::println(line);
+}
+
+int main()
+{
+  u32 eax = 0, ebx = 0, ecx = 0, edx = 0;
+  __get_cpuid(1, &eax, &ebx, &ecx, &edx);
+  if (((ecx >> 20) & 1) == 0)
+  {
+    std::println("no SSE4.2");
+    return 1;
+  }
+  static const char text[64] = "  \n\t \r   \n     \t  {\"key\": 12}";
+  std::println("skip ", i32(skipWhitespace(text) - text));
+  static const char letters[16] = "aeiou";
+  static const char word[16] = "programming";
+  __m128i a = _mm_loadu_si128((const __m128i*)letters);
+  __m128i b = _mm_loadu_si128((const __m128i*)word);
+  // implicit lengths: each string ends at its first zero
+  std::println("cmpistri ", _mm_cmpistri(a, b, _SIDD_UBYTE_OPS | _SIDD_CMP_EQUAL_ANY | _SIDD_LEAST_SIGNIFICANT), " ",
+               _mm_cmpistri(a, b, _SIDD_UBYTE_OPS | _SIDD_CMP_EQUAL_ANY | _SIDD_MOST_SIGNIFICANT));
+  printMask(_mm_cmpistrm(a, b, _SIDD_UBYTE_OPS | _SIDD_CMP_EQUAL_ANY | _SIDD_BIT_MASK));
+  printMask(_mm_cmpistrm(a, b, _SIDD_UBYTE_OPS | _SIDD_CMP_EQUAL_ANY | _SIDD_UNIT_MASK));
+  std::println("flags ", _mm_cmpistra(a, b, _SIDD_UBYTE_OPS | _SIDD_CMP_EQUAL_ANY), " ", _mm_cmpistrc(a, b, _SIDD_UBYTE_OPS | _SIDD_CMP_EQUAL_ANY), " ",
+               _mm_cmpistro(a, b, _SIDD_UBYTE_OPS | _SIDD_CMP_EQUAL_ANY), " ", _mm_cmpistrs(a, b, _SIDD_UBYTE_OPS | _SIDD_CMP_EQUAL_ANY), " ",
+               _mm_cmpistrz(a, b, _SIDD_UBYTE_OPS | _SIDD_CMP_EQUAL_ANY));
+  // explicit lengths: a substring search and a range
+  static const char needle[16] = "ram";
+  __m128i n = _mm_loadu_si128((const __m128i*)needle);
+  std::println("cmpestri ", _mm_cmpestri(n, 3, b, 11, _SIDD_UBYTE_OPS | _SIDD_CMP_EQUAL_ORDERED), " ",
+               _mm_cmpestri(n, 3, b, 5, _SIDD_UBYTE_OPS | _SIDD_CMP_EQUAL_ORDERED));
+  static const char range[16] = "az";
+  __m128i r = _mm_loadu_si128((const __m128i*)range);
+  printMask(_mm_cmpestrm(r, 2, b, 16, _SIDD_UBYTE_OPS | _SIDD_CMP_RANGES | _SIDD_UNIT_MASK));
+  std::println("flags ", _mm_cmpestra(n, 3, b, 11, _SIDD_UBYTE_OPS | _SIDD_CMP_EQUAL_ORDERED), " ",
+               _mm_cmpestrc(n, 3, b, 11, _SIDD_UBYTE_OPS | _SIDD_CMP_EQUAL_ORDERED), " ",
+               _mm_cmpestro(n, 3, b, 11, _SIDD_UBYTE_OPS | _SIDD_CMP_EQUAL_ORDERED), " ",
+               _mm_cmpestrs(n, 3, b, 11, _SIDD_UBYTE_OPS | _SIDD_CMP_EQUAL_ORDERED), " ",
+               _mm_cmpestrz(n, 3, b, 11, _SIDD_UBYTE_OPS | _SIDD_CMP_EQUAL_ORDERED));
+  // words: 8 lanes of 16 bits
+  static const u16 wide[8] = {'x', 'y', 0};
+  static const u16 wideText[8] = {'a', 'x', 'b', 'y', 'c', 0};
+  std::println("words ", _mm_cmpistri(_mm_loadu_si128((const __m128i*)wide), _mm_loadu_si128((const __m128i*)wideText),
+                                      _SIDD_UWORD_OPS | _SIDD_CMP_EQUAL_ANY | _SIDD_MOST_SIGNIFICANT));
+  return 0;
+}

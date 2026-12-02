@@ -1175,7 +1175,11 @@ template<class T> static inline T kpp_load_bytes(const void* p, unsigned n) { T 
           {"ssse3.pshuf.b.128", "pshufb128"}, {"sse41.round.ps", "roundps"}, {"sse41.round.pd", "roundpd"}, {"aesni.aesenc", "aesenc128"},
           {"aesni.aesenclast", "aesenclast128"}, {"aesni.aesdec", "aesdec128"}, {"aesni.aesdeclast", "aesdeclast128"}, {"aesni.aesimc", "aesimc128"},
           {"aesni.aeskeygenassist", "aeskeygenassist128"}, {"sha1rnds4", "sha1rnds4"}, {"sha1nexte", "sha1nexte"}, {"sha1msg1", "sha1msg1"},
-          {"sha1msg2", "sha1msg2"}, {"tpause", "tpause"},
+          {"sha1msg2", "sha1msg2"}, {"tpause", "tpause"}, {"sse42.pcmpistri128", "pcmpistri128"}, {"sse42.pcmpistrm128", "pcmpistrm128"},
+          {"sse42.pcmpistria128", "pcmpistria128"}, {"sse42.pcmpistric128", "pcmpistric128"}, {"sse42.pcmpistrio128", "pcmpistrio128"},
+          {"sse42.pcmpistris128", "pcmpistris128"}, {"sse42.pcmpistriz128", "pcmpistriz128"}, {"sse42.pcmpestri128", "pcmpestri128"},
+          {"sse42.pcmpestrm128", "pcmpestrm128"}, {"sse42.pcmpestria128", "pcmpestria128"}, {"sse42.pcmpestric128", "pcmpestric128"},
+          {"sse42.pcmpestrio128", "pcmpestrio128"}, {"sse42.pcmpestris128", "pcmpestris128"}, {"sse42.pcmpestriz128", "pcmpestriz128"},
         };
         std::string instruction = intrinsicName.substr(9).str();
         if (instruction == "sse.stmxcsr")
