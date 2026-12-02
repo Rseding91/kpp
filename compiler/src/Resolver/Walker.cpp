@@ -16405,6 +16405,12 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
           if (!locals.items.empty() && locals.items.back().decl == p)
             locals.items.back().type = t;
         }
+        // A pack of the template around it, in an instance (`[](std::String name, TFn&& f, TArgs&&... a)` in OpenTTD's
+        // StartNewThread<TFn, TArgs...>): one parameter per element, as a function's own pack has them (declaredTypeOf),
+        // and the code generator takes the elements' slots for the pack (emitLambda). Until 2026-12-02 one parameter
+        // of the pack's type: "codegen does not support the type int32&&, int32&& (a parameter pack) of LambdaExpr".
+        if (pd->isPack && impl.spliceIfPack(t, params))
+          continue;
         params.push_back(t);
       }
       walkType(l->returnType);
