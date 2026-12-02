@@ -1,0 +1,82 @@
+// spec: HashMultiMap (std::unordered_multimap) keeps every entry of a key, a key's entries in the order they were inserted (C++ leaves that order unspecified): emplace and insert always insert and return the new entry, count and equal_range give a key's entries and find the first of them, erase(key) removes them all and erase(position) one, the key going with its last entry; an iteration visits each key's entries together; a copy is equal whatever its order, a move leaves the source empty, merge takes every entry node and all; until 2026-12-02 'unordered_multimap' was not declared
+// openttd: network_content.h's `std::unordered_multimap<ContentID, ContentID> reverse_dependency_map`: emplace(dependency, id), equal_range(id), clear()
+std::String entriesOf(const std::HashMultiMap<i32, std::String>& map, i32 key)
+{
+  std::String out;
+  auto range = map.equal_range(key);
+  for (auto at = range.first; at != range.second; ++at)
+    out << (out.empty() ? "" : ",") << at->second;
+  return std::toString(key, ":[", out, "]");
+}
+
+// How often an iteration moves to another key, and how many entries it visits.
+std::String walk(const std::HashMultiMap<i32, std::String>& map)
+{
+  i32 changes = 0;
+  i32 visited = 0;
+  std::Optional<i32> last;
+  for (const std::Pair<i32, std::String>& entry : map)
+  {
+    if (last && *last != entry.first)
+      ++changes;
+    last = entry.first;
+    ++visited;
+  }
+  return std::toString(visited, " in ", changes + (visited ? 1 : 0), " runs");
+}
+
+i32 main()
+{
+  std::HashMultiMap<i32, std::String> dependents;
+  dependents.emplace(1, "a");
+  dependents.emplace(2, "b");
+  dependents.emplace(1, "c");
+  dependents.insert(std::Pair<i32, std::String>(3, "d"));
+  dependents.emplace(1, "e");
+  auto placed = dependents.emplace(2, "f");
+  std::println(dependents.size(), " ", dependents.count(1), " ", dependents.count(2), " ", dependents.count(4), " ", placed->first, placed->second, " ",
+               dependents.find(1)->second, " ", dependents.contains(3), " ", dependents.contains(4), " ", dependents.find(4) == dependents.end());
+  std::println(entriesOf(dependents, 1), " ", entriesOf(dependents, 2), " ", entriesOf(dependents, 3), " ", entriesOf(dependents, 4), " / ", walk(dependents));
+
+  // Copies compare equal whatever the order of a key's entries; another value or another count is unequal.
+  std::HashMultiMap<i32, std::String> copy = dependents;
+  std::HashMultiMap<i32, std::String> reordered = {{2, "f"}, {1, "e"}, {3, "d"}, {1, "c"}, {2, "b"}, {1, "a"}};
+  std::HashMultiMap<i32, std::String> other = {{2, "f"}, {1, "e"}, {3, "d"}, {1, "c"}, {2, "b"}, {1, "x"}};
+  std::println(copy == dependents, " ", reordered == dependents, " ", other == dependents, " ", entriesOf(reordered, 1));
+
+  // erase(position) returns the next entry: of the same key, else the next key's first; the key goes with its last entry.
+  auto second = dependents.find(1);
+  ++second;
+  auto next = dependents.erase(second);
+  std::println(next->first, next->second, " ", entriesOf(dependents, 1), " ", dependents.size());
+  dependents.erase(dependents.find(3));
+  std::println(dependents.contains(3), " ", dependents.count(3), " ", dependents.size(), " / ", walk(dependents));
+  std::println(dependents.erase(2), " ", dependents.erase(2), " ", dependents.size(), " ", entriesOf(dependents, 1));
+
+  // erase(first, last) of a key's range, then insert again.
+  auto ones = copy.equal_range(1);
+  copy.erase(ones.first, ones.second);
+  copy.insert({{1, "g"}, {5, "h"}});
+  std::println(entriesOf(copy, 1), " ", entriesOf(copy, 2), " ", entriesOf(copy, 5), " ", copy.size(), " / ", walk(copy));
+
+  // A move leaves the source empty; merge moves every entry, after those of the same key.
+  std::HashMultiMap<i32, std::String> moved = std::move(copy);
+  std::println(copy.size(), " ", copy.empty(), " ", copy.begin() == copy.end(), " ", moved.size());
+  const std::String* h = &moved.find(5)->second;
+  reordered.merge(moved);
+  std::println(moved.size(), " ", reordered.size(), " ", entriesOf(reordered, 1), " ", entriesOf(reordered, 5), " ", h == &reordered.find(5)->second, " / ",
+               walk(reordered));
+
+  // Every entry of many keys, through growth.
+  std::HashMultiMap<i32, i32> many;
+  for (i32 i = 0; i < 1000; ++i)
+    many.emplace(i % 37, i);
+  i64 sum = 0;
+  for (const std::Pair<i32, i32>& entry : many)
+    sum += entry.second;
+  auto thirtySix = many.equal_range(36);
+  std::println(many.size(), " ", many.count(0), " ", many.count(36), " ", std::distance(thirtySix.first, thirtySix.second), " ", sum, " ", thirtySix.first->second);
+  many.clear();
+  std::println(many.size(), " ", many.begin() == many.end(), " ", many.count(0));
+  return 0;
+}

@@ -1367,6 +1367,9 @@ struct S1 : B16 { int y; };   // 32 bytes; 16 with MSVC's layout
   UTF-8 is not given back as the same bytes.
 - **HashMap and HashSet iterators survive growth** for dereferencing, which `unordered_map`'s need not
   (`library/hash_map_iterator_after_growth`).
+- **HashMultiMap and HashMultiSet keep a key's entries in the order they were inserted**, which
+  `unordered_multimap` and `unordered_multiset` leave unspecified (libstdc++ visits the newest first)
+  (`library/hash_multimap_keeps_every_entry_of_a_key`).
 - **A container holds at most `std::maxContainerSize`**, for every element type, where `max_size()` depends
   on it.
 - **A debug build checks the containers** (kovarex, 2026-11-11): `operator[]` past the end of a Vector, Array,

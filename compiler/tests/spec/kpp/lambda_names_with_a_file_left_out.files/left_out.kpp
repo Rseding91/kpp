@@ -1,0 +1,2 @@
+// Left out of the program (--exclude): a second main.
+i32 main() { return 1; }

@@ -196,7 +196,8 @@ invalidation, complexity, return values of insert/erase/emplace/try_emplace, com
 with stateful and transparent comparators), FastMap/FastSet
 (as specified, including their weaker invalidation rules), sort and stableSort, lowerBound and
 upperBound, PriorityQueue, nthElement (introselect), the checked accessors (`at()` of every container, String's `substr`
-and `erase` throw OutOfRange), HashMap/HashSet (entries in nodes, std's interface, hasher and key equality parameters) and
+and `erase` throw OutOfRange), HashMap/HashSet (entries in nodes, std's interface, hasher and key equality parameters), HashMultiMap/HashMultiSet (each key's
+entries in a list of nodes, std's interface) and
 FastHashMap/FastHashSet (as specified), Deque/Queue/Stack (blocks; references survive pushes and
 pops at both ends), List, SharedPtr/WeakPtr/EnableSharedFromThis (atomic counts, deletion as the
 created type, shared_from_this throwing BadWeakPtr, atomic access), UniquePtr (conversions from UniquePtr<Derived>), UniqueArray (one pointer, its arrays laid out as

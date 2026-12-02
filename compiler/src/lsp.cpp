@@ -3239,7 +3239,11 @@ namespace
         size_t kept = 0;
         for (size_t i = 0; i < cache.symbols.size(); ++i)
           if (!drop[i])
-            cache.symbols[kept++] = std::move(cache.symbols[i]);
+          {
+            if (kept != i) // (one before the first dropped stays: libstdc++ and libc++ empty a std::string moved onto itself)
+              cache.symbols[kept] = std::move(cache.symbols[i]);
+            ++kept;
+          }
         cache.symbols.resize(kept);
       }
       cache.symbolsKnown = true;

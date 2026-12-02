@@ -1,0 +1,22 @@
+// spec: a lambda outside any function is named by its file's name under its root, also in a build that leaves a file out (--exclude, as a project's build leaves out each library's build.kpp): `__lambda_`, the FNV-1a hash of that name and its number, the same in every build of the file, whatever files come before it or are left out, as its private entities' names are (`main.kpp@<the hash>::helper`), in the IR, the PDB and a module's hash; until 2026-12-02, on Linux, macOS and FreeBSD, every file before the one left out was named by its position, its name a std::string moved onto itself, which libstdc++ and libc++ leave empty
+// kpp: --exclude {here}/lambda_names_with_a_file_left_out.files/left_out.kpp
+auto twice = [](i32 v) { return v * 2; };
+
+// A lambda's name outside any function: the FNV-1a hash of its file's name under its root (a file given alone, its own
+// name; a file under a directory given, the directory's name and its path under it) and its number among the file's.
+std::String closureName(std::StringView file, i32 number)
+{
+  u32 hash = 2166136261u;
+  for (char c : file)
+    hash = (hash ^ u8(c)) * 16777619u;
+  return std::toString("__lambda_", std::hex(hash, 8), "_", number);
+}
+
+i32 main()
+{
+  std::StringView mine = typeid(twice).name();
+  std::StringView before = typeid(thrice).name();
+  std::println(mine == closureName("lambda_names_with_a_file_left_out.kpp", 0), " ",
+               before == closureName("lambda_names_with_a_file_left_out.files/before.kpp", 0), " ", twice(21), " ", thrice(3));
+  return 0;
+}
