@@ -16439,11 +16439,13 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
         const Ty* plain = types.decay(value);
         if (impl.conversionRank(objectType, plain) < Impl::NotViable && !(impl.conversionRank(value, cls) < Impl::NotViable))
           return record(e, plain);
-        // (the value converts to the class: by one constructor, [expr.cond] 4, `flag ? number : 5`)
+        // (the value converts to the class: by one constructor, [expr.cond] 4, `flag ? number : 5`; by none, or only by an
+        // explicit one, the error of a copy-initialization from it, as C++'s "incompatible operand types": until 2026-12-02
+        // `c ? holder : 7` built the aggregate Holder{7})
         if (cls->kind == TyKind::Class)
         {
           Expr* converted = object(a, b) ? c->else_ : c->then;
-          checkCopyAmbiguity(argumentType(converted, value, types), cls, converted->token, converted);
+          checkExplicitCopy(argumentType(converted, value, types), cls, converted->token, converted);
           return record(e, cls);
         }
       }

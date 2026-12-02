@@ -1,0 +1,33 @@
+// spec: a conditional of a class object and a value that converts to the class by no implicit constructor, where the class converts to the value's type by no conversion function, is an error, as C++'s "incompatible operand types" ([expr.cond] 4.3): `big ? holder : 7` of an aggregate Holder copy-initializes Holder from 7, which an aggregate takes only in braces, and `big ? strict : 8` takes no constructor that is not marked implicit (design.md "Explicit by default"); `big ? number : 9` takes Number's implicit one (until 2026-12-02 the first built Holder{7} and the second Strict(8))
+// error: conditional_of_a_class_and_a_value_converting_to_neither_is_error.kpp:29: error: an int32 does not convert to Holder: no constructor of Holder takes one, and an aggregate takes its values in braces (Holder{...})
+// error: conditional_of_a_class_and_a_value_converting_to_neither_is_error.kpp:30: error: copy-initialising Strict from int32 by its constructor, which converts only when marked implicit (design.md "Explicit by default"): Strict(...) takes it
+// no-warning: conditional_of_a_class_and_a_value_converting_to_neither_is_error.kpp:31
+struct Holder
+{
+  i32 x = 0;
+};
+
+struct Number
+{
+  implicit Number(i32 value) : value(value) {}
+
+  i32 value = 0;
+};
+
+struct Strict
+{
+  Strict(i32 value) : value(value) {}
+
+  i32 value = 0;
+};
+
+i32 main(i32 argc, char**)
+{
+  Holder holder{3};
+  Number number(4);
+  Strict strict(5);
+  Holder h = argc > 5 ? holder : 7;
+  Strict s = argc > 5 ? strict : 8;
+  Number n = argc > 5 ? number : 9;
+  return h.x + s.value + n.value;
+}
