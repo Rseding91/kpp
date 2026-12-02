@@ -15769,6 +15769,17 @@ auto GlobalScope::Impl::Walker::walkStmt(Stmt* s) -> void
         {
           if (asWritten)
             objectThisWherePointer(value, result); // `return this;` from a function returning C*
+          // `return pick;` from a function returning a function pointer, beside a pick(u32): the function of the result's
+          // type, as for an initializer, which the value is ([over.over]; bindTemplateAddresses). Until 2026-12-02 the
+          // name's first function: "a pointer (void*(uint32)*) does not convert to void*(uint64)* without a cast".
+          if (const Ty* target = types.unqualified(types.stripRef(result));
+              !probesSharedNodes() && !types.isDependent(target) &&
+              (target->kind == TyKind::Function ||
+               ((target->kind == TyKind::Pointer || target->kind == TyKind::MemberPointer) && target->inner && target->inner->kind == TyKind::Function)))
+          {
+            bindTemplateAddresses(value, result);
+            t = value->ty ? value->ty : t;
+          }
           checkExplicitCopy(t, result, value->token, value);
           checkClosureConversion(value, result, value->token); // `return l2;` from a function returning `const decltype(l1)&`
           // `int& get() const { return this->v; }`: the result, a non-const reference, given a const object.
