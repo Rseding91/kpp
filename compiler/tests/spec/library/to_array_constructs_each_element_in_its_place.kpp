@@ -1,0 +1,65 @@
+// spec: toArray (std::to_array) copy-constructs each element of an lvalue array, and move-constructs each of an rvalue one, in its place: none is default-constructed or assigned, so a class that counts them sees three copies and two moves, as C++ prints (`6: 0 defaults, 3 copies, 0 moves, 0 assignments / 9: 0 defaults, 0 copies, 2 moves, 0 assignments`), an element with a const member is made at run time and in a constant (`two 2`), and a long table of a trivial type is one too (`1499`); until 2026-12-02 each element was default-constructed, then assigned, and the const member was an error ("Named is assigned by its implicit assignment, which C++ defines as deleted")
+struct Counted
+{
+  i32 value = 0;
+  static i32 defaults = 0;
+  static i32 copies = 0;
+  static i32 moves = 0;
+  static i32 assignments = 0;
+
+  Counted() { ++This::defaults; }
+  Counted(i32 v) : value(v) {}
+  Counted(const Counted& other) : value(other.value) { ++This::copies; }
+  Counted(Counted&& other) : value(other.value) { ++This::moves; }
+
+  Counted& operator=(const Counted& other)
+  {
+    this.value = other.value;
+    ++This::assignments;
+    return this;
+  }
+
+  Counted& operator=(Counted&& other)
+  {
+    this.value = other.value;
+    ++This::assignments;
+    return this;
+  }
+
+  static void report(i32 sum)
+  {
+    std::print(sum, ": ", This::defaults, " defaults, ", This::copies, " copies, ", This::moves, " moves, ", This::assignments, " assignments");
+    This::defaults = 0;
+    This::copies = 0;
+    This::moves = 0;
+    This::assignments = 0;
+  }
+};
+
+struct Named
+{
+  i32 id;
+  const std::StringView name;
+};
+
+constexpr auto NAMES = std::toArray<Named>({{1, "one"}, {2, "two"}});
+
+i32 main()
+{
+  Counted source[3] = {Counted(1), Counted(2), Counted(3)};
+  Counted::defaults = 0;
+  auto copied = std::toArray(source);
+  Counted::report(copied[0].value + copied[1].value + copied[2].value);
+  std::print(" / ");
+  auto moved = std::toArray({Counted(4), Counted(5)});
+  Counted::report(moved[0].value + moved[1].value);
+  std::println();
+  auto named = std::toArray<Named>({{3, "three"}, {2, "two"}});
+  std::println(named[1].name, " ", NAMES.size());
+  i32 table[1500] = {};
+  for (i32 i = 0; i < 1500; ++i)
+    table[i] = i;
+  auto copiedTable = std::toArray(table);
+  std::println(copiedTable[1499]);
+  return 0;
+}
