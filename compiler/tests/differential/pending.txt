@@ -59,4 +59,3 @@ stdlib-e/fs2: the type of filesystem's path
 stdlib-g2/fs1: the type of filesystem's path
 stdlib-g/pa1: a local of unknown type
 stdlib-g2/time1: a local of unknown type
-templates/ct2: a constexpr variable that is no constant
