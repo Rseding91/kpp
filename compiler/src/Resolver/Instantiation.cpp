@@ -3327,6 +3327,25 @@ auto GlobalScope::Impl::computeDeclaredType(Decl* d, const Subst* subst, int dep
       // const elements; one whose type is deduced stays as deduced.
       if ((v->flags & DF_Constexpr) && t && t->isKnown() && !t->isReference() && !containsAuto(t))
         t = t->kind == TyKind::Array ? types.array(types.qualified(t->inner, true, false), t->count) : types.qualified(t, true, false);
+      // `static constexpr auto parts = { Part(A), Part(B) };`, `constexpr auto numbers = { 5, 6, 7 };`: an InitializerList of the
+      // elements' type ([dcl.type.auto.deduct] 4), from the copy of the initializer that a walk of its own types under the
+      // class's arguments (constInitializerOf, the copy constant evaluation reads): a class template's instance has its own
+      // elements' types, and a use before its file's walk reaches the declaration the type that a use after it has. Until
+      // 2026-12-02 an instance's member stayed `auto` (codegen's "the type const auto of NameExpr": OpenTTD's goal_gui widgets).
+      if (containsAuto(t) && !t->isReference() && v->init && v->init->kind == NodeKind::BraceInitExpr && !v->bracedInit && v->templateParams.empty() &&
+          !(v->parent && v->parent->kind == NodeKind::FunctionDecl))
+      {
+        Span<Decl*> classParams = v->parent && v->parent->kind == NodeKind::ClassDecl ? effectiveParams(v->parent) : Span<Decl*>{};
+        Subst ofClass; // (the class's arguments alone, the record's key, as constValueOfDecl has them)
+        for (Decl* p : classParams)
+          if (const Ty* a = subst ? subst->find(p) : nullptr)
+            ofClass.pairs.push_back({p, a});
+        if (ofClass.pairs.size() == classParams.size()) // (none for the template itself: the walk deduces its own)
+          if (Expr* walked = constInitializerOf(v, ofClass.empty() ? nullptr : &ofClass); walked && walked != v->init && walked->kind == NodeKind::BraceInitExpr)
+            if (const Ty* list = initializerListOfElements(static_cast<BraceInitExpr*>(walked)))
+              if (const Ty* deduced = deduceVariable(v, t, list, walked); deduced && deduced->isKnown() && !containsAuto(deduced))
+                return (v->flags & DF_Constexpr) && !deduced->isReference() ? types.qualified(deduced, true, false) : deduced;
+      }
       if (containsAuto(t) && v->init && subst && !subst->empty() && v->parent && v->parent->kind == NodeKind::ClassDecl &&
           (v->flags & DF_Static))
       {

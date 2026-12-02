@@ -178,8 +178,9 @@
 
   // A variable's type as written, or, for a class template written without its arguments
   // (`constexpr Array names = {...}`, CTAD), the type the walk deduced for it, unless that depends
-  // on an instance's arguments.
-  const Ty* constDeducedType(VariableDecl* v, const Ty* written);
+  // on an instance's arguments; `auto` from a brace list, the InitializerList of its elements' type
+  // as walked, the copy of the initializer evaluated (constInitializerOf's, an instance's) where given.
+  const Ty* constDeducedType(VariableDecl* v, const Ty* written, Expr* walked = nullptr);
 
   // The enumerators' values found so far by the enum evaluations running on this thread
   // (constValueOfDecl), innermost first.
