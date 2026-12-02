@@ -404,8 +404,9 @@ auto codegen::Emitter::enumIntrinsic(int which, CallExpr* c) -> Value
   Decl* def = global.definitionOf(e->decl);
   auto* en = static_cast<EnumDecl*>(def ? def : e->decl);
   std::string k = llType(enumUnderlying(e), c);
-  // (An enumeration of a class template's: each instance has its values, and a function of its own.)
-  std::string name = "@\"kpp.enumName." + qualifiedName(en) + (e->args.empty() ? "" : "." + types.toString(e, &symbols)) + "\"";
+  // (An enumeration of a class template's: each instance has its values, and a function of its own. One in a specialisation:
+  // the specialisation's arguments, `Box<T*>::Kind` beside Box's own, withSpecialisationArgs.)
+  std::string name = "@\"kpp.enumName." + withSpecialisationArgs(qualifiedName(en), en) + (e->args.empty() ? "" : "." + types.toString(e, &symbols)) + "\"";
   if (declaredNames.claim(name))
   {
     emittingShared = true;

@@ -1,0 +1,73 @@
+// spec: a static data member of a class nested in a class template (that is no template itself) is one variable per instance of the template, as in C++: `Outer<1>::Inner::count` and `Outer<2>::Inner::count` are two, through the class's name, an object of it and `This::count` in its member function, a class nested two deep, one in a partial specialization, and one whose initializer reads the template's parameter; a nested class template's (`Outer<1>::Deep<i32>::count`) likewise; clang and g++ print the same
+// found 2026-12-02 testing a class template's base nested in another (RapidJSON's SelectIfImpl<C>::Apply): until then such a member was one variable for every instance ("Outer::Inner::count"), silently: `qualified 5 5`, `member function 8 9`, `address true`, `through an object 8 8 8 8`, `two deep 7 7` and `partial 9 9 101 101`; and one whose initializer reads the template's parameter was an error, "a use of the global Outer::Inner::scaled, whose definition failed"
+template <i32 N>
+struct Outer
+{
+  struct Inner
+  {
+    static i32 count = 0;
+    static i32 scaled = N * 10;
+
+    i32 bump() { return ++This::count; }
+  };
+
+  struct Mid
+  {
+    struct Innermost
+    {
+      static i32 count = 0;
+    };
+  };
+
+  template <typename T>
+  struct Deep
+  {
+    static i32 count = 0;
+  };
+};
+
+template <typename T>
+struct Box
+{
+  struct Inner
+  {
+    static i32 count = 0;
+  };
+};
+
+template <typename T>
+struct Box<T*>
+{
+  struct Inner
+  {
+    static i32 count = 100;
+  };
+};
+
+i32 main()
+{
+  Outer<1>::Inner::count += 5;
+  std::println("qualified ", Outer<1>::Inner::count, " ", Outer<2>::Inner::count);
+  Outer<3>::Inner a;
+  Outer<4>::Inner b;
+  a.bump();
+  a.bump();
+  i32 third = a.bump();
+  std::println("member function ", third, " ", b.bump());
+  std::println("address ", &Outer<1>::Inner::count == &Outer<2>::Inner::count);
+  Outer<5>::Inner c;
+  Outer<6>::Inner d;
+  Outer<5>::Inner* p = &c;
+  c.count = 7;
+  p->count += 1;
+  std::println("through an object ", c.count, " ", d.count, " ", Outer<5>::Inner::count, " ", Outer<6>::Inner::count);
+  std::println("parameter ", Outer<1>::Inner::scaled, " ", Outer<2>::Inner::scaled);
+  Outer<1>::Mid::Innermost::count = 7;
+  std::println("two deep ", Outer<1>::Mid::Innermost::count, " ", Outer<2>::Mid::Innermost::count);
+  Outer<1>::Deep<i32>::count = 8;
+  std::println("nested template ", Outer<1>::Deep<i32>::count, " ", Outer<2>::Deep<i32>::count, " ", Outer<1>::Deep<f64>::count);
+  Box<i32>::Inner::count = 9;
+  Box<i32*>::Inner::count += 1;
+  std::println("partial ", Box<i32>::Inner::count, " ", Box<f64>::Inner::count, " ", Box<i32*>::Inner::count, " ", Box<f64*>::Inner::count);
+  return 0;
+}

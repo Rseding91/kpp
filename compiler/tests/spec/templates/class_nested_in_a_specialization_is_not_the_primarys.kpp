@@ -1,0 +1,109 @@
+// spec: a class or enumeration nested in a specialization of a class template is its own, not the one of that name in the primary or in another specialization: a template's instance over it (`std::Vector<Box<i32*>::Inner>`, a function template's) is its own, a member function of Box<T*>'s Inner runs Box<T*>'s body, the member functions and static members of the classes nested in two explicit specializations are two, and an enumeration nested in a specialization prints its own enumerators; clang and g++ print the same
+// found 2026-12-02 testing static members of nested classes: until then such a class's names in the program were those of the primary's (`Box::Inner<int32>` for the Inner of Box<int32> and of Box<int32*>, `Box::Inner` for those of two explicit specializations), so that one instance served both, silently (`instances 12 12 48 48`, `elements 1 81 6 7`, the partial's get() 400, `enumerations Banana Kind<int32>(2) Green Green`), and two explicit specializations' member functions and static members were defined twice, which clang refused
+template <typename T>
+struct Box
+{
+  struct Inner
+  {
+    i32 a = 1;
+
+    i32 get() const { return this.a; }
+  };
+
+  enum class Kind
+  {
+    Apple,
+    Banana
+  };
+};
+
+template <typename T>
+struct Box<T*>
+{
+  struct Inner
+  {
+    i64 a = 2;
+    i64 b = 3;
+    i64 c = 4;
+
+    i32 get() const { return i32(this.a + this.b + this.c) * 100; }
+  };
+
+  enum class Kind
+  {
+    Xylophone,
+    Yacht,
+    Zebra
+  };
+};
+
+template <>
+struct Box<f32>
+{
+  struct Inner
+  {
+    static i32 made = 0;
+
+    i32 get() const { return i32(this.x + this.y); }
+
+    i64 x = 5;
+    i64 y = 6;
+  };
+
+  enum class Kind
+  {
+    Red,
+    Green
+  };
+};
+
+template <>
+struct Box<f64>
+{
+  struct Inner
+  {
+    static i32 made = 100;
+
+    i32 get() const { return this.z; }
+
+    i8 z = 7;
+  };
+
+  enum class Kind
+  {
+    Up,
+    Down
+  };
+};
+
+template <typename T>
+i64 sizes(const std::Vector<T>& items)
+{
+  i64 sum = 0;
+  for (const T& item : items)
+    sum += i64(sizeof(item));
+  return sum;
+}
+
+i32 main()
+{
+  std::Vector<Box<i32>::Inner> primary;
+  std::Vector<Box<i32*>::Inner> partial;
+  std::Vector<Box<f32>::Inner> wide;
+  std::Vector<Box<f64>::Inner> narrow;
+  for (i32 i = 0; i < 3; ++i)
+  {
+    primary.push_back(Box<i32>::Inner());
+    partial.push_back(Box<i32*>::Inner());
+    wide.push_back(Box<f32>::Inner());
+    narrow.push_back(Box<f64>::Inner());
+  }
+  std::println("instances ", sizes(primary), " ", sizes(partial), " ", sizes(wide), " ", sizes(narrow));
+  std::println("elements ", primary[2].a, " ", partial[2].c, " ", wide[2].y, " ", narrow[2].z);
+  std::println("member functions ", primary[0].get(), " ", partial[0].get(), " ", wide[0].get(), " ", narrow[0].get());
+  Box<f32>::Inner::made += 1;
+  Box<f64>::Inner::made += 2;
+  std::println("static members ", Box<f32>::Inner::made, " ", Box<f64>::Inner::made);
+  std::println("enumerations ", Box<i32>::Kind::Banana, " ", Box<i32*>::Kind::Zebra, " ", Box<f32>::Kind::Green, " ", Box<f64>::Kind::Down);
+  return 0;
+}

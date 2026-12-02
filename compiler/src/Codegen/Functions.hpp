@@ -28,9 +28,12 @@
 
     // q, the qualified name of a member d, with the arguments written for the full specialisation
     // owning d (`template<> struct Limits<int>`) before the member's own name, so that the members
-    // of two specialisations of one template differ (`Flag<true>::value`, `Flag<false>::value`).
+    // of two specialisations of one template differ (`Flag<true>::value`, `Flag<false>::value`),
+    // and for each specialisation around d's class after its name (`Box<f32>::Inner::get`).
     // Unchanged for a member of any other class.
     std::string withSpecialisationArgs(std::string q, Decl* d);
+    // The arguments written for a specialisation, as its members' names spell them (`int32, 3`).
+    std::string specialisationArgs(ClassDecl* spec);
 
     std::string computeFunctionName(FunctionDecl* f, const TemplateArgs& args, const Ty* classTy);
 
