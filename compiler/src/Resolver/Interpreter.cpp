@@ -7325,15 +7325,44 @@ auto GlobalScope::Impl::constRunConstructor(FunctionDecl* ctor, const Ty* t, con
   size_t nb = layout->bases.size(), nf = layout->fields.size();
   std::vector<const FunctionDecl::CtorInit*> written(nb + nf, nullptr);
   // `T() : tag(2), b(9) {}` with b a member of T's anonymous union: the anonymous member made as without one,
-  // then b written in it (until 2026-11-10 no constant; thread A's battery).
+  // then b written in it (until 2026-11-10 no constant; thread A's battery). A member of an anonymous member in it too:
+  // `FIndex3i(int A, int B, int C) : A(A), B(B), C(C)` of Unreal's GeometryCore, its A, B and C an anonymous struct's
+  // in an anonymous union beside `int ABC[3]` (until 2026-12-02 no constant: "the constexpr variable InvalidTriangle
+  // is no constant").
   struct InnerInit
   {
-    size_t part;  // the anonymous member's, among the bases and fields
-    size_t inner; // the member's within it
-    const ConstClassLayout* layout;
+    size_t part;               // the anonymous member's, among the bases and fields
+    std::vector<size_t> inner; // the member's within it, through the anonymous members in it
+    std::vector<const Ty*> through; // the types of those anonymous members, one fewer than inner
+    const ConstClassLayout* layout; // the innermost one's, which holds the member
     const FunctionDecl::CtorInit* init;
   };
   std::vector<InnerInit> innerInits;
+  // (the member named symbol in an anonymous member's layout, or in one of its own anonymous members)
+  std::function<bool(const ConstClassLayout*, uint32_t, InnerInit&, int)> findInner = [&](const ConstClassLayout* inner, uint32_t symbol,
+                                                                                         InnerInit& into, int level) -> bool
+  {
+    for (size_t j = 0; j < inner->fields.size(); ++j)
+      if (inner->fields[j] && !inner->fields[j]->name.empty() && inner->fields[j]->name.last().symbol == symbol)
+      {
+        into.inner.push_back(j);
+        into.layout = inner;
+        return true;
+      }
+    if (level > 8)
+      return false;
+    for (size_t j = 0; j < inner->fields.size(); ++j)
+      if (const ConstClassLayout* deeper = !inner->fields[j] ? constLayoutOf(inner->fieldTypes[j], depth + 1) : nullptr)
+      {
+        into.inner.push_back(j);
+        into.through.push_back(inner->fieldTypes[j]);
+        if (findInner(deeper, symbol, into, level + 1))
+          return true;
+        into.inner.pop_back();
+        into.through.pop_back();
+      }
+    return false;
+  };
   for (const FunctionDecl::CtorInit& init : ctor->ctorInits)
   {
     if (absentMemberInit(layout->decl, init))
@@ -7350,12 +7379,14 @@ auto GlobalScope::Impl::constRunConstructor(FunctionDecl* ctor, const Ty* t, con
       }
     for (size_t i = 0; i < nf && !found && init.member.parts.size() == 1; ++i)
       if (const ConstClassLayout* inner = !layout->fields[i] ? constLayoutOf(layout->fieldTypes[i], depth + 1) : nullptr)
-        for (size_t j = 0; j < inner->fields.size() && !found; ++j)
-          if (inner->fields[j] && !inner->fields[j]->name.empty() && inner->fields[j]->name.last().symbol == symbol)
-          {
-            innerInits.push_back({nb + i, j, inner, &init});
-            found = true;
-          }
+      {
+        InnerInit into{nb + i, {}, {}, nullptr, &init};
+        if (findInner(inner, symbol, into, 0))
+        {
+          innerInits.push_back(std::move(into));
+          found = true;
+        }
+      }
     size_t sameName = 0, namedBase = 0;
     for (size_t b = 0; b < nb && !found; ++b)
       if (layout->bases[b]->decl && !static_cast<ClassDecl*>(layout->bases[b]->decl)->name.empty() &&
@@ -7570,11 +7601,29 @@ auto GlobalScope::Impl::constRunConstructor(FunctionDecl* ctor, const Ty* t, con
     for (const InnerInit& ii : innerInits)
       if (ii.part == k)
       {
-        std::optional<ConstValue> v = initialize(*ii.init, ii.layout->fieldTypes[ii.inner]);
         ConstPlace in = at;
-        in.path.push_back(ii.inner);
-        in.type = ii.layout->fieldTypes[ii.inner];
-        in.bits = ii.layout->fieldBits[ii.inner];
+        in.bits = 0;
+        // (an anonymous member on the way that its union does not hold, another member's default initializer having
+        // made the union, is made empty first: the member a mem-initializer names is the one C++ initializes, the
+        // other's default initializer is not used, [class.base.init] 9)
+        for (size_t level = 0; level + 1 < ii.inner.size(); ++level)
+        {
+          in.path.push_back(ii.inner[level]);
+          in.type = ii.through[level];
+          ConstPlace there = constResolve(in);
+          const ConstValue* now = &there.binding().value;
+          for (size_t step : there.path)
+            now = now && now->isObject() && step < now->parts->size() ? &(*now->parts)[step] : nullptr;
+          if (now && now->isObject())
+            continue;
+          std::optional<ConstValue> empty = constEmpty(ii.through[level], false, depth + 1);
+          if (!empty || !constWrite(in, *empty))
+            return std::nullopt;
+        }
+        in.path.push_back(ii.inner.back());
+        in.type = ii.layout->fieldTypes[ii.inner.back()];
+        in.bits = ii.layout->fieldBits[ii.inner.back()];
+        std::optional<ConstValue> v = initialize(*ii.init, in.type);
         if (!v || !constWrite(in, *v))
           return std::nullopt;
       }

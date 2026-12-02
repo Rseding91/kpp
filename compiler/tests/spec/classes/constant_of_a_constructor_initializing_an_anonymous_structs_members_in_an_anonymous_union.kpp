@@ -1,0 +1,37 @@
+// spec: a constexpr constructor whose initializers name the members of an anonymous struct inside an anonymous union makes a constant (`constexpr Index3(i32 a, i32 b, i32 c) : A(a), B(b), C(c) {}` beside the union's `i32 ABC[3] = {-1, -1, -1};`): the struct is the member the union holds, the other member's default initializer unused ([class.base.init] 9); a static constexpr member of the class initialized in another class, a global, the default constructor's ABC (`unset{}`)
+// found 2026-12-02 converting Unreal's GeometryCore: FIndex3i and FIndex2i, whose FDynamicMesh3::InvalidTriangle{InvalidID, InvalidID, InvalidID} and InvalidEdge were "no constant"
+struct Index3
+{
+  union
+  {
+    struct
+    {
+      i32 A;
+      i32 B;
+      i32 C;
+    };
+    i32 ABC[3] = { -1, -1, -1 };
+  };
+
+  constexpr Index3() = default;
+  constexpr Index3(i32 a, i32 b, i32 c) : A(a), B(b), C(c) {}
+};
+
+class Mesh
+{
+public:
+  static constexpr i32 InvalidID = -1;
+  static constexpr Index3 InvalidTriangle{This::InvalidID, This::InvalidID, This::InvalidID};
+};
+
+constexpr Index3 corner{1, 2, 3};
+static_assert(corner.B == 2);
+static_assert(Mesh::InvalidTriangle.C == -1);
+constexpr Index3 unset{};
+static_assert(unset.ABC[1] == -1);
+
+i32 main()
+{
+  std::println(corner.A, " ", corner.C, " ", Mesh::InvalidTriangle.A, " ", unset.ABC[2]);
+  return 0;
+}
