@@ -1,0 +1,53 @@
+// spec: isNothrowDefaultConstructible of a class template's instance whose default member initializer names a constant template parameter (`T value{Invalid}`, `T value = End` of `template<typename T, T End, T Invalid>`) decides it as C++ does: the argument is a constant of a scalar type in the instance, which a built-in conversion makes the member's value, throwing nothing ([except.spec] 8); and Vector::resize's `if constexpr` on it compiles. Until 2026-12-02 it was undecided: "the trait isNothrowDefaultConstructible is no constant the compiler could evaluate", and in Vector::resize "the condition of an if constexpr is not a constant expression". Every line is what clang with libstdc++ prints for the C++ with std::is_nothrow_default_constructible_v and std::vector
+// found by the OpenTTD thread (2026-12-02): OpenTTD's PoolID (`TBaseType value{TInvalid};` of `template <typename TBaseType, typename TTag, TBaseType TEnd, TBaseType TInvalid>`), whose std::vector<EngineID>'s and std::vector<ObjectSpec>'s resize did not compile
+template<typename T, typename Tag, T End, T Invalid>
+class Id
+{
+public:
+  Id() = default;
+  Id(T value) : value(value) {}
+  T base() const noexcept { return this.value; }
+
+private:
+  T value{Invalid};
+};
+template<typename T, T End>
+struct Last
+{
+  T value = End;
+};
+template<typename T, T First, T Step>
+struct Range
+{
+  T first{First};
+  T step = Step;
+  std::Vector<T> seen;
+};
+struct EngineTag
+{
+};
+using EngineID = Id<u16, EngineTag, 64000, 0xFFFF>;
+struct Spec
+{
+  EngineID engine;
+  Last<i64, -7> last;
+};
+template<typename T>
+void report(const char* name)
+{
+  std::Vector<T> v;
+  v.resize(2);
+  std::println(name, " ", std::isNothrowDefaultConstructible<T>, " ", v.size());
+}
+int main()
+{
+  report<EngineID>("EngineID");
+  report<Last<i64, -7>>("Last");
+  report<Range<u8, 3, 250>>("Range");
+  report<Spec>("Spec");
+  std::Vector<Spec> specs;
+  specs.resize(3);
+  Range<u8, 3, 250> range;
+  std::println(specs[2].engine.base(), " ", specs[2].last.value, " ", range.first, " ", range.step);
+  return 0;
+}
