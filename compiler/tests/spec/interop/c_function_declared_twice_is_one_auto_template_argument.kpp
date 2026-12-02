@@ -1,0 +1,51 @@
+// spec: a C function declared twice, by a program's import of its header and by the library (stdlib/clib declares stdio.h's functions as stdio.h has them), is one function as the argument of a `template<auto F>`, as it is in a call: `Holder<fclose>` and `Holder<&fclose>` are one class (`true`), and a std::UniquePtr whose deleter calls its argument, `AutoRelease<FILE, fclose>`, closes the file, which flushes what was written (`abc`). Until 2026-12-01 the two declarations made an overload set that gave the parameter no argument: "the argument for F is a constant the compiler could not evaluate", and a member of such a type had none
+// openttd: misc/autorelease.hpp's `template <typename T, auto Tfunc> using AutoRelease = std::unique_ptr<T, DeleterFromFunc<Tfunc>>;` and fileio_type.h's FileHandle, `AutoRelease<FILE, fclose> f;`: 137 of its build's errors, the layouts of FileHandle and std::Optional<FileHandle>
+extern "C" import "stdio.h";
+
+template<auto F>
+struct Holder
+{
+  i32 marker = 3;
+};
+
+template<auto Tfunc>
+struct DeleterFromFunc
+{
+  template<typename T>
+  void operator()(T* arg) const
+  {
+    if (arg != nullptr)
+      Tfunc(arg);
+  }
+};
+
+template<typename T, auto Tfunc>
+using AutoRelease = std::UniquePtr<T, DeleterFromFunc<Tfunc>>;
+
+class FileHandle
+{
+public:
+  FileHandle(FILE* f) : f(f) {}
+
+  implicit operator FILE*() { return this.f.get(); }
+
+private:
+  AutoRelease<FILE, fclose> f;
+};
+
+i32 main()
+{
+  const char* path = "c_function_declared_twice_is_one_auto_template_argument.out";
+  std::println(std::isSame<Holder<fclose>, Holder<&fclose>>, " ", Holder<fopen>().marker);
+  {
+    FileHandle out(fopen(path, "wb"));
+    fputs("abc", out);
+  }
+  FILE* in = fopen(path, "rb");
+  char text[4] = {};
+  usize read = fread(text, 1, 3, in);
+  fclose(in);
+  remove(path);
+  std::println(read, " ", std::StringView(text));
+  return 0;
+}

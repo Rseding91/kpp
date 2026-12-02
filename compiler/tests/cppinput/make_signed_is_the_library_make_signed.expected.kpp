@@ -1,0 +1,21 @@
+// cppinput: std::MakeSigned<T> and `typename std::MakeSigned<T>` are the library's std::MakeSigned<T>, as
+// make_unsigned's are its MakeUnsigned: OpenTTD's core/math_func.hpp ClampTo, `using BiggerSignedType = typename
+// std::MakeSigned<BiggerType>;`. Until 2026-12-02 the library had no MakeSigned: "'make_signed' is not declared".
+
+template <typename To, typename From>
+constexpr To ClampTo(From value)
+{
+	using BiggerType = std::Conditional<(sizeof(From) > sizeof(To)), From, To>;
+	using BiggerSignedType = std::MakeSigned<BiggerType>;
+	return static_cast<To>(std::clamp<BiggerSignedType>(value, std::Limits<To>::lowest(), std::Limits<To>::max()));
+}
+
+i32 main()
+{
+	std::MakeSigned<u32> negative = -3;
+	i32 failures = 0;
+	if (ClampTo<u8>(i64(-5)) != 0 || ClampTo<u8>(i64(300)) != 255) ++failures;
+	if (ClampTo<u16>(i32(1000)) != 1000) ++failures;
+	if (negative >= 0 || !std::isSame<std::MakeSigned<u16>, i16>) ++failures;
+	return failures;
+}

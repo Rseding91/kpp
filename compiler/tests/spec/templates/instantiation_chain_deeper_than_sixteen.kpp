@@ -1,0 +1,41 @@
+// spec: a function instantiation nests 64 deep in the checker, as in codegen (design.md 3, "Instantiation depth"): the checker stopped at 16, so a call whose type needs a deeper chain of instances had none, and codegen refused it: element 15 and on of a 28-element Tuple through a template's deduction, `std::get<I>(t)` being a chain of I + 2 get instances ("a call to post whose template arguments could not be deduced"), and an `auto` function recursing 60 deep ("the type auto of FunctionDecl") (`command 14`, `command 15`, `command 27`, `28 60`)
+// openttd: network_command.cpp's UnpackNetworkCommand, `Command<Tcmd>::PostFromNet(cp.err_msg, std::get<Tcb>(_callback_tuple), cp.my_cmd, args);` for Tcb 15 and up of _callback_tuple's 28 callbacks: 603 of the build's errors, "a call to CommandHelper::PostFromNet whose template arguments could not be deduced"
+using Callback = void(i32 command);
+
+void report(i32 command) { std::println("command ", command); }
+
+private constexpr auto callbacks = std::makeTuple((Callback*)nullptr, &report, &report, &report, &report, &report, &report, &report, &report,
+                                                  &report, &report, &report, &report, &report, &report, &report, &report, &report,
+                                                  &report, &report, &report, &report, &report, &report, &report, &report, &report, &report);
+
+template<typename C>
+void post(i32 command, C* callback)
+{
+  if (callback)
+    callback(command);
+}
+
+template<usize I>
+void unpack()
+{
+  post(i32(I), std::get<I>(callbacks));
+}
+
+template<i32 N>
+auto countDown()
+{
+  if constexpr (N == 0)
+    return 0;
+  else
+    return countDown<N - 1>() + 1;
+}
+
+i32 main()
+{
+  unpack<0>();
+  unpack<14>();
+  unpack<15>();
+  unpack<27>();
+  std::println(std::tupleSize<decltype(callbacks)>, " ", countDown<60>());
+  return 0;
+}

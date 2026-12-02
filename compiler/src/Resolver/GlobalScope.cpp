@@ -182,6 +182,33 @@ void GlobalScope::finishIndex()
       }
     }
   }
+  // `template<Kind K>` is a constant parameter of the type Kind, or a type parameter constrained by the concept Kind
+  // (classifyTemplateParam): told apart here, before the out-of-line definitions below convert the first types, with the
+  // names in declaration order (what a lookup finds does not depend on which thread indexed a name first), and again
+  // below for what they index. Until 2026-12-02 it was told only below: the member `template <> i32
+  // Registry<StationID>::count()` converted `using StationID = ID<u16, struct StationTag, 65535, 65535>;` while ID's `T
+  // TEnd` was a type parameter, so its arguments stayed int 65535 (normalizeValueArgs converts a constant parameter's
+  // only), the alias kept that instance, and `ID<u16, StationTag, 65535, 65535>` written elsewhere was another class
+  // (u16 65535): a parameter of StationID's type took no StationID, and Registry<StationID>'s specialization was not the
+  // one an instance written so used, silently (OpenTTD's `using AirportClassID = PoolID<uint8_t, struct AirportClassIDTag,
+  // 16, UINT8_MAX>;`, whose NewGRFClass<AirportSpec, AirportClassID> newgrf_airport.cpp's `template <> void
+  // AirportClass::InsertDefaults()` specializes, failed its static_assert of std::isBaseOf<NewGRFSpecBase<Tindex>, Tspec>).
+  std::sort(impl->privateScopes.begin(), impl->privateScopes.end(), [](const auto& a, const auto& b) { return a.first->index < b.first->index; });
+  {
+    std::unordered_set<Scope*> ordered;
+    impl->sortEntries(&impl->root, ordered, true);
+    for (auto& [file, own] : impl->privateScopes)
+      impl->sortEntries(own, ordered, true);
+  }
+  impl->collectTemplateParamNames(&impl->root);
+  for (auto& [file, own] : impl->privateScopes)
+    impl->collectTemplateParamNames(own);
+  for (auto& [f, context] : impl->deferredFunctions)
+    for (Decl* p : f->templateParams)
+      impl->classifyTemplateParam(static_cast<TemplateParamDecl*>(p), impl->lexicalScopeOf(f), f->templateParams);
+  for (auto& [v, context] : impl->deferredVariables)
+    for (Decl* p : v->templateParams)
+      impl->classifyTemplateParam(static_cast<TemplateParamDecl*>(p), context, v->templateParams);
   // Attach out-of-line member function definitions to their class scope.
   std::vector<FunctionDecl*> attached; // to a class: each must match a declaration (checked below)
   impl->attachOutOfLine(attached);
@@ -250,7 +277,6 @@ void GlobalScope::finishIndex()
   impl->reportSpecializationsOfNothing();
   std::unordered_set<Scope*> seen;
   impl->sortEntries(&impl->root, seen);
-  std::sort(impl->privateScopes.begin(), impl->privateScopes.end(), [](const auto& a, const auto& b) { return a.first->index < b.first->index; });
   std::sort(impl->libraryScopes.begin(), impl->libraryScopes.end(),
             [&](const Scope* a, const Scope* b) { return impl->symbols.name(a->name) < impl->symbols.name(b->name); });
   std::sort(impl->programNamespaces.begin(), impl->programNamespaces.end(),
@@ -1422,7 +1448,7 @@ std::vector<std::string> GlobalScope::topLevelClashes()
 FunctionDecl* GlobalScope::enumOperator(uint32_t punctuator, const Ty* lhs, const Ty* rhs, Decl* context)
 {
   FunctionDecl* f = findFreeOperator(punctuator, lhs, rhs, context);
-  return impl->takesEnumOperands(f, lhs, rhs) ? f : nullptr;
+  return lhs && rhs && impl->takesEnumOperands(f, {lhs, rhs}) ? f : nullptr;
 }
 
 const Ty* GlobalScope::typeOfDecl(Decl* d) { return impl->declaredTypeOf(d, nullptr, 0); }
@@ -2081,13 +2107,14 @@ std::optional<std::string> GlobalScope::runBuild(std::string_view configuration,
 }
 
 // typeOfAstIn's and templateArgumentIn's context: the scope, parameters and aliases at node t written in context, under args.
-const Ty* GlobalScope::inTypeContextOf(Node* t, Decl* param, bool asArgument, Decl* context, const TemplateArgs& args, const TemplateArgs* earlier)
+const Ty* GlobalScope::inTypeContextOf(Node* t, Decl* param, bool asArgument, Decl* context, const TemplateArgs& args,
+                                       const TemplateArgs* earlier, bool inClass)
 {
   Impl::DeclContext dc;
   impl->declContextFor(context, dc);
   // A type written inside a class (`super` in `using super::super;`, the base initializer of an
   // inherited constructor): its members and the injected names of its bases are in scope.
-  if (context && (context->kind == NodeKind::ClassDecl || context->kind == NodeKind::EnumDecl) && context->ownScope)
+  if (inClass && context && (context->kind == NodeKind::ClassDecl || context->kind == NodeKind::EnumDecl) && context->ownScope)
     dc.scope = context->ownScope;
   Subst s = toSubst(args);
   if (impl->instanceSubstOf(context))
@@ -2135,6 +2162,11 @@ const Ty* GlobalScope::inTypeContextOf(Node* t, Decl* param, bool asArgument, De
 const Ty* GlobalScope::typeOfAstIn(Type* t, Decl* context, const TemplateArgs& args)
 {
   return inTypeContextOf(t, nullptr, false, context, args);
+}
+
+const Ty* GlobalScope::baseTypeIn(Type* t, ClassDecl* c, const TemplateArgs& args)
+{
+  return inTypeContextOf(t, nullptr, false, c, args, nullptr, false);
 }
 
 bool GlobalScope::methodDescriptorsOf(const Ty* cls, std::vector<const Ty*>& out)

@@ -1,0 +1,104 @@
+// spec: an operator on an enumeration operand calls an operator function template declared for it as it calls a function ([over.match.oper], [temp.deduct.call]): its parameters deduced from the operands and its defaulted ones filled (`std::EnableIf<..., bool> = true`, `typename = std::EnableIf<...>`), a candidate where it takes the enumeration as it is; prefix and postfix `++`, prefix `--`, binary `+` and `-` and compound `+=`, through `std::iota` too, at run time and at compile time, and of an unscoped enumeration, whose number the built-in operator takes, the template the better match. OpenTTD's core/enum_type.hpp declares them so for the enumerations a trait marks (DECLARE_ENUM_AS_SEQUENTIAL, DECLARE_INCREMENT_DECREMENT_OPERATORS, DECLARE_ENUM_AS_ADDABLE); here their bodies wrap around, as no built-in operator does. clang's and g++'s output
+// found by the OpenTTD thread (2026-12-01): a template was never an enumeration's operator, so `Zoom::Max + 2` was codegen's "+ on a value of an enum class" (42 of OpenTTD's errors: ZoomLevel, DiagDirection, Colours, LockPart, VehicleType, ClientID), and silently the constant evaluator ran the built-in operators (`walk()` 7674 for 3310) and `Q4 + 1` was the built-in addition's 4 for 0
+template <typename E>
+constexpr std::UnderlyingType<E> to_underlying(E e) { return static_cast<std::UnderlyingType<E>>(e); }
+
+template <typename E>
+struct is_enum_sequential
+{
+  static constexpr bool value = false;
+};
+template <typename E>
+constexpr bool is_enum_sequential_v = is_enum_sequential<E>::value;
+template <typename E>
+constexpr i32 wrapped(i32 n) { return (n % is_enum_sequential<E>::count + is_enum_sequential<E>::count) % is_enum_sequential<E>::count; }
+
+template <typename E, std::EnableIf<is_enum_sequential_v<E>, bool> = true>
+constexpr E& operator++(E& e)
+{
+  e = static_cast<E>(wrapped<E>(to_underlying(e) + 1));
+  return e;
+}
+
+template <typename E, std::EnableIf<is_enum_sequential_v<E>, bool> = true>
+constexpr E operator++(E& e, i32)
+{
+  E old = e;
+  ++e;
+  return old;
+}
+
+template <typename E, std::EnableIf<is_enum_sequential_v<E>, bool> = true>
+constexpr E& operator--(E& e)
+{
+  e = static_cast<E>(wrapped<E>(to_underlying(e) - 1));
+  return e;
+}
+
+template <typename E, std::EnableIf<is_enum_sequential_v<E>, bool> = true>
+constexpr E operator+(E e, i32 offset) { return static_cast<E>(wrapped<E>(to_underlying(e) + offset)); }
+
+template <typename E, std::EnableIf<is_enum_sequential_v<E>, bool> = true>
+constexpr E& operator+=(E& e, i32 offset)
+{
+  e = e + offset;
+  return e;
+}
+
+template <typename E, std::EnableIf<is_enum_sequential_v<E>, bool> = true>
+constexpr E operator-(E e, i32 offset) { return static_cast<E>(wrapped<E>(to_underlying(e) - offset)); }
+template <typename E, std::EnableIf<is_enum_sequential_v<E>, bool> = true>
+constexpr auto operator-(E a, E b) { return wrapped<E>(to_underlying(a) - to_underlying(b)); }
+
+enum class Zoom : i8 { Min, In2x, Normal, Out2x, Max = Out2x };
+template <>
+struct is_enum_sequential<Zoom>
+{
+  static const bool value = true;
+  static constexpr i32 count = 4;
+};
+
+// (unscoped: the built-in + takes it too, through its number, and the template takes it better)
+enum Quarter : i32 { Q1, Q2, Q3, Q4 };
+template <>
+struct is_enum_sequential<Quarter>
+{
+  static const bool value = true;
+  static constexpr i32 count = 4;
+};
+
+// (any enumeration plus a Tab: OpenTTD's DECLARE_ENUM_AS_ADDABLE, a defaulted type parameter)
+enum class Tab : u8 { General, Cargo, Info };
+template <typename Other, typename = std::EnableIf<std::isEnum<Other>, Other>>
+constexpr Other operator+(Other m1, Tab m2) { return static_cast<Other>(to_underlying(m1) + to_underlying(m2) * 10); }
+enum Widgets : i32 { WID_TITLE, WID_TAB_FIRST };
+
+constexpr i32 walk()
+{
+  Zoom z = Zoom::Out2x;
+  ++z;
+  z += 3;
+  Zoom w = z++;
+  --z;
+  Quarter q = Q4;
+  ++q;
+  return to_underlying(w) * 1000 + to_underlying(z) * 100 + (Zoom::Min - Zoom::Out2x) * 10 + q;
+}
+
+i32 main()
+{
+  Zoom z = Zoom::Max + 2;
+  Zoom back = Zoom::Min - 1;
+  Zoom c = Zoom::Max;
+  Zoom old = c++;
+  ++c;
+  Zoom zooms[3];
+  std::iota(zooms, zooms + 3, Zoom::Out2x);
+  i32 quarter = Q4 + 1;
+  Widgets tab = WID_TAB_FIRST + Tab::Info;
+  constexpr i32 walked = walk();
+  static_assert(walked == 3310);
+  std::println(to_underlying(z), " ", to_underlying(back), " ", to_underlying(old), " ", to_underlying(c), " ", to_underlying(zooms[2]), " ", quarter, " ",
+               i32(tab), " ", walked, " ", i32(Zoom::Min - Zoom::Out2x));
+  return 0;
+}

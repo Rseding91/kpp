@@ -1367,26 +1367,161 @@
       }
       // `std::name` in text the parser never tokenized (the other branch of an #if, a macro's
       // expansion, where an X-macro list's `PREFIX TYPE` makes `std:: string`): the same renames
-      // by text.
-      for (size_t p = squeezed.find("std::"); p != std::string::npos; p = squeezed.find("std::", p + 1))
+      // by text, outside string and character literals, whose text is the program's (until 2026-12-01
+      // `"std::vector<int>"` printed "std::Vector<int>": cppinput std_name_in_a_string_literal).
       {
-        if (p > 0 && (isalnum((unsigned char)squeezed[p - 1]) || squeezed[p - 1] == '_'))
-          continue;
-        size_t s = p + 5;
-        while (s < squeezed.size() && (squeezed[s] == ' ' || squeezed[s] == '\t'))
-          ++s;
-        size_t e = s;
-        while (e < squeezed.size() && (isalnum((unsigned char)squeezed[e]) || squeezed[e] == '_'))
-          ++e;
-        auto it = stdNames.find(squeezed.substr(s, e - s));
-        if (it != stdNames.end())
+        std::string renamed;
+        renamed.reserve(squeezed.size());
+        size_t from = 0;
+        for (auto [start, end] : literalRanges(squeezed))
         {
-          squeezed.replace(p, e - p, it->second);
-          counts.add("std renamed");
+          renamed += stdNamesByText(squeezed.substr(from, start - from));
+          renamed.append(squeezed, start, end - start);
+          from = end;
         }
+        renamed += stdNamesByText(squeezed.substr(from));
+        squeezed = std::move(renamed);
       }
       std::string named = in.c ? cMathNames(squeezed) : kppNumberNames(cMathNames(squeezed));
       return alignedAsBefore(squeezed, named);
+    }
+
+    // The std names of a piece of a file's text renamed as the token pass renames them (run's last step, on text it did not
+    // tokenize).
+    std::string stdNamesByText(std::string text)
+    {
+      for (size_t p = text.find("std::"); p != std::string::npos; p = text.find("std::", p + 1))
+      {
+        if (p > 0 && (isalnum((unsigned char)text[p - 1]) || text[p - 1] == '_'))
+          continue;
+        size_t s = p + 5;
+        while (s < text.size() && (text[s] == ' ' || text[s] == '\t'))
+          ++s;
+        size_t e = s;
+        while (e < text.size() && (isalnum((unsigned char)text[e]) || text[e] == '_'))
+          ++e;
+        std::string name = text.substr(s, e - s);
+        auto it = stdNames.find(name);
+        std::string to = it != stdNames.end() ? it->second : std::string();
+        // `std::enable_if<...>::type`, `std::is_pointer<T>::value`: the trait's type or value, as the token pass has them
+        // (until 2026-12-01 such text kept its `::type`, which the library's EnableIf does not have, so OpenTTD's
+        // DECLARE_ENUM_AS_ADDABLE declared operator templates no argument made viable: cppinput
+        // trait_member_in_a_macro_expansion)
+        auto alias = stdNames.find(name + "_t");
+        auto variable = name.compare(0, 3, "is_") == 0 ? stdNames.find(name + "_v") : stdNames.end();
+        size_t close = std::string::npos;
+        if ((alias != stdNames.end() || variable != stdNames.end()) && e < text.size() && text[e] == '<')
+          close = closingAngle(text, e + 1);
+        if (close != std::string::npos)
+        {
+          size_t k = close + 1;
+          while (k < text.size() && (text[k] == ' ' || text[k] == '\t'))
+            ++k;
+          size_t m = k + 2;
+          while (text.compare(k, 2, "::") == 0 && m < text.size() && (text[m] == ' ' || text[m] == '\t'))
+            ++m;
+          auto member = [&](std::string_view word) {
+            size_t length = word.size();
+            return text.compare(k, 2, "::") == 0 && text.compare(m, length, word) == 0 &&
+                   (m + length == text.size() || !isIdentChar(text[m + length]));
+          };
+          if (alias != stdNames.end() && member("type"))
+          {
+            text.erase(close + 1, m + 4 - (close + 1));
+            to = alias->second;
+            counts.add("trait class to its type");
+          }
+          else if (variable != stdNames.end() && (member("value") || text.compare(k, 2, "()") == 0 || text.compare(k, 2, "{}") == 0))
+          {
+            text.erase(close + 1, (member("value") ? m + 5 : k + 2) - (close + 1));
+            to = variable->second;
+            counts.add("trait class to its value");
+          }
+        }
+        if (!to.empty())
+        {
+          text.replace(p, e - p, to);
+          counts.add("std renamed");
+        }
+      }
+      return text;
+    }
+
+    // The string and character literals of a file's text, outside its comments, as [start, end) offsets: a raw string's
+    // to its delimiter; a quote whose literal does not end on its line (an apostrophe of an #if's other branch's
+    // text) starts none.
+    static std::vector<std::pair<size_t, size_t>> literalRanges(const std::string& text)
+    {
+      std::vector<std::pair<size_t, size_t>> out;
+      for (size_t i = 0; i < text.size();)
+      {
+        char c = text[i];
+        if (c == '/' && i + 1 < text.size() && (text[i + 1] == '/' || text[i + 1] == '*'))
+        {
+          size_t j = text[i + 1] == '/' ? text.find('\n', i) : text.find("*/", i + 2);
+          i = j == std::string::npos ? text.size() : text[i + 1] == '/' ? j : j + 2;
+          continue;
+        }
+        if (c == '"' && i > 0 && text[i - 1] == 'R')
+        {
+          size_t word = i - 1;
+          while (word > 0 && isIdentChar(text[word - 1]))
+            --word;
+          std::string_view prefix(text.data() + word, i - word);
+          size_t open = text.find('(', i + 1);
+          if ((prefix == "R" || prefix == "u8R" || prefix == "uR" || prefix == "UR" || prefix == "LR") && open != std::string::npos && open - i <= 17)
+          {
+            size_t close = text.find(")" + text.substr(i + 1, open - i - 1) + "\"", open);
+            size_t end = close == std::string::npos ? text.size() : close + (open - i) + 1;
+            out.push_back({i, end});
+            i = end;
+            continue;
+          }
+        }
+        if (c == '"' || (c == '\'' && !isDigitSeparator(text, i)))
+        {
+          size_t j = i + 1;
+          while (j < text.size() && text[j] != c && text[j] != '\n')
+            j += text[j] == '\\' ? 2 : 1;
+          if (j < text.size() && text[j] == c)
+          {
+            out.push_back({i, j + 1});
+            i = j + 1;
+            continue;
+          }
+        }
+        ++i;
+      }
+      return out;
+    }
+
+    // The closing `>` of a template argument list in text, from just past its `<`, or npos: angle brackets count outside
+    // parentheses and brackets (`(sizeof(T) < 4)`), an arrow's none, and a `;` or brace ends the search (as 4 KB do).
+    static size_t closingAngle(const std::string& text, size_t from)
+    {
+      int angles = 0, parens = 0;
+      for (size_t k = from; k < text.size() && k < from + 4096; ++k)
+      {
+        char c = text[k];
+        if (c == '(' || c == '[')
+          ++parens;
+        else if (c == ')' || c == ']')
+        {
+          if (--parens < 0)
+            return std::string::npos;
+        }
+        else if (c == ';' || c == '{' || c == '}')
+          return std::string::npos;
+        else if (parens > 0)
+          continue;
+        else if (c == '-' && k + 1 < text.size() && text[k + 1] == '>')
+          ++k;
+        else if (c == '<')
+          ++angles;
+        else if (c == '>' && angles-- == 0)
+          return k;
+      }
+      return std::string::npos;
     }
 
     // C's <math.h> classifications, macros C writes bare (Lua's .c files, converted as C++ too), are the library's
@@ -1763,6 +1898,27 @@
     // The functions the converted files define at a named namespace's scope with external linkage, by their qualified
     // name (convertToKpp), for a declaration of one through its function type's alias in another file (functionDeclaredByType).
     const std::set<std::string>* definedFunctions = nullptr;
+    // The functions the converted C++ files declare at a namespace's scope, by their qualified name (convertToKpp).
+    const std::set<std::string>* namespaceFunctions = nullptr;
+    // Whether a bare call of name at offset finds a function the program declares in a namespace around it, as C++'s
+    // unqualified lookup would: one of the namespaces (or classes) the enclosing function's qualified name passes, the
+    // global namespace last; outside a function, the global one alone.
+    bool programFunctionFoundAt(const std::string& name, uint32_t offset) const
+    {
+      if (!namespaceFunctions || namespaceFunctions->empty())
+        return false;
+      std::string scope;
+      if (const std::string* function = functionNameAt(offset))
+        scope = *function;
+      for (size_t end = scope.rfind("::"); end != std::string::npos; end = end ? scope.rfind("::", end - 1) : std::string::npos)
+      {
+        if (namespaceFunctions->count(scope.substr(0, end + 2) + name))
+          return true;
+        if (end == 0)
+          break;
+      }
+      return namespaceFunctions->count(name) != 0;
+    }
     // The names the converted files declare variable templates by (parenthesizeVariableTemplatesBeforeOperators).
     const std::set<std::string>* variableTemplateNames = nullptr;
     // The converted files' classes and aliases by their own name (convertToKpp), for the fixture of a

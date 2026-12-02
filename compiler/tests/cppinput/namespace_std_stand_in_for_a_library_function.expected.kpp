@@ -1,0 +1,10 @@
+// cppinput: the program's own namespace std holding a stand-in for a library function (OpenTTD's bitmath_func.hpp:
+// `namespace std { template <typename T> ... byteswap(T x) noexcept {...} }`, "remove once we build with C++23"):
+// kpp's std is the library's, which a program does not add to, so the block goes and the library's std::byteswap stands
+
+i32 main()
+{
+	u16 a = 0x1234;
+	u32 b = 0x12345678;
+	return std::byteswap(a) == 0x3412 && std::byteswap(b) == 0x78563412 ? 0 : 1;
+}

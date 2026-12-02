@@ -1,0 +1,23 @@
+// spec: transformView given a pointer to a member reads each element through it as std::views::transform does, by std::invoke: a data member's is that member of each element, with its reference (`&labels.front()` is the first element's member), and a member function's is its call on each, piped and called alike (docs/stdlib/views.md)
+// openttd: graph_gui.cpp's `UpdateMatrixSize(widget, size, resize, this->ranges | std::views::transform(&GraphRange::label))`, whose `(*f)(x)` of a member pointer was no call: "codegen does not support the type decltype(auto) of FunctionDecl yet"
+struct Range
+{
+  i32 label = 0;
+
+  i32 twice() const { return this.label * 2; }
+};
+
+i32 main()
+{
+  std::Vector<Range> ranges;
+  ranges.push_back(Range{3});
+  ranges.push_back(Range{5});
+  i32 sum = 0;
+  for (const i32& label : ranges | std::transformView(&Range::label))
+    sum += label;
+  for (i32 doubled : std::transformView(ranges, &Range::twice))
+    sum += doubled;
+  auto labels = ranges | std::transformView(&Range::label);
+  std::println(sum, " ", labels.front(), " ", labels.back(), " ", &labels.front() == &ranges[0].label, " ", labels.size());
+  return 0;
+}

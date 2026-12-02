@@ -1,0 +1,67 @@
+// spec: a postfix ++ or -- whose operator is a hidden friend of a class template's instance (`friend TType operator++(TType& lhs, int)` in a mixin the operand's class derives from) calls that instance's function, as the prefix one does: `y++` gives y's old value, `p->age++` increments the member, and Tick's `t--` calls its own instance of the mixin (TBaseType i64, a decrement by 2 here)
+// found by the OpenTTD thread (2026-12-01): codegen called the postfix one under no instance, "codegen does not support emitting StrongType::Integer::mixin::operator++ of the class template StrongType::Integer::mixin without its argument TType yet", while `++y` compiled
+// openttd: core/strong_typedef_type.hpp's StrongType::Integer::mixin (`friend constexpr TType operator++(TType &lhs, int)`), which TileIndex and the timer's years derive from: 37 of its build's errors (map_sl's `Tile(i++)`)
+namespace StrongType
+{
+  struct Integer
+  {
+    template<typename TType, typename TBaseType>
+    struct mixin
+    {
+      friend constexpr TType& operator++(TType& lhs)
+      {
+        lhs.value++;
+        return lhs;
+      }
+
+      friend constexpr TType operator++(TType& lhs, i32)
+      {
+        TType res = lhs;
+        lhs.value++;
+        return res;
+      }
+
+      friend constexpr TType operator--(TType& lhs, i32)
+      {
+        TType res = lhs;
+        lhs.value -= TBaseType(2);
+        return res;
+      }
+    };
+  };
+
+  template<typename TBaseType, typename TTag, typename... TProperties>
+  class Typedef : public TProperties::mixin<Typedef<TBaseType, TTag, TProperties...>, TBaseType>...
+  {
+  public:
+    constexpr Typedef() = default;
+    constexpr Typedef(const TBaseType& value) : value(value) {}
+
+    constexpr TBaseType base() const { return this.value; }
+
+    TBaseType value{};
+  };
+}
+
+using Year = StrongType::Typedef<i32, struct YearTag, StrongType::Integer>;
+using Tick = StrongType::Typedef<i64, struct TickTag, StrongType::Integer>;
+
+struct Vehicle
+{
+  Year age;
+};
+
+i32 main()
+{
+  Year y(5);
+  Year before = y++;
+  ++y;
+  Vehicle v;
+  Vehicle* p = &v;
+  p->age++;
+  Tick t(i64(1) << 40);
+  Tick was = t--;
+  t++;
+  std::println(before.base(), " ", y.base(), " ", v.age.base(), " ", was.base(), " ", t.base());
+  return 0;
+}

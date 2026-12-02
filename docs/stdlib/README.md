@@ -27,8 +27,8 @@ Files:
 - [Algorithms](algorithms.md): sorting and searching ranges.
 - [UniquePtr, UniqueArray](uniqueptr.md), [SharedPtr, WeakPtr, EnableSharedFromThis](sharedptr.md)
 - [Optional](optional.md), [Function](function.md), [Any](any.md): one value of any copyable type (std::any)
-- [Tuple](tuple.md): Tuple, get, tie, makeTuple, forwardAsTuple, TupleSize, IndexSequence, Pair's piecewise
-  constructor (std::tuple and its helpers).
+- [Tuple](tuple.md): Tuple, get, tie, makeTuple, forwardAsTuple, apply, tupleCat, TupleSize, IndexSequence, Pair's
+  piecewise constructor (std::tuple and its helpers).
 - [Thread](thread.md): threads, Thread::Id, thisThread, mutexes, locks and condition variables
   (std::thread, std::mutex, std::unique_lock, std::condition_variable).
 - [Atomic](atomic.md): values that threads share without locks; Atomic<SharedPtr<T>>.

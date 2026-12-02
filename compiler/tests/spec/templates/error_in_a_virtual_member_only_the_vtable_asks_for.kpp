@@ -1,0 +1,37 @@
+// spec: an error in the body of a virtual member function of a class template's instance is reported for that instance when nothing but the vtable asks for the function (a virtual function is checked with its class), as when a call asks for it
+// pending: the checker reports nothing for such a function, and codegen then refuses its call as "a call that did not resolve"; with a call of the function beside the vtable both errors are reported. OpenTTD's road_gui.cpp, RoadStopPickerCallbacks<roadstoptype>::HasClassChoice's `std::ranges::count_if(...)` (no std::ranges in kpp): its build reported "'ranges' is not declared" for one instance in some runs and for both in others, 2,095 errors or 2,096 (found 2026-12-01)
+// error: error_in_a_virtual_member_only_the_vtable_asks_for.kpp:19: error: 'ranges' is not declared (in stopType = 0)
+// error: error_in_a_virtual_member_only_the_vtable_asks_for.kpp:19: error: 'ranges' is not declared (in stopType = 1)
+enum class StopType : u8 { Bus, Truck };
+
+class Callbacks
+{
+public:
+  virtual bool hasChoice() const = 0;
+  virtual i32 tooltip() const = 0;
+};
+
+template<StopType stopType>
+class StopCallbacks : public Callbacks
+{
+public:
+  static bool isChoice(i32 x) { return x > i32(stopType); }
+  virtual bool hasChoice() const override { return ranges::count_if(this.values, This::isChoice) > 0; }
+  virtual i32 tooltip() const override;
+
+  std::Vector<i32> values;
+};
+
+template<>
+i32 StopCallbacks<StopType::Bus>::tooltip() const { return 1; }
+template<>
+i32 StopCallbacks<StopType::Truck>::tooltip() const { return 2; }
+
+private StopCallbacks<StopType::Bus> busCallbacks;
+private StopCallbacks<StopType::Truck> truckCallbacks;
+
+i32 main()
+{
+  Callbacks* all[2] = {&busCallbacks, &truckCallbacks};
+  return all[0]->tooltip() + all[1]->tooltip();
+}

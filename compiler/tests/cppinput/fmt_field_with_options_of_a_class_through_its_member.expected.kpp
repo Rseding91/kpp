@@ -1,0 +1,67 @@
+// cppinput: a field with options of a class whose {fmt} formatter writes a member's value through that value's own
+// formatter (OpenTTD's core/format.hpp: `parent::format(t.base(), ctx)` for every ConvertibleThroughBase type) is that
+// value's field: `{:x}` of a TileIndex is hex(tile.base()), as fmt writes it, the member's kind the argument the instance
+// gives its class's parameter (through aliases and an alias template), and the argument put in parentheses where a
+// member call may not follow it as it is (a cast). A field whose options a class's text writes (`{}`, `{:>4}`) stays the
+// class's, its appendTo. Until 2026-12-01 such a field was hex(tile), which no std::hex takes (OpenTTD's LandInfoWindow,
+// LogCommandExecution, the desync log's company and client, GetStringWithArgs, AddGRFString), and a width or a sign left
+// the call as it was, which kpp does not declare.
+
+template <typename T>
+concept ConvertibleThroughBase = requires(T const a) {
+	typename T::BaseType;
+	{ a.base() } noexcept -> std::ConvertibleTo<i64>;
+};
+
+template <typename TBaseType, typename TTag>
+class Typedef {
+public:
+	using BaseType = TBaseType;
+
+	constexpr Typedef() = default;
+	constexpr Typedef(const TBaseType &value) : value(value) {}
+	constexpr BaseType base() const noexcept { return this->value; }
+	void appendTo(std::String &out) const { out << this->base(); }
+private:
+	TBaseType value{};
+};
+
+struct DestinationID {
+	using BaseType = u16;
+	BaseType value = 0;
+
+	constexpr BaseType base() const noexcept { return this->value; }
+	void appendTo(std::String &out) const { out << this->base(); }
+};
+
+using TileIndex = Typedef<u32, struct TileIndexTag>;
+using Date = Typedef<i32, struct DateTag>;
+template <typename T>
+using Small = Typedef<T, struct SmallTag>;
+using Flags = Small<u8>;
+
+struct Holder {
+	TileIndex tile;
+};
+
+TileIndex MakeTile(u32 raw) { return TileIndex(raw * 2); }
+
+i32 main()
+{
+	TileIndex tile(42);
+	u32 raw = 0xBEEF;
+	Holder holder{TileIndex(255)};
+	Holder *pointer = &holder;
+	DestinationID destination;
+	destination.value = 7;
+	Date date(7);
+	Flags flags(10);
+	i32 failures = 0;
+	if (std::toString(std::hex(tile.base())) != "2a") ++failures;
+	if (std::toString(std::hexUpper(((TileIndex)raw).base(), 8)) != "0000BEEF") ++failures;
+	if (std::toString(std::alignRight(tile.base(), 5), "|") != "   42|") ++failures;
+	if (std::toString("0x", std::hex(pointer->tile.base()), " ", std::hex(MakeTile(8).base())) != "0xff 10") ++failures;
+	if (std::toString(std::hex(destination.base()), " ", std::hexUpper(flags.base()), " ", std::withSign(date.base())) != "7 A +7") ++failures;
+	if (std::toString(tile, " ", std::alignRight(tile, 4), "|") != "42   42|") ++failures;
+	return failures;
+}

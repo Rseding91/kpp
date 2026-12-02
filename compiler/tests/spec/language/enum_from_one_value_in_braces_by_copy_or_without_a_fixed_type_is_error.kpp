@@ -1,0 +1,64 @@
+// spec: one value in braces makes an enumeration only by a direct-initialization of one with a fixed underlying type, as C++ has it ([dcl.init.list] 3.8): a copy-list-initialization (`Feature f = {1};`, `return {1};`), an enumeration without a fixed underlying type (`Plain p{1};`), another enum class's value and a member initializer in parentheses (`g(v)`) stay the error that a value converts to no enumeration without a cast; an explicit type is made from a number only by a cast (design.md 33), in braces too
+// error: enum_from_one_value_in_braces_by_copy_or_without_a_fixed_type_is_error.kpp:28: error: a value of type int32 does not convert to the enumeration Feature without a cast
+// error: enum_from_one_value_in_braces_by_copy_or_without_a_fixed_type_is_error.kpp:32: error: a value of type int32 does not convert to the enumeration Feature without a cast
+// error: enum_from_one_value_in_braces_by_copy_or_without_a_fixed_type_is_error.kpp:36: error: a value of type int32 does not convert to the enumeration Plain without a cast
+// error: enum_from_one_value_in_braces_by_copy_or_without_a_fixed_type_is_error.kpp:42: error: a value of type Wide does not convert to the enumeration Feature without a cast
+// error: enum_from_one_value_in_braces_by_copy_or_without_a_fixed_type_is_error.kpp:48: error: a value of type int32 does not convert to the explicit type Index without a cast
+// error: enum_from_one_value_in_braces_by_copy_or_without_a_fixed_type_is_error.kpp:54: error: a value of type uint8 does not convert to the enumeration Feature without a cast
+enum class Feature : u8
+{
+  Trains,
+  Road,
+};
+
+enum class Wide
+{
+  WideA,
+};
+
+enum Plain
+{
+  PlainA,
+};
+
+using Index = explicit u16;
+
+Feature copied()
+{
+  Feature f = {1};
+  return f;
+}
+
+Feature returned() { return {1}; }
+
+Plain plain()
+{
+  Plain p{1};
+  return p;
+}
+
+Feature fromScoped()
+{
+  Feature f{Wide::WideA};
+  return f;
+}
+
+Index index()
+{
+  Index i{3};
+  return i;
+}
+
+struct Holder
+{
+  Holder(u8 v) : g(v) {}
+
+  Feature g;
+};
+
+i32 main()
+{
+  Holder holder(1);
+  std::println(u8(copied()), u8(returned()), i32(plain()), u8(fromScoped()), u16(index()), u8(holder.g));
+  return 0;
+}

@@ -1,0 +1,98 @@
+// spec: a class nested in a class template may name the enclosing instance with a typedef of the template's name, `typedef struct Pool<Titem, Tindex> Pool;`: in the typedef's own type the name is the template's (C++ declares a typedef after its type, as a `using` alias), an elaborated name with template arguments names the template's instance, never an alias of the name (`template<struct Pool<Titem, Tindex>* Tpool>`), and the members name the instance as Pool, its member class template too (`Pool::IterateWrapper<Titem>`, a range) (`107 103 7 true`, `43 40`); a plain typedef of the name, of a template's instance and of a class (`5 6`). The typedef was its own type until 2026-12-01: no type, and each call through it codegen's "a call that did not resolve"
+// openttd: core/pool_type.hpp's Pool::PoolItem, the base of each pooled class (Town, Vehicle, Station...), whose members call `Pool::...` through the typedef
+struct IdBase
+{
+};
+
+struct TownId : IdBase
+{
+  u16 value = 0;
+
+  usize base() const { return usize(this.value); }
+};
+
+template<typename Titem, typename Tindex>
+class Pool
+{
+public:
+  template<class T>
+  struct IterateWrapper
+  {
+    T** begin() const { return this.first; }
+    T** end() const { return this.last; }
+
+    T** first = nullptr;
+    T** last = nullptr;
+  };
+
+  template<struct Pool<Titem, Tindex>* Tpool>
+  struct PoolItem
+  {
+    typedef struct Pool<Titem, Tindex> Pool;
+
+    static usize rawOf(auto index) { return Pool::rawIndex(index) + Tpool->offset; }
+    static usize rawOfId(Tindex index) { return Pool::rawIndex(index); }
+    static Pool& pool() { return *Tpool; }
+    static Pool::IterateWrapper<Titem> iterate(usize from = 0) { return Pool::IterateWrapper<Titem>{&Tpool->items[from], &Tpool->items[Tpool->count]}; }
+  };
+
+  static constexpr usize rawIndex(usize index) { return index; }
+  template<typename T> requires std::isBaseOf<IdBase, T>
+  static constexpr usize rawIndex(const T& index) { return index.base(); }
+
+  Titem* items[4] = {};
+  usize count = 0;
+  usize offset = 100;
+};
+
+Pool<Town, TownId> townPool;
+
+struct Town : Pool<Town, TownId>::PoolItem<&townPool>
+{
+  i32 population = 0;
+};
+
+template<typename T>
+struct Outer
+{
+  struct Inner
+  {
+    typedef Outer<T> Outer;
+
+    static i32 get() { return Outer::value; }
+  };
+
+  static constexpr i32 value = 5;
+};
+
+struct Plain
+{
+  struct Inner
+  {
+    typedef Plain Plain;
+
+    static i32 get() { return Plain::value; }
+  };
+
+  static constexpr i32 value = 6;
+};
+
+i32 main()
+{
+  TownId id;
+  id.value = 7;
+  std::println(Town::rawOf(id), " ", Town::rawOf(usize(3)), " ", Town::rawOfId(id), " ", &Town::pool() == &townPool);
+  Town first;
+  Town second;
+  first.population = 3;
+  second.population = 40;
+  townPool.items[0] = &first;
+  townPool.items[1] = &second;
+  townPool.count = 2;
+  i32 total = 0;
+  for (Town* town : Town::iterate())
+    total += town->population;
+  std::println(total, " ", Town::iterate(1).begin()[0]->population);
+  std::println(Outer<i32>::Inner::get(), " ", Plain::Inner::get());
+  return 0;
+}

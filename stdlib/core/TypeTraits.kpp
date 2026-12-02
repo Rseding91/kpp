@@ -139,6 +139,45 @@ struct MakeUnsignedHelper<const volatile T> { using Type = const volatile typena
 template<typename T>
 using MakeUnsigned = typename MakeUnsignedHelper<T>::Type;
 
+// std::make_signed_t ([meta.trans.sign]): of an unsigned integer type the signed one of its size, of a signed one itself, of a
+// character type or an enumeration the signed integer type of its size, keeping T's const and volatile; of anything else
+// (bool, a class, a float) no type, an error.
+template<usize Size>
+struct SignedOfSize {};
+template<> struct SignedOfSize<1> { using Type = i8; };
+template<> struct SignedOfSize<2> { using Type = i16; };
+template<> struct SignedOfSize<4> { using Type = i32; };
+template<> struct SignedOfSize<8> { using Type = i64; };
+
+template<typename T>
+struct MakeSignedHelper {};
+template<> struct MakeSignedHelper<i8> { using Type = i8; };
+template<> struct MakeSignedHelper<i16> { using Type = i16; };
+template<> struct MakeSignedHelper<i32> { using Type = i32; };
+template<> struct MakeSignedHelper<i64> { using Type = i64; };
+template<> struct MakeSignedHelper<long> { using Type = long; }; // (C's long, a type of its own)
+template<> struct MakeSignedHelper<u8> { using Type = i8; };
+template<> struct MakeSignedHelper<u16> { using Type = i16; };
+template<> struct MakeSignedHelper<u32> { using Type = i32; };
+template<> struct MakeSignedHelper<u64> { using Type = i64; };
+template<> struct MakeSignedHelper<unsigned long> { using Type = long; };
+template<> struct MakeSignedHelper<char> { using Type = i8; };
+template<> struct MakeSignedHelper<char8_t> { using Type = i8; };
+template<> struct MakeSignedHelper<char16_t> { using Type = i16; };
+template<> struct MakeSignedHelper<char32_t> { using Type = i32; };
+template<> struct MakeSignedHelper<wchar_t> { using Type = typename SignedOfSize<sizeof(wchar_t)>::Type; }; // i16 on Windows
+template<typename T> requires isEnum<T>
+struct MakeSignedHelper<T> { using Type = typename SignedOfSize<sizeof(T)>::Type; };
+template<typename T>
+struct MakeSignedHelper<const T> { using Type = const typename MakeSignedHelper<T>::Type; };
+template<typename T>
+struct MakeSignedHelper<volatile T> { using Type = volatile typename MakeSignedHelper<T>::Type; };
+template<typename T>
+struct MakeSignedHelper<const volatile T> { using Type = const volatile typename MakeSignedHelper<T>::Type; };
+
+template<typename T>
+using MakeSigned = typename MakeSignedHelper<T>::Type;
+
 // void_t: always void, used in SFINAE detection patterns.
 template<typename...>
 using VoidT = void;

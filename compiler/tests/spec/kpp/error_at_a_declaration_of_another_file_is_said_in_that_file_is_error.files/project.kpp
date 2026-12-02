@@ -1,0 +1,7 @@
+// the projection, in a file of its own: f of the value, with the reference f returns
+
+template<typename F, typename T>
+decltype(auto) project(const F& f, const T& value)
+{
+  return f(value);
+}

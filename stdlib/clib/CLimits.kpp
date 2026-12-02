@@ -2,13 +2,17 @@
 
 const void* NULL = nullptr;
 
-const int8_t INT8_MIN = std::Limits<int8_t>::min();
-const int8_t INT8_MAX = std::Limits<int8_t>::max();
-const uint8_t UINT8_MAX = std::Limits<uint8_t>::max();
+// (the limits of the types narrower than int are ints, as C's: each has "the same type as would an expression that is an
+// object of the corresponding type converted according to the integer promotions", C11 7.20.2, so `std::max(rating,
+// INT16_MIN)` of an int takes two ints and `auto n = UINT8_MAX; ++n;` is 256. Until 2026-12-02 they were of their own
+// types, that call no call and n 0.)
+const int INT8_MIN = std::Limits<int8_t>::min();
+const int INT8_MAX = std::Limits<int8_t>::max();
+const int UINT8_MAX = std::Limits<uint8_t>::max();
 
-const int16_t INT16_MIN = std::Limits<int16_t>::min();
-const int16_t INT16_MAX = std::Limits<int16_t>::max();
-const uint16_t UINT16_MAX = std::Limits<uint16_t>::max();
+const int INT16_MIN = std::Limits<int16_t>::min();
+const int INT16_MAX = std::Limits<int16_t>::max();
+const int UINT16_MAX = std::Limits<uint16_t>::max();
 
 const int INT32_MIN = std::Limits<int>::min();
 const int INT32_MAX = std::Limits<int>::max();

@@ -87,7 +87,7 @@
     bool withoutFailing(F&& f)
     {
       size_t errorsBefore = errors.size(), erroringBefore = erroring.size(), erroringInstancesBefore = erroringInstances.size();
-      bool unattributedBefore = unattributedErrors, shownBefore = lastFailureShown;
+      bool unattributedBefore = unattributedErrors, shownBefore = lastFailureShown, askedBefore = lastFailureAsked;
       std::string failureBefore = lastFailure;
       try
       {
@@ -104,6 +104,7 @@
         unattributedErrors = unattributedBefore;
         lastFailure = std::move(failureBefore);
         lastFailureShown = shownBefore;
+        lastFailureAsked = askedBefore;
         return false;
       }
     }

@@ -6,7 +6,7 @@
 auto codegen::Emitter::error(Node* at, const std::string& message, bool shown) -> void
 {
   if (shown)
-    errors.push_back(locationOf(at, currentFile, true) + ": error: " + message + instantiationNotes()); // every codegen error is labelled, the gaps too
+    errors.push_back(locationOf(at, fileOf(at), true) + ": error: " + message + instantiationNotes()); // every codegen error is labelled, the gaps too
   else
     ++hiddenErrors;
   // A program function's own emission (not an instance's, a lambda's operator on demand, a
@@ -87,6 +87,13 @@ auto codegen::Emitter::programLocationOf(Node* at, ParsedFile* file) -> std::str
   return line ? programPathOf(file) + ":" + std::to_string(line) : std::string("?");
 }
 
+auto codegen::Emitter::fileOf(Node* at) -> ParsedFile*
+{
+  if (at && at->kind >= NodeKind::NamespaceDecl && at->kind <= NodeKind::ImportDecl && static_cast<Decl*>(at)->file)
+    return static_cast<Decl*>(at)->file;
+  return currentFile;
+}
+
 auto codegen::Emitter::lineOf(Node* at, ParsedFile* file) -> size_t
 {
   if (!file || !file->tokens || !at || file->tokens->empty())
@@ -110,6 +117,7 @@ auto codegen::Emitter::fail(Node* at, const std::string& message, bool shown) ->
   // expression that holds an error the checker reported (`undefinedName(1)`, a call given
   // `NOT_A_NAME`): the build fails with that error already, and this one only repeats it (an
   // editor showed both). A failure elsewhere in the same function is shown.
+  lastFailureAsked = shown;
   if (shown && ((message.find("unknown type") != std::string::npos && global.checkerErrorIn(checkerChecked)) || holdsCheckerError(at)))
     shown = false;
   lastFailure = message;

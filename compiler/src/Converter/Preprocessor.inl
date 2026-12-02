@@ -718,7 +718,7 @@
     {"add_const_t", "std::AddConst"}, {"add_lvalue_reference_t", "std::AddLvalueReference"},
     {"remove_cv", "std::RemoveCv"}, {"is_const", "std::IsConst"}, {"is_same", "std::IsSame"}, {"is_constructible", "std::IsConstructible"}, {"is_assignable", "std::IsAssignable"}, {"is_assignable_v", "std::isAssignable"}, {"invoke_result_t", "std::InvokeResult"},
     {"is_enum", "std::IsEnum"}, {"is_convertible", "std::IsConvertible"}, {"negation", "std::Negation"},
-    {"make_unsigned_t", "std::MakeUnsigned"}, {"conditional", "std::Conditional"},
+    {"make_unsigned_t", "std::MakeUnsigned"}, {"make_signed_t", "std::MakeSigned"}, {"conditional", "std::Conditional"},
     {"enable_if", "std::EnableIf"}, {"void_t", "std::VoidT"},
     {"bool_constant", "std::BoolConstant"}, {"integral_constant", "std::IntegralConstant"},
     {"enable_shared_from_this", "std::EnableSharedFromThis"}, {"bad_weak_ptr", "std::BadWeakPtr"},
@@ -729,6 +729,7 @@
     {"variant_alternative_t", "std::VariantAlternative"}, {"variant_size_v", "std::variantSize"},
     // tuple helpers
     {"forward_as_tuple", "std::forwardAsTuple"}, {"tuple_size_v", "std::tupleSize"}, {"tuple_size", "std::TupleSize"}, {"tuple_element", "std::TupleElement"}, {"tuple_element_t", "std::TupleElementType"},
+    {"tuple_cat", "std::tupleCat"},
     {"piecewise_construct", "std::piecewiseConstruct"},
     // iterator tags
     {"input_iterator_tag", "std::InputIteratorTag"},

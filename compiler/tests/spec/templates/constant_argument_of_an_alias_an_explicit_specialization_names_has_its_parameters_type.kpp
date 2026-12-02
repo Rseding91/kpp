@@ -1,0 +1,33 @@
+// spec: a constant template argument of an alias that an explicit specialization's member names (`template <> i32 Registry<StationID>::count()` with `using StationID = ID<u16, struct StationTag, 65535, 65535>;`, an int for `T TEnd` of T u16) has its parameter's type, as everywhere: the alias and `ID<u16, StationTag, u16(65535), u16(65535)>` are one class, whose Registry is the specialized one, and a StationID is what a class template's member taking a StationID takes
+// found by the OpenTTD thread (2026-12-02): the specialization's class was found before the template's parameters were told from constrained type parameters, so the alias kept the ints, another class than the same arguments written elsewhere: `Registry<ID<u16, StationTag, 65535, 65535>>::count()` was the primary's 1 and std::isSame false, silently, and "an ID<uint16, StationTag, 65535, 65535> does not convert to ID<uint16, StationTag, 65535, 65535>" (OpenTTD's `using AirportClassID = PoolID<uint8_t, struct AirportClassIDTag, 16, UINT8_MAX>;` with `template <> void AirportClass::InsertDefaults()`: NewGRFClass's static_assert failed, a PoolID did not convert to itself)
+template <typename T, typename TTag, T TEnd, T TInvalid>
+struct ID
+{
+  T value = TInvalid;
+};
+
+using StationID = ID<u16, struct StationTag, 65535, 65535>;
+
+template <typename TIndex>
+struct Registry
+{
+  static i32 count() { return 1; }
+};
+
+template <>
+i32 Registry<StationID>::count() { return 3; }
+
+template <typename T>
+struct Holder
+{
+  static i32 station(StationID id) { return i32(id.value); }
+};
+
+i32 main()
+{
+  StationID station;
+  std::println(Registry<StationID>::count(), " ", Registry<ID<u16, StationTag, u16(65535), u16(65535)>>::count(), " ",
+               Registry<ID<u16, StationTag, 65535, 65535>>::count(), " ", std::isSame<StationID, ID<u16, StationTag, u16(65535), u16(65535)>>,
+               " ", std::isSame<StationID, ID<u16, StationTag, 65535, 65535>>, " ", Holder<i32>::station(station));
+  return 0;
+}

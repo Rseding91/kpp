@@ -1,0 +1,18 @@
+// spec: the C library's limits of the integer types narrower than int (INT8_MIN, INT8_MAX, UINT8_MAX, INT16_MIN, INT16_MAX, UINT16_MAX) are ints, as C's and C++'s are (the type that the type would have after integer promotion, C11 7.20.2): a call that deduces one type from an int and one of them takes two ints, `auto` of one is an int, which counts past the type's limit, and its size is an int's; it still initializes a variable of its type
+// found by the OpenTTD thread (2026-12-02): they were of their own types, so OpenTTD's town_cmd.cpp `t->ratings[st->owner] = std::max(new_rating, INT16_MIN);` of an int was "a call that did not resolve", and silently `auto count = UINT8_MAX; ++count;` was 0 and `auto top = INT8_MAX; top += 1;` -128, a u8's and an i8's wrap, and sizeof(UINT16_MAX) 2
+i32 main()
+{
+  i32 rating = -40000;
+  i32 clamped = std::max(rating, INT16_MIN);
+  auto count = UINT8_MAX;
+  ++count;
+  auto top = INT8_MAX;
+  top += 1;
+  std::println(clamped, " ", count, " ", top, " ", sizeof(UINT16_MAX), " ", std::isSame<decltype(count), i32>, " ", -UINT16_MAX);
+  u8 narrow = UINT8_MAX;
+  u16 wide = UINT16_MAX;
+  i8 low = INT8_MIN;
+  i16 high = INT16_MAX;
+  std::println(narrow, " ", wide, " ", low, " ", high);
+  return 0;
+}

@@ -3745,10 +3745,13 @@
                         toks[i - 1].is(Kw::int_) || toks[i - 1].is(Kw::float_) || toks[i - 1].is(Kw::double_) || toks[i - 1].is(Kw::long_))))
         {
           // `abs(x)` after <cmath>, written bare: the library's overloads, std::abs of a double. Bare in kpp it would
-          // be C's alone once the bridge goes, abs(int) of the C import, with no error (design.md 16).
+          // be C's alone once the bridge goes, abs(int) of the C import, with no error (design.md 16). Not where the
+          // program declares a function of the name in a namespace around the call, which C++ calls (OpenTTD's
+          // `template <typename T> constexpr T abs(const T a)`, of its OverflowSafeInt money: until 2026-12-02 written
+          // std::abs, which takes none; cppinput bare_call_of_a_program_function_named_as_cmath).
           static const std::set<std::string_view> cMath = {"abs", "fabs", "floor", "ceil", "round", "trunc", "sqrt", "pow", "fmod", "exp", "log",
                                                            "sin", "cos", "atan2", "lround", "nextafter"};
-          if (cMath.count(spelling(i)) && !shadowedAt(std::string(spelling(i)), t.offset))
+          if (cMath.count(spelling(i)) && !shadowedAt(std::string(spelling(i)), t.offset) && !programFunctionFoundAt(std::string(spelling(i)), t.offset))
           {
             insert(t.offset, "std::");
             counts.add("bare <cmath> calls written std::");

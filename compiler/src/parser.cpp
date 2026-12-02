@@ -1056,6 +1056,7 @@ namespace
       size_t mark = scratch.size();
       bool savedRecovery = inRecovery;
       size_t savedDiagnostics = out.diagnostics.size();
+      size_t errorsBefore = allErrors.size();
       advance(); // '<'
       bool ok = true;
       bool sawLogical = false;
@@ -1115,6 +1116,11 @@ namespace
         if (binaryOnly || typeOnly)
           ok = true;
         else if (!plausible || sawLogical)
+          ok = false;
+        // (C++ input: arguments that do not parse make no template-id, and the `<` is a comparison, as C++'s name lookup
+        // finds: OpenTTD's landscape.cpp, `x + y < (int)TILE_SIZE ? (TILE_SIZE - x - y) >> 1 : ...`, whose conditional
+        // the `>>` cut short as an argument, "expected ':' in conditional". kpp's own sources keep their errors.)
+        else if (!isKpp() && allErrors.size() > errorsBefore)
           ok = false;
         // `x < y >> 2` reads two ways, C++'s comparison with a shift and the template-id `x<y> > 2`:
         // an error naming both, as a chained comparison is, never a guess (design.md 22, kovarex
@@ -3332,8 +3338,11 @@ namespace
       if (at(P::LParen) && !d.name.empty())
       {
         // Function, unless this is a variable with parenthesised initializer. Decide by looking
-        // at the contents: a parameter list starts with a type or is empty.
-        if (looksLikeParameterList(scope))
+        // at the contents: a parameter list starts with a type or is empty. A parameter's own
+        // declarator has no such initializer: `void call(void callback(i32))` declares a parameter
+        // of a function type, a pointer to the function ([dcl.fct] 5; until 2026-12-01 "expected ')'
+        // after parameters" in kpp, whose `T x(...)` in a body is a variable).
+        if (&d == parameterDeclarator || looksLikeParameterList(scope))
         {
           if (scope == Scope::Namespace && dialect == Dialect::Cpp) // (in kpp it is a function: design.md 22)
             d.objectArgs = bareNameArguments();
@@ -3693,7 +3702,11 @@ namespace
         p->isPack = true;
       Declarator d;
       d.type = p->type;
-      parseDeclarator(d, Scope::Local);
+      {
+        Restore<const Declarator*> restoreParameter(parameterDeclarator);
+        parameterDeclarator = &d;
+        parseDeclarator(d, Scope::Local);
+      }
       p->type = d.type;
       p->isPack = p->isPack || d.isPack;
       p->attributes |= pendingAttributes & ATTR_MaybeUnused;
@@ -7943,7 +7956,9 @@ namespace
         int prec = binaryPrecedence(tok(), isKeyword);
         if (prec < minPrec)
           return lhs;
-        if (noGreater && (at(P::GreaterEq) || at(P::ShrAssign)))
+        // (In a template argument list `>=` is an operator, as in C++, where only `>` and `>>` end the list:
+        // `Conditional<sizeof(From) >= sizeof(To), From, To>`, OpenTTD's math_func.hpp.)
+        if (noGreater && at(P::ShrAssign))
           return lhs;
         uint32_t opTok = pos;
         // `a bitand b` is `a & b` ([lex.digraph] 2: an alternative token is its primary one in all but
@@ -9376,6 +9391,7 @@ namespace
     bool externC = false; // Inside extern "C".
     Dialect dialect = Dialect::Cpp; // what the file is written in (parser.hpp)
     bool typedefDeclarators = false; // the declarators being parsed are a typedef's (design.md 22)
+    const Declarator* parameterDeclarator = nullptr; // the declarator of the parameter being parsed (parseParameter)
     std::vector<ParenExpr*> safeHolders; // the `?->`s of the postfix chains being parsed (parsePostfix)
     // The `u[]`s parsed and not yet written as their statement's switch (parseStatement): the first token of u, the `[`.
     struct EveryAlternative { uint32_t valueStart, open; };

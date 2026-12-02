@@ -8,8 +8,10 @@
 
   // Puts what the parallel index phase appended in declaration order: the entries of each name
   // (so that pick() and overload ties do not depend on which thread got there first), the
-  // using-directives, `using enum`s and out-of-line members.
-  void sortEntries(Scope* scope, std::unordered_set<Scope*>& seen);
+  // using-directives, `using enum`s and out-of-line members. orderOnly does only that, which a second
+  // call repeats unchanged; without it the entries of a namespace are also read once (one variable's
+  // declarations, a C function's redeclarations, the C functions, the specialised templates).
+  void sortEntries(Scope* scope, std::unordered_set<Scope*>& seen, bool orderOnly = false);
 
   // Entries that open a scope are preferred (definition over forward declaration, primary
   // template over specialisation).
@@ -134,9 +136,10 @@
   Lookup sameNameTogether(const Lookup& a0, const Lookup& b0, int depth);
 
   // A name in an alias's own definition, `using Option = Option<DataType>;` in a class deriving the
-  // template: not yet the alias (C++ declares it after its type), but what the class's bases or
-  // the enclosing scopes declare.
-  Lookup lookupPastAlias(UsingAliasDecl* alias, uint32_t symbol, int depth);
+  // template, `typedef struct Pool<Titem> Pool;` in a class nested in Pool: not yet the alias (C++
+  // declares it after its type), but what the class's bases or the enclosing scopes declare. A
+  // `using` alias or a typedef.
+  Lookup lookupPastAlias(Decl* alias, uint32_t symbol, int depth);
 
   // The namespaces argument-dependent lookup searches for an argument of type t: a class's or an
   // enumeration's innermost enclosing namespace, the global one too, and those of a class

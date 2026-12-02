@@ -5,8 +5,12 @@
     // (repeatedly, for wrappers of wrappers).
     Value arrowOperand(Value p, Node* at);
 
-    // The instantiated base type of `derived` whose definition is `baseDecl`, or null.
+    // The instantiated base type of `derived` whose definition is `baseDecl`, or null: the first one found, which of a
+    // recursive template (`Tuple<H, T...>` derived from `Tuple<T...>`) is another instance than a class of it may ask for.
     const Ty* baseInstantiation(const Ty* derived, Decl* baseDecl, Node* at);
+    // Whether `derived` is the class `base` or derived from it, at any depth: that instance, not another of its template
+    // (Tuple<i32&, String&> derives from Tuple<String&> and is no Tuple<i32, const String&>, which it converts to).
+    bool isOrDerivesFrom(const Ty* derived, const Ty* base, Node* at);
 
     // The arguments of function template f whose address n (in e) takes, added to fargs (its
     // class's): those written, then those the type the checker gave the address deduces, a

@@ -1,0 +1,31 @@
+// cppinput: a macro's expansion, which the converter writes as text, names a trait's member type or value as the token
+// pass has them: enable_if's `::type` is the library's EnableIf itself, so are conditional's, make_unsigned's and
+// underlying_type's their classes', and is_enum's and is_pointer's `::value` their variables, isEnum and isPointer
+// (OpenTTD's DECLARE_ENUM_AS_ADDABLE, core/enum_type.hpp). Until 2026-12-01 an expansion kept `::type`, which the
+// library's EnableIf and Conditional do not have (make_unsigned and underlying_type were no name at all): the operator
+// template was viable for no argument, so `WID_TAB_FIRST + Tab::Info` met no operator, and Probe(Tab::Cargo) took its
+// fallback, silently.
+
+enum class Tab : u8 { General, Cargo, Info };
+
+template <typename OtherEnumType, typename = typename std::EnableIf<std::isEnum<OtherEnumType>, OtherEnumType>> constexpr OtherEnumType operator +(OtherEnumType m1, Tab m2) { return static_cast<OtherEnumType>(static_cast<typename std::UnderlyingType<OtherEnumType>>(m1) + static_cast<typename std::UnderlyingType<Tab>>(m2)); }
+
+enum Widgets : i32 { WID_TITLE, WID_TAB_FIRST };
+
+// macro written out at its uses: DECLARE_PROBES
+
+template <typename T, typename = typename std::EnableIf<std::isEnum<T>, T>> constexpr i32 Probe(T) { return 1; }
+constexpr i32 Probe(...) { return 2; }
+template <typename T> constexpr i32 Width() { return sizeof(typename std::MakeUnsigned<T>) * (std::isPointer<T *> ? 1 : 100); }
+template <typename T> using Pick = typename std::Conditional<std::isSigned<T>, i64, u32>;
+
+i32 main()
+{
+	i32 failures = 0;
+	Widgets tab = WID_TAB_FIRST + Tab::Info;
+	if (tab != 3) ++failures;
+	if (Probe(Tab::Cargo) != 1 || Probe(5) != 2) ++failures;
+	if (Width<i32>() != 4) ++failures;
+	if (sizeof(Pick<i32>) != 8 || sizeof(Pick<u32>) != 4) ++failures;
+	return failures;
+}

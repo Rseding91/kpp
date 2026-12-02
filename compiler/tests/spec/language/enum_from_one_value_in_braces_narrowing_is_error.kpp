@@ -1,0 +1,53 @@
+// spec: an enumeration with a fixed underlying type made from one value in braces refuses a narrowing conversion to that type, as C++ does ([dcl.init.list] 3.8 and 7): a constant it cannot hold (`Feature{300}`, `Feature{-1}` of an `enum class Feature : u8`), an integer that is no constant of a wider type (an i32, a u16, an i64 for an enum class's int), a floating value; in a declaration, a functional cast, a new expression, a member initializer and a default member initializer
+// found by the OpenTTD thread (2026-12-01): `Feature{300}` and `Feature{n}` were built, `Feature{300}` 44, where clang and g++ refuse them
+// error: enum_from_one_value_in_braces_narrowing_is_error.kpp:29: error: a brace initialization narrows int32, which is no constant, to Feature (uint8)
+// error: enum_from_one_value_in_braces_narrowing_is_error.kpp:31: error: a brace initialization narrows 300 (int32) to Feature (uint8), which cannot hold it
+// error: enum_from_one_value_in_braces_narrowing_is_error.kpp:40: error: a brace initialization narrows 300 (int32) to Feature (uint8), which cannot hold it
+// error: enum_from_one_value_in_braces_narrowing_is_error.kpp:41: error: a brace initialization narrows -1 (int32) to Feature (uint8), which cannot hold it
+// error: enum_from_one_value_in_braces_narrowing_is_error.kpp:42: error: a brace initialization narrows int32, which is no constant, to Feature (uint8)
+// error: enum_from_one_value_in_braces_narrowing_is_error.kpp:43: error: a brace initialization narrows uint16, which is no constant, to Feature (uint8)
+// error: enum_from_one_value_in_braces_narrowing_is_error.kpp:44: error: a brace initialization narrows double to Feature (uint8)
+// error: enum_from_one_value_in_braces_narrowing_is_error.kpp:45: error: a brace initialization narrows 300 (int32) to Feature (uint8), which cannot hold it
+// error: enum_from_one_value_in_braces_narrowing_is_error.kpp:46: error: a brace initialization narrows int32, which is no constant, to Feature (uint8)
+// error: enum_from_one_value_in_braces_narrowing_is_error.kpp:47: error: a brace initialization narrows int32, which is no constant, to Feature (uint8)
+// error: enum_from_one_value_in_braces_narrowing_is_error.kpp:48: error: a brace initialization narrows int64, which is no constant, to Wide (int32)
+enum class Feature : u8
+{
+  Trains,
+  Road,
+};
+
+enum class Wide
+{
+  WideA,
+};
+
+i32 readInt() { return 7; }
+
+struct Holder
+{
+  Holder(i32 v) : g{v} {}
+
+  Feature f{300};
+  Feature g;
+};
+
+i32 main()
+{
+  i32 n = readInt();
+  u16 half = u16(n);
+  i64 big = i64(n);
+  Feature tooBig{300};
+  Feature negative{-1};
+  Feature notConstant{n};
+  Feature fromHalf{half};
+  Feature fromFloat{1.5};
+  Feature cast = Feature{300};
+  Feature castOfVariable = Feature{n};
+  Feature* made = new Feature{n};
+  Wide wide{big};
+  Holder holder(1);
+  std::println(u8(tooBig), u8(negative), u8(notConstant), u8(fromHalf), u8(fromFloat), u8(cast), u8(castOfVariable), u8(*made), i32(wide), u8(holder.f));
+  delete made;
+  return 0;
+}

@@ -449,7 +449,10 @@ auto codegen::Emitter::buildAndPublish(const Ty* key, const Ty* classTy, Node* a
   {
     mine.failed = true;
     mine.failedWhy = lastFailure;
-    mine.failedShown = lastFailureShown;
+    // (as the failure asked, not as the function that built it showed it: each use judges by its own function, so the
+    // lines are the same whichever asks first; OpenTTD's CrashLog layout, which an undeclared nlohmann::json member
+    // fails, was reported by seven functions in one run and by none in the next)
+    mine.failedShown = lastFailureAsked;
     errors.resize(errorsBefore);
   }
   catch (...)
@@ -499,7 +502,11 @@ auto codegen::Emitter::basesOf(ClassDecl* c, const TemplateArgs& args, Node* at,
   std::vector<const Ty*> out;
   for (const ClassDecl::Base& b : c->bases)
   {
-    const Ty* bt = global.typeOfAstIn(b.type, c, args);
+    // (Around the class, as the checker's lookups have its bases: until 2026-12-01 in its own scope, where a base's member of
+    // the name was found first. `struct Both : Holder, Counter` with Holder's `using Counter = Wider;` laid Wider out as Both's
+    // base, sizeof(Both) 24 where C++ has 8 and its Counter at 8 where it is at 0, silently; OpenTTD's `struct Town :
+    // Pool<Town, TownId>::PoolItem<&_town_pool>`, whose PoolItem declares `typedef struct Pool<...> Pool;`, had no base.)
+    const Ty* bt = global.baseTypeIn(b.type, c, args);
     bool baseIsPublic = b.access == Access::Public || (b.access == Access::Default && c->keyword != Kw::class_);
     if (!b.isPack)
     {
@@ -547,7 +554,10 @@ auto codegen::Emitter::buildStruct(const Ty* key, Node* at, StructInfo& info, st
   instancesBuilding += nesting.counted;
   if (instancesBuilding > maxInstancesBuilding)
     fail(at, "instances of " + sym(c->name.last().symbol) + " are nested more than " + std::to_string(maxInstancesBuilding) + " deep through their bases or members");
-  auto layoutError = [&](const std::string& why) { unsupported(at, "the layout of " + types.toString(key, &symbols) + ": " + why); };
+  auto layoutError = [&](const std::string& why, bool shown = true) { unsupported(at, "the layout of " + types.toString(key, &symbols) + ": " + why, shown); };
+  // A member whose declaration holds an error the checker reported (`nlohmann::json survey;` with no nlohmann, "'nlohmann'
+  // is not declared"): its unknown type follows from that error, which is the build's, at every use of the layout.
+  auto reportedInDeclaration = [&](Decl* m) { return m->file && m->endToken > m->token && global.checkerErrorWithin(m->file, m->token, m->endToken - 1); };
   // A member as written (`Tick lastCheck`), for the error naming what has no known type.
   auto memberName = [&](Decl* m)
   {
@@ -637,7 +647,7 @@ auto codegen::Emitter::buildStruct(const Ty* key, Node* at, StructInfo& info, st
       info.fieldIndex[m] = 0;
       info.fieldDecls.push_back(m);
       if (!ft || !ft->isKnown() || types.isDependent(ft))
-        layoutError("the member " + memberName(m) + " has an unknown type");
+        layoutError("the member " + memberName(m) + " has an unknown type", !reportedInDeclaration(m));
       if (const Ty* draft = draftHeld(ft))
         undeclared("the member " + memberName(m), draft);
       bool withoutLength = false;
@@ -898,7 +908,7 @@ auto codegen::Emitter::buildStruct(const Ty* key, Node* at, StructInfo& info, st
     }
     const Ty* ft = global.typeOfDeclIn(m, args);
     if (!ft || !ft->isKnown() || types.isDependent(ft))
-      layoutError("the member " + memberName(m) + " has an unknown type");
+      layoutError("the member " + memberName(m) + " has an unknown type", !reportedInDeclaration(m));
     if (const Ty* draft = draftHeld(ft))
       undeclared("the member " + memberName(m), draft);
     // `char data[N]` with N no constant the checker could evaluate has the length 0; only a

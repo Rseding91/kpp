@@ -1,0 +1,37 @@
+// spec: in a template argument list `>=` is an operator, as in C++, where only `>` and `>>` end the list: an alias's `std::Conditional<sizeof(A) >= sizeof(B), A, B>`, a call's `pick<sizeof(i64) >= sizeof(i32)>()`, a qualified name's `Width<sizeof(T) >= 8>::bits`; a comparison beside a `<` stays a comparison (`a < b && b >= a`, `bool d = a < b, e = b >= 4;`) (`8 8 1 0 64 32 true true true`)
+// openttd: core/math_func.hpp's `using BiggerType = typename std::conditional<sizeof(From) >= sizeof(To), From, To>::type;` was "expected ';' (at '<')": the argument stopped at `>=`, which closed no list, and the parse error stopped every check after the checker for the whole program
+template<typename A, typename B>
+usize bigger()
+{
+  using Bigger = std::Conditional<sizeof(A) >= sizeof(B), A, B>;
+  return sizeof(Bigger);
+}
+
+template<bool Wide>
+struct Width
+{
+  static constexpr i32 bits = Wide ? 64 : 32;
+};
+
+template<typename T>
+i32 widthOf()
+{
+  return Width<sizeof(T) >= 8>::bits;
+}
+
+template<bool B>
+i32 pick()
+{
+  return B ? 1 : 0;
+}
+
+i32 main()
+{
+  i32 a = 3;
+  i32 b = 5;
+  bool c = a < b && b >= a;
+  bool d = a < b, e = b >= 4;
+  std::println(bigger<i32, i64>(), " ", bigger<i64, i8>(), " ", pick<sizeof(i64) >= sizeof(i32)>(), " ", pick<(2 >= 3)>(), " ",
+               widthOf<i64>(), " ", widthOf<i16>(), " ", c, " ", d, " ", e);
+  return 0;
+}

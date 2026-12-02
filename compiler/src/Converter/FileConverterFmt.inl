@@ -241,27 +241,29 @@
       if (d && d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef))
         return fmtKindOfType(static_cast<VariableDecl*>(d)->type, underlying, depth + 1);
       if (d && d->kind == NodeKind::EnumDecl)
-      {
-        Type* written = static_cast<EnumDecl*>(d)->underlying;
-        if (!written)
-        {
-          underlying = "int32_t";
-          return FmtKind::Enumeration;
-        }
-        std::string inner;
-        FmtKind kind = fmtKindOfType(written, inner, depth + 1);
-        if (kind != FmtKind::Signed && kind != FmtKind::Unsigned)
-          return FmtKind::Unknown;
-        underlying = exactIntegerName(written);
-        // (`unsigned char`, `signed char`: fmt's integers, which exactIntegerName leaves unnamed)
-        Type* plain = written;
-        while (plain && plain->kind == NodeKind::ConstType)
-          plain = static_cast<ConstType*>(plain)->inner;
-        if (underlying.empty() && plain && plain->kind == NodeKind::BuiltinType && static_cast<BuiltinType*>(plain)->keyword == Kw::char_)
-          underlying = kind == FmtKind::Unsigned ? "uint8_t" : "int8_t";
-        return underlying.empty() ? FmtKind::Unknown : FmtKind::Enumeration;
-      }
+        return fmtKindOfEnum(static_cast<EnumDecl*>(d), underlying, depth + 1);
       return d && d->kind == NodeKind::ClassDecl ? FmtKind::Class : FmtKind::Unknown;
+    }
+    FmtKind fmtKindOfEnum(EnumDecl* e, std::string& underlying, int depth)
+    {
+      Type* written = e->underlying;
+      if (!written)
+      {
+        underlying = "int32_t";
+        return FmtKind::Enumeration;
+      }
+      std::string inner;
+      FmtKind kind = fmtKindOfType(written, inner, depth + 1);
+      if (kind != FmtKind::Signed && kind != FmtKind::Unsigned)
+        return FmtKind::Unknown;
+      underlying = exactIntegerName(written);
+      // (`unsigned char`, `signed char`: fmt's integers, which exactIntegerName leaves unnamed)
+      Type* plain = written;
+      while (plain && plain->kind == NodeKind::ConstType)
+        plain = static_cast<ConstType*>(plain)->inner;
+      if (underlying.empty() && plain && plain->kind == NodeKind::BuiltinType && static_cast<BuiltinType*>(plain)->keyword == Kw::char_)
+        underlying = kind == FmtKind::Unsigned ? "uint8_t" : "int8_t";
+      return underlying.empty() ? FmtKind::Unknown : FmtKind::Enumeration;
     }
     // The class a type names (through aliases and typedefs), or null.
     ClassDecl* fmtClassOf(Type* type, int depth = 0)
@@ -336,6 +338,137 @@
       }
       return fmtMemberOf(c, m->member.parts[0].symbol, function);
     }
+    // A type without its const and references.
+    static Type* fmtPlain(Type* type)
+    {
+      while (type && (type->kind == NodeKind::ConstType || type->kind == NodeKind::LRefType || type->kind == NodeKind::RRefType))
+        type = type->kind == NodeKind::ConstType ? static_cast<ConstType*>(type)->inner
+             : type->kind == NodeKind::LRefType  ? static_cast<LRefType*>(type)->referenced
+                                                 : static_cast<RRefType*>(type)->referenced;
+      return type;
+    }
+    // The types an instance of a class template or an alias template binds its parameters to, by name: each an argument
+    // as written where the instance is (outer's bindings read it).
+    struct FmtBindings
+    {
+      const FmtBindings* outer = nullptr;
+      std::vector<std::pair<uint32_t, Type*>> types;
+    };
+    // A type the bindings name (a parameter's name: the argument bound to it, read where that is written: in).
+    Type* fmtBound(Type* type, const FmtBindings*& in)
+    {
+      for (int depth = 0; depth < 8; ++depth)
+      {
+        type = fmtPlain(type);
+        if (!type || !in || type->kind != NodeKind::NamedType || static_cast<NamedType*>(type)->name.parts.size() != 1 ||
+            static_cast<NamedType*>(type)->name.parts[0].hasTemplateArgs)
+          return type;
+        uint32_t symbol = static_cast<NamedType*>(type)->name.parts[0].symbol;
+        Type* bound = nullptr;
+        for (const auto& [parameter, argument] : in->types)
+          if (parameter == symbol)
+            bound = argument;
+        if (!bound)
+          return type;
+        type = bound;
+        in = in->outer;
+      }
+      return nullptr;
+    }
+    // The element of the std sequence (array, vector, deque, span) a type is or derives from, through the arguments of
+    // class templates and alias templates: OpenTTD's `EnumIndexArray<Severity, Facility, Facility::End> _debug_level`, an
+    // alias of `EnumClassIndexContainer<std::array<T, to_underlying(N)>, Index>`, which derives from its parameter
+    // Container, is a std::array of Severity. (plainTypeOf reads a std container named or a base written so, its
+    // element a parameter's name there, which names no type where the element is printed.)
+    Type* fmtSequenceElement(Type* type, const FmtBindings* in, int depth)
+    {
+      type = fmtBound(type, in);
+      if (!type || type->kind != NodeKind::NamedType || static_cast<NamedType*>(type)->name.empty() || depth > 8)
+        return nullptr;
+      auto* named = static_cast<NamedType*>(type);
+      const QualifiedName& name = named->name;
+      if (name.parts.size() == 2 && name.parts[0].symbol != UINT32_MAX && name.parts[1].symbol != UINT32_MAX &&
+          symbols.name(name.parts[0].symbol) == "std")
+      {
+        std::string_view kind = symbols.name(name.parts[1].symbol);
+        if (kind != "array" && kind != "vector" && kind != "deque" && kind != "span")
+          return nullptr;
+        return fmtBound(stdTemplateArg(named, 0), in);
+      }
+      Decl* d = named->resolved;
+      if (!d)
+        return nullptr;
+      FmtBindings own;
+      own.outer = in;
+      const NamePart& written = name.last();
+      for (size_t k = 0; written.hasTemplateArgs && k < d->templateParams.size() && k < written.templateArgs.size(); ++k)
+      {
+        Node* argument = written.templateArgs[k];
+        if (d->templateParams[k]->kind == NodeKind::TemplateParamDecl && argument && argument->kind <= NodeKind::PackType)
+          own.types.push_back({static_cast<TemplateParamDecl*>(d->templateParams[k])->name, static_cast<Type*>(argument)});
+      }
+      if (d->kind == NodeKind::UsingAliasDecl)
+        return fmtSequenceElement(static_cast<UsingAliasDecl*>(d)->type, &own, depth + 1);
+      if (d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef))
+        return fmtSequenceElement(static_cast<VariableDecl*>(d)->type, &own, depth + 1);
+      if (d->kind == NodeKind::ClassDecl)
+        for (const ClassDecl::Base& b : static_cast<ClassDecl*>(d)->bases)
+          if (Type* element = fmtSequenceElement(b.type, &own, depth + 1))
+            return element;
+      return nullptr;
+    }
+    // The member function whose value {fmt}'s formatter of a class writes through that value's own formatter, for a type
+    // that names such a class (through aliases and alias templates): the function after which convertToKpp's pass writes
+    // the class's appendTo (fmtTextMembers: OpenTTD's ConvertibleThroughBase types, `parent::format(t.base(), ctx)`), its
+    // value's kind in kind and underlying, of the function's type or of the argument the instance gives the class's
+    // parameter that type is (`StrongType::Typedef<uint32_t, ...>`'s base() of TBaseType). Empty, kind and underlying as
+    // they were, for any other type.
+    std::string fmtThroughMember(Type* type, const FmtBindings* in, FmtKind& kind, std::string& underlying, int depth = 0)
+    {
+      type = fmtBound(type, in);
+      if (!fmtTextMembers || !type || type->kind != NodeKind::NamedType || static_cast<NamedType*>(type)->name.empty() || depth > 8)
+        return std::string();
+      auto* named = static_cast<NamedType*>(type);
+      Decl* d = named->resolved;
+      if (!d)
+        return std::string();
+      FmtBindings own;
+      own.outer = in;
+      const NamePart& written = named->name.last();
+      for (size_t k = 0; written.hasTemplateArgs && k < d->templateParams.size() && k < written.templateArgs.size(); ++k)
+      {
+        Node* argument = written.templateArgs[k];
+        if (d->templateParams[k]->kind == NodeKind::TemplateParamDecl && argument && argument->kind <= NodeKind::PackType)
+          own.types.push_back({static_cast<TemplateParamDecl*>(d->templateParams[k])->name, static_cast<Type*>(argument)});
+      }
+      if (d->kind == NodeKind::UsingAliasDecl)
+        return fmtThroughMember(static_cast<UsingAliasDecl*>(d)->type, &own, kind, underlying, depth + 1);
+      if (d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef))
+        return fmtThroughMember(static_cast<VariableDecl*>(d)->type, &own, kind, underlying, depth + 1);
+      Decl* definition = d->kind == NodeKind::ClassDecl ? global.definitionOf(d) : nullptr;
+      if (!definition || definition->kind != NodeKind::ClassDecl)
+        return std::string();
+      auto* c = static_cast<ClassDecl*>(definition);
+      for (Decl* m : c->members)
+      {
+        if (m->kind != NodeKind::FunctionDecl || !fmtTextMembers->count(m))
+          continue;
+        auto* f = static_cast<FunctionDecl*>(m);
+        Type* value = f->returnType;
+        int parameter = -1;
+        if (fmtNumberOrParameter(f->returnType, c, symbols, &parameter) && parameter >= 0)
+        {
+          Node* argument = written.hasTemplateArgs && size_t(parameter) < written.templateArgs.size() ? written.templateArgs[parameter] : nullptr;
+          const FmtBindings* at = in;
+          value = argument && argument->kind <= NodeKind::PackType ? fmtBound(static_cast<Type*>(argument), at) : nullptr;
+        }
+        std::string valueUnderlying;
+        kind = fmtTextType(f->returnType, symbols) ? FmtKind::Text : fmtKindOfType(value, valueUnderlying);
+        underlying = valueUnderlying;
+        return std::string(symbols.name(f->name.last().symbol));
+      }
+      return std::string();
+    }
     // An expression's declared type, as plainTypeOf, and a member's or a member call's the parse left unresolved (a
     // member named bare, `num_steps`, owner's).
     Type* fmtTypeOf(Expr* e, Decl* owner, int depth = 0)
@@ -344,8 +477,31 @@
         e = static_cast<ParenExpr*>(e)->inner;
       if (!e || depth > 8)
         return nullptr;
+      if (e->kind == NodeKind::IndexExpr)
+        if (Type* type = fmtSequenceElement(fmtTypeOf(static_cast<IndexExpr*>(e)->base, owner, depth + 1), nullptr, 0))
+          return type;
       if (Type* type = plainTypeOf(e))
         return type;
+      // A range-for's variable over a pointer's container (`for (auto &it : *_changed_storage_arrays)`, OpenTTD's
+      // newgrf_storage.cpp): the container's element (typeOfDecl reads the element of an iterator's `*it` only).
+      if (e->kind == NodeKind::NameExpr)
+        if (auto it = rangeForRanges.find(static_cast<NameExpr*>(e)->resolved); it != rangeForRanges.end())
+        {
+          Expr* range = it->second;
+          while (range && range->kind == NodeKind::ParenExpr)
+            range = static_cast<ParenExpr*>(range)->inner;
+          if (range && range->kind == NodeKind::UnaryExpr && !static_cast<UnaryExpr*>(range)->isKeyword &&
+              P(static_cast<UnaryExpr*>(range)->op) == P::Star)
+            if (Type* pointer = fmtPlain(fmtTypeOf(static_cast<UnaryExpr*>(range)->operand, owner, depth + 1));
+                pointer && pointer->kind == NodeKind::PointerType)
+            {
+              SeenType container;
+              container.type = static_cast<PointerType*>(pointer)->pointee;
+              SeenType element = elementOf(container);
+              if (element.type)
+                return element.type;
+            }
+        }
       if (e->kind == NodeKind::NameExpr && !static_cast<NameExpr*>(e)->resolved && owner && owner->kind == NodeKind::ClassDecl)
       {
         const QualifiedName& name = static_cast<NameExpr*>(e)->name;
@@ -383,7 +539,48 @@
           return then;
         return FmtKind::Unknown;
       }
+      // An enumerator (`CanalFeature::End`, OpenTTD's `NUM_AIRPORTS_PER_GRF`): its enumeration's, a number.
+      if (Decl* named = e->kind == NodeKind::NameExpr ? static_cast<NameExpr*>(e)->resolved : nullptr;
+          named && named->kind == NodeKind::EnumeratorDecl && named->parent && named->parent->kind == NodeKind::EnumDecl)
+        return fmtKindOfEnum(static_cast<EnumDecl*>(named->parent), underlying, 0);
+      // std::min, std::max or std::clamp, its arguments' one type deduced (OpenTTD's console_cmds.cpp's
+      // `std::max(ZoomLevel::Min, _settings_client.gui.zoom_min)`): the kind of the arguments whose kind is known, where
+      // they agree.
+      if (e->kind == NodeKind::CallExpr && static_cast<CallExpr*>(e)->callee->kind == NodeKind::NameExpr)
+      {
+        auto* call = static_cast<CallExpr*>(e);
+        const QualifiedName& name = static_cast<NameExpr*>(call->callee)->name;
+        std::string_view function = name.parts.size() == 2 && name.parts[0].symbol != UINT32_MAX && name.parts[1].symbol != UINT32_MAX &&
+                                            symbols.name(name.parts[0].symbol) == "std" && !name.parts[1].hasTemplateArgs
+                                        ? symbols.name(name.parts[1].symbol)
+                                        : std::string_view();
+        if (function == "min" || function == "max" || function == "clamp")
+        {
+          FmtKind kind = FmtKind::Unknown;
+          for (Expr* a : call->args)
+          {
+            std::string u;
+            FmtKind k = fmtKindOf(a, owner, u);
+            if (k == FmtKind::Unknown)
+              continue;
+            if (kind != FmtKind::Unknown && (k != kind || u != underlying))
+              return FmtKind::Unknown;
+            kind = k;
+            underlying = u;
+          }
+          return kind;
+        }
+      }
       return fmtKindOfType(fmtTypeOf(e, owner), underlying);
+    }
+    // fmtKindOf, and where member is given and the value is of a class whose formatter writes a member's value
+    // (fmtThroughMember), that member's name in it and the value's kind.
+    FmtKind fmtKindOrMember(Expr* e, Decl* owner, std::string& underlying, std::string* member)
+    {
+      FmtKind kind = fmtKindOf(e, owner, underlying);
+      if (kind == FmtKind::Class && member)
+        *member = fmtThroughMember(fmtTypeOf(e, owner), nullptr, kind, underlying);
+      return kind;
     }
     // A literal's kind by its spelling (a macro expansion's text, where there are no expressions): a number's, a
     // character's, a string's; Unknown for anything else.
@@ -413,10 +610,11 @@
     // The fields a rewrite writes otherwise than {fmt} did, each kind counted in the conversion report.
     struct FmtFieldCounts
     {
-      int unknown = 0, bits = 0, enumerations = 0, floating = 0;
+      int unknown = 0, bits = 0, enumerations = 0, floating = 0, members = 0;
 
-      void note(const FmtField& f, FmtKind kind)
+      void note(const FmtField& f, FmtKind kind, const std::string& member)
       {
+        members += !member.empty();
         unknown += kind == FmtKind::Unknown && (!f.type || f.type == 'd');
         bits += (f.type == 'x' || f.type == 'X' || f.type == 'o') && (kind == FmtKind::Signed || kind == FmtKind::Unknown);
         enumerations += kind == FmtKind::Enumeration;
@@ -435,14 +633,81 @@
       if (fields.floating)
         counts.add("fmt {} of a floating value written as it is (the library's shortest text, positional to 1e16, where fmt chose the shorter form)",
                    fields.floating);
+      if (fields.members)
+        counts.add("fmt fields with options of a class whose formatter writes a member's value written that value's (`{:x}` of a TileIndex: "
+                   "hex(tile.base()))",
+                   fields.members);
+    }
+    // Whether a field's options are more than a class's text writes: a presentation type, the 0 option, a sign, #, a
+    // precision, or a width without an alignment (a number's is to the right, a class's text's unknown). Such a field of
+    // a class whose formatter writes a member's value is that value's (fmtThroughMember); any other is the class's text,
+    // its appendTo.
+    static bool fmtValueOptions(const FmtField& f)
+    {
+      return f.type || f.zero || f.sign || f.alternate || f.precision >= 0 || f.precisionArg != SIZE_MAX ||
+             (!f.align && (f.width >= 0 || f.widthArg != SIZE_MAX));
+    }
+    // Whether an argument's text is a postfix expression, which a member call may follow as it is: names joined by `.`,
+    // `->` and `::`, calls and indexes after them (`tile`, `ci->client_playas`, `TimerGameEconomy::date`,
+    // `GetTile(t).index`); anything else goes in parentheses before the call (`(TileIndex)tile`, `*p`, `a + b`).
+    static bool fmtPostfix(const std::string& text)
+    {
+      bool operand = false; // (what is read so far ends with an operand)
+      for (size_t k = 0; k < text.size();)
+      {
+        char c = text[k];
+        if (c == ' ' || c == '\t' || c == '\r' || c == '\n')
+          ++k;
+        else if (isIdentChar(c))
+        {
+          if (operand)
+            return false;
+          while (k < text.size() && isIdentChar(text[k]))
+            ++k;
+          operand = true;
+        }
+        else if (c == '.' || text.compare(k, 2, "->") == 0 || text.compare(k, 2, "::") == 0)
+        {
+          // (`::` also before the first name)
+          if (!operand && !(c == ':' && text.find_first_not_of(" \t\r\n") == k))
+            return false;
+          k += c == '.' ? 1 : 2;
+          operand = false;
+        }
+        else if ((c == '(' || c == '[') && operand)
+        {
+          // (a call's or an index's brackets, to the one that closes them, past literals' contents)
+          int depth = 0;
+          for (; k < text.size(); ++k)
+          {
+            char d = text[k];
+            if (d == '"' || d == '\'')
+              for (++k; k < text.size() && text[k] != d; ++k)
+                k += text[k] == '\\';
+            else if (d == '(' || d == '[')
+              ++depth;
+            else if ((d == ')' || d == ']') && --depth == 0)
+              break;
+          }
+          if (k >= text.size())
+            return false;
+          ++k;
+        }
+        else
+          return false;
+      }
+      return operand;
     }
     // The piece that writes a field's argument as {fmt} did: its text, with \x01 where the value goes, \x02 the width
     // argument's and \x03 the precision argument's; prefix a literal piece before it (`{:#x}`'s 0x). False where no
-    // piece writes it (unsupported names it).
-    static bool fmtPiece(const FmtField& f, FmtKind kind, const std::string& underlying, std::string& piece, std::string& prefix,
-                         std::string& unsupported)
+    // piece writes it (unsupported names it). member: the member function whose value the field is, of kind (a class
+    // whose formatter writes it, fmtThroughMember), called on the argument as it is where postfix, else in parentheses.
+    static bool fmtPiece(const FmtField& f, FmtKind kind, const std::string& underlying, const std::string& member, bool postfix,
+                         std::string& piece, std::string& prefix, std::string& unsupported)
     {
       std::string value = "\x01";
+      if (!member.empty())
+        value = (postfix ? value : "(" + value + ")") + "." + member + "()";
       std::string width = f.widthArg != SIZE_MAX ? std::string("\x02") : f.width >= 0 ? std::to_string(f.width) : std::string();
       std::string precision = f.precisionArg != SIZE_MAX ? std::string("\x03") : f.precision >= 0 ? std::to_string(f.precision) : std::string();
       if (kind == FmtKind::Enumeration)
@@ -929,18 +1194,18 @@
       for (size_t n = 0; n < fields.size(); ++n)
       {
         const FmtField& f = fields[n];
-        std::string underlying;
+        std::string underlying, member;
         FmtKind kind = fmtKindOfLiteral(values[f.arg]);
         if (kind == FmtKind::Unknown)
           if (auto found = fmtMacroArguments.find(values[f.arg]); found != fmtMacroArguments.end())
-            kind = fmtKindOf(found->second.first, found->second.second, underlying);
+            kind = fmtKindOrMember(found->second.first, found->second.second, underlying, fmtValueOptions(f) ? &member : nullptr);
         std::string piece, prefix;
-        if (!fmtPiece(f, kind, underlying, piece, prefix, unsupported))
+        if (!fmtPiece(f, kind, underlying, member, member.empty() || fmtPostfix(values[f.arg]), piece, prefix, unsupported))
         {
           counts.add(left + unsupported + ")");
           return std::string();
         }
-        fieldCounts.note(f, kind);
+        fieldCounts.note(f, kind, member);
         if (!segments[n].empty() || !prefix.empty())
           pieces.push_back(literal(segments[n] + prefix));
         pieces.push_back(fmtFill(piece, values, f));
@@ -1030,7 +1295,8 @@
       Expr* format = call->args[formatIndex];
       Expr* literal = literalOf(format);
       std::vector<std::pair<uint32_t, uint32_t>> ranges = argumentRanges(open + 1);
-      auto kindOf = [&](size_t value, std::string& underlying) { return fmtKindOf(call->args[formatIndex + 1 + value], owner, underlying); };
+      auto kindOf = [&](size_t value, std::string& underlying, std::string* member)
+      { return fmtKindOrMember(call->args[formatIndex + 1 + value], owner, underlying, member); };
       bool rewritten = literal && ranges.size() == call->args.size() &&
                        fmtRewriteInPlace(word, calleeFirst, cFirstToken(format), literal->token, format != literal, ranges, formatIndex, kindOf);
       std::string left = word == "own" ? "calls of the program's {fmt} format functions left as they are (" : "fmt calls left as they are (";
@@ -1047,10 +1313,11 @@
     // openings and closings. word: format and print (fmt's, whose callee from calleeFirst becomes the library's), or own
     // (a program's format function, whose name stays); formatFirst: the format argument's first token, literal its first
     // literal's, inside FMT_STRING( ) where wrapped; ranges: every argument's tokens (argumentRanges); kindOf: a value's
-    // kind by its index after the format. A field that reads its argument out of order, or twice, leaves the call.
+    // kind by its index after the format, and where asked for (member, for a field with options), the member function
+    // whose value it is (fmtKindOrMember). A field that reads its argument out of order, or twice, leaves the call.
     bool fmtRewriteInPlace(std::string_view word, uint32_t calleeFirst, uint32_t formatFirst, uint32_t literal, bool wrapped,
                            const std::vector<std::pair<uint32_t, uint32_t>>& allRanges, size_t formatIndex,
-                           const std::function<FmtKind(size_t, std::string&)>& kindOf)
+                           const std::function<FmtKind(size_t, std::string&, std::string*)>& kindOf)
     {
       std::string left = word == "own" ? "calls of the program's {fmt} format functions left as they are (" : "fmt calls left as they are (";
       // the raw text of the format's literals
@@ -1120,15 +1387,18 @@
       for (size_t n = 0; n < fields.size(); ++n)
       {
         const FmtField& f = fields[n];
-        std::string underlying;
-        FmtKind kind = kindOf(f.arg, underlying);
+        std::string underlying, member;
+        FmtKind kind = kindOf(f.arg, underlying, fmtValueOptions(f) ? &member : nullptr);
+        std::string argument;
+        for (uint32_t t = ranges[f.arg].first; !member.empty() && t < ranges[f.arg].second; ++t)
+          argument += std::string(spelling(t)) + " ";
         std::string piece, prefix;
-        if (!fmtPiece(f, kind, underlying, piece, prefix, unsupported))
+        if (!fmtPiece(f, kind, underlying, member, member.empty() || fmtPostfix(argument), piece, prefix, unsupported))
         {
           counts.add(left + unsupported + ")");
           return false;
         }
-        fieldCounts.note(f, kind);
+        fieldCounts.note(f, kind, member);
         if (!segments[n].empty() || !prefix.empty())
           all += (all.empty() ? "" : ", ") + literalText(segments[n] + prefix);
         all += all.empty() ? "" : ", ";
@@ -1480,7 +1750,7 @@
             fmtBreakFormat(k + 1, first, end);
           continue;
         }
-        auto kindOf = [&](size_t value, std::string&)
+        auto kindOf = [&](size_t value, std::string&, std::string*)
         {
           const auto& [from, to] = ranges[formatIndex + 1 + value];
           return to == from + 1 ? fmtKindOfLiteral(std::string(spelling(from))) : FmtKind::Unknown;

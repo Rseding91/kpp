@@ -1,0 +1,35 @@
+// spec: a class's base clause is looked up around the class, as C++ looks up a base-specifier, never among the members of its bases: `struct Both : Holder, Counter` with Holder's `using Counter = Wider;` derives from the global Counter, so Both is 8 bytes and its Counter at its start (`7 9 8 0`). Code generation looked the base up in Both's own scope until 2026-12-01, where Holder's alias came first: it laid Wider out as the base, sizeof(Both) 24 and its Counter at 8, silently, while the checker's lookups had the global Counter
+// openttd: core/pool_type.hpp's `struct Town : Pool<Town, TownId, ...>::PoolItem<&_town_pool>`, whose PoolItem declares `typedef struct Pool<...> Pool;`: no base (codegen's "emitting PoolItem::... without its argument Tpool"; templates/member_typedef_named_after_the_enclosing_template)
+struct Counter
+{
+  i32 count = 7;
+};
+
+struct Pad
+{
+  i64 pad = 5;
+};
+
+struct Wider : Pad, Counter
+{
+};
+
+struct Holder
+{
+  using Counter = Wider;
+};
+
+struct Both : Holder, Counter
+{
+  i32 extra = 9;
+};
+
+static_assert(sizeof(Both) == 8);
+
+i32 main()
+{
+  Both both;
+  Counter& counter = both;
+  std::println(both.count, " ", both.extra, " ", sizeof(Both), " ", i64((u8*)&counter - (u8*)&both));
+  return 0;
+}

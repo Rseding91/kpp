@@ -1,0 +1,26 @@
+// spec: a data member whose type names a namespace nothing declares (`nlohmann::json survey;` with no nlohmann) is the checker's error where it is written; its class's layout, which fails on it at every use, is not reported again by the code generator ("the layout of Report: the member survey has an unknown type"), in any function, whichever function asks for it first
+// openttd: crashlog.h's `nlohmann::json survey;` of CrashLog, nlohmann json not converted: the first function to lay CrashLog out decided for every other whether the layout's failure was shown (hidden by a checker error in that function), so CrashLog's seven member functions reported it in one run and none of them in the next
+// error: member_of_a_type_in_an_undeclared_namespace_is_reported_once.kpp:11: error: 'nlohmann' is not declared
+// error: member_of_a_type_in_an_undeclared_namespace_is_reported_once.kpp:16: error: 'missing' is not declared
+// no-warning: has an unknown type
+// no-warning: the layout of Report
+struct Report
+{
+  i32 id = 4;
+  i32 pages = 2;
+  nlohmann::json survey;
+};
+
+i32 broken(Report& report)
+{
+  return report.id + missing;
+}
+
+i32 first(Report& report) { return report.id; }
+i32 second(Report& report) { return report.pages + 1; }
+
+i32 main()
+{
+  Report report;
+  return broken(report) + first(report) + second(report);
+}

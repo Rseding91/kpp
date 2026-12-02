@@ -33,6 +33,12 @@ auto codegen::Emitter::baseInstantiation(const Ty* derived, Decl* baseDecl, Node
   return nullptr;
 }
 
+auto codegen::Emitter::isOrDerivesFrom(const Ty* derived, const Ty* base, Node* at) -> bool
+{
+  std::vector<std::pair<std::string, uint32_t>> path;
+  return basePath(derived, base, path, at);
+}
+
 auto codegen::Emitter::addressedTemplateArgs(FunctionDecl* f, NameExpr* n, Expr* e, TemplateArgs& fargs) -> void
 {
   const NamePart& last = n->name.last();
@@ -985,11 +991,13 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
       }
       if (const Ty* t = e->ty ? types.stripRef(e->ty) : nullptr; t && !e->ty->isReference() && isClass(t))
       {
-        // `(T)x` to a class is static_cast<T>(x) ([expr.cast] 4): a temporary T direct-initialized from x, by an explicit
-        // constructor too, never x itself. Until 2026-12-01 it was x's own object, or its base's part: `((Base)d).bump()`
-        // bumped d's Base and `((T)t).f()` t, a reference to const bound to `(Base)d` read d's later changes (silent wrong
-        // answers), and a constructor's conversion (Unreal's `(FPlane)Matrix.TransformVector(V)`) was "a conversion from
-        // TVector4<double> to TPlane<double>".
+        // `(T)x` to a class is `static_cast<T>(x)` ([expr.cast] 4: no const_cast or reinterpret_cast gives a prvalue of a
+        // class): a temporary T direct-initialized from x, by an explicit constructor too, never x itself. Until 2026-12-01
+        // x's value was converted to T (explicitConvert), which took no constructor and gave x's own object, or its base's
+        // part: `((Base)d).bump()` bumped d's Base, `((Counter)c).n` read c's, a reference to const bound to `(Base)d` read
+        // d's later changes (silent wrong answers), and a constructor's conversion was "a conversion from ..." (Unreal's
+        // `(FPlane)Matrix.TransformVector(V)`, OpenTTD's `(CompanyID)new_value` of an int32 by PoolID's explicit
+        // constructor): language/c_style_cast_to_a_class_makes_a_temporary and c_style_cast_to_a_class_is_a_static_cast.
         std::string addr = newObjectSlot(t, e);
         Expr* one = static_cast<CastExpr*>(e)->operand;
         directInitialize(addr, t, Span<Expr*>{&one, 1}, false, e, true);
@@ -1512,9 +1520,13 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
           storeZero(t, r, e); // `new int{}`: value-initialized, as `new int()` is
         else
         {
-          if (a->kind == NodeKind::BraceInitExpr)
+          bool list = a->kind == NodeKind::BraceInitExpr;
+          if (list)
             a = static_cast<BraceInitExpr*>(a)->args[0];
-          store(rvalue(a), r, t, e);
+          Value value = rvalue(a);
+          if (list && valueMakesEnum(t, a))
+            value = convert(value, t, e, true, ConversionContext::Direct); // `new Feature{byte}`, as `Feature x{byte}` (initializeFrom)
+          store(value, r, t, e);
         }
       }
       else
@@ -2586,14 +2598,35 @@ auto codegen::Emitter::unary(UnaryExpr* u) -> Value
         Expr* operand = u->operand;
         if (!u->postfix)
           return callChosenOperator(u, chosen, false, Span<Expr*>{&operand, 1});
-        // `operator++(Direction&, int)`: the operand's address, and 0.
-        const Ty* ft = declType(chosen);
-        if (!ft || ft->kind != TyKind::Function || ft->args.size() != 2 || ft->args[0]->kind != TyKind::LRef || !chosen->templateParams.empty())
-          unsupported(u, "a postfix " + std::string(punctuatorSpelling(op)) + " whose operator function " + qualifiedName(chosen) +
-                           " takes no reference to the operand and an int");
-        TemplateArgs none;
-        std::string fname = useFunction(chosen, none, nullptr, u);
-        Signature s = signatureOf(chosen);
+        // `operator++(Direction&, int)`: the operand's address, and 0. A class template's hidden friend, as OpenTTD's
+        // StrongType::Integer::mixin<TType, TBaseType> has `friend TType operator++(TType& lhs, int)`, under the instance
+        // the operands name, as callChosenOperator has the prefix one (until 2026-12-01 under none: an error that the
+        // function was emitted without its class's arguments).
+        std::vector<const Ty*> argTypes{argumentType(u->operand, u->operand->ty, types), types.intType(32)};
+        const Ty* classTy = friendClass(chosen, argTypes, u);
+        TemplateArgs fnArgs = classTy ? global.classArgsOf(classTy) : TemplateArgs{};
+        // (a template's own arguments, as the operand and the int deduce them: OpenTTD's `zoom++` of `template <typename E,
+        // enable_if_t<...> = true> E operator++(E&, int)`, until 2026-12-01 never chosen: language/
+        // enum_operand_calls_operator_template)
+        if (!chosen->templateParams.empty())
+        {
+          global.deduceArgs(chosen, argTypes, fnArgs);
+          if (fnArgs.pairs.size() < chosen->templateParams.size() + (classTy ? classTy->args.size() : 0))
+            unsupported(u, "a call to " + qualifiedName(chosen) + " whose template arguments could not be deduced");
+        }
+        const Ty* ft;
+        Signature s;
+        std::string intType;
+        {
+          ArgsScope scope(*this, &fnArgs);
+          ft = declType(chosen);
+          if (!ft || ft->kind != TyKind::Function || ft->args.size() != 2 || ft->args[0]->kind != TyKind::LRef)
+            unsupported(u, "a postfix " + std::string(punctuatorSpelling(op)) + " whose operator function " + qualifiedName(chosen) +
+                             " takes no reference to the operand and an int");
+          s = signatureOf(chosen);
+          intType = llType(ft->args[1], u);
+        }
+        std::string fname = useFunction(chosen, fnArgs, classTy, u);
         const Ty* ret = ft->inner;
         std::string argText, resultAddr;
         if (s.hasSret)
@@ -2601,8 +2634,8 @@ auto codegen::Emitter::unary(UnaryExpr* u) -> Value
           resultAddr = newObjectSlot(ret, u);
           argText = "ptr " + resultAddr + ", ";
         }
-        argText += "ptr " + lvalue(u->operand) + ", " + llType(ft->args[1], u) + " 0";
-        bool mayThrow = callMayThrow(chosen, none, false);
+        argText += "ptr " + lvalue(u->operand) + ", " + intType + " 0";
+        bool mayThrow = callMayThrow(chosen, fnArgs, false);
         if (s.returnType == "void")
         {
           emitCall("", s.returnType + " " + fname + "(" + argText + ")", mayThrow);
@@ -2977,7 +3010,7 @@ auto codegen::Emitter::binary(BinaryExpr* b) -> Value
     {
       verifyOperatorCall(b, OperatorCall::Function, f, false);
       Expr* args[2] = {b->lhs, b->rhs};
-      return callRvalue(callFunction(f, {}, nullptr, "", operatorResult(b), Span<Expr*>{args, 2}, b), b);
+      return callChosenOperator(b, f, false, Span<Expr*>{args, 2}); // (a template's under the arguments the operands deduce)
     }
   // `a == b`, `a < b` of two typed unions of one type with no operator of their own: as
   // std::variant's, by the alternative held, then its values (design.md 8.5).
@@ -3141,7 +3174,7 @@ auto codegen::Emitter::binary(BinaryExpr* b) -> Value
         assignObject(l.text, tmp, l.ty, b, true);
         return l;
       }
-      if (rt0 && isClass(rt0) && classKey(rt0) != classKey(lt0) && !baseInstantiation(rt0, classDef(lt0->decl, b), b) &&
+      if (rt0 && isClass(rt0) && classKey(rt0) != classKey(lt0) && !isOrDerivesFrom(rt0, lt0, b) &&
           (conversionOperator(rt0, lt0, b) || findConstructor(lt0, {argumentType(b->rhs, b->rhs->ty, types)}, b) ||
            global.converts(argumentType(b->rhs, b->rhs->ty, types), lt0)))
       {

@@ -250,7 +250,9 @@ builds win less unless machine code is cached per function.
   the names grow (the first case, from a wrong deduction, ran for over ten minutes). C++ allows
   1024 nested instantiations, but counts fewer of them (a function body's calls are instantiated
   later, not nested); kpp counts every link of the chain, and the whole Factorio source needs 12.
-  Templates as computation are dropped (above), so deep recursion is not expected.
+  Templates as computation are dropped (above), so deep recursion is not expected. The checker's
+  instantiations nest as deep (Walker::maxInstantiationDepth; 16 until 2026-12-01, which left element
+  15 and on of a Tuple without a type, `std::get<I>` being a chain of I + 2 instances).
 
 ### 4. Our own standard library
 - No C++ std. A smaller, saner library written in kpp: one UTF-8 `String` with small-string
@@ -2762,7 +2764,14 @@ As converted, {fmt} (2026-11-30, for OpenTTD; kovarex chose pieces over porting 
   above); one of another shape stays, an error ("'fmt' is not declared"). OpenTTD (kovarex/OpenTTD
   7eb88e32's run.sh with md5 and Monocypher): both formatters, and the appendTo of StrongType::Typedef,
   PoolID, BaseBitSet, OverflowSafeInt and DestinationID; errors after the fix passes 554 to 502.
-  cppinput fmt_formatter_of_a_type_as_its_append_to.
+  cppinput fmt_formatter_of_a_type_as_its_append_to. A field of such a class whose options are more than
+  its text writes (a presentation type, `0`, a sign, `#`, a precision, a width with no alignment) is the
+  member's value, which {fmt}'s base formatter wrote: `{:x}` of a TileIndex is `hex(tile.base())`,
+  `{:04}` of a year `zeroPadded(ymd.year.base(), 4)`, the argument in parentheses where a member call
+  does not follow it as it is (`((TileIndex)tile).base()`); `{}` and `{:>4}` stay the class's text.
+  Until 2026-12-01 such a field was `hex(tile)`, which no std::hex takes. OpenTTD: 24 fields in 19
+  lines, code generation's errors 688 to 672 (two left: a pool item's index, typed by its template's
+  parameter). cppinput fmt_field_with_options_of_a_class_through_its_member.
 
 ### 15. File-local names: `private` at file scope (decided 2026-11-01)
 

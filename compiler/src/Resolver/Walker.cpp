@@ -2583,7 +2583,7 @@ auto GlobalScope::Impl::Walker::checkMemberBody(Walker& sub, FunctionDecl* f, co
 
 auto GlobalScope::Impl::Walker::instantiateClass(const Ty* classTy, bool allMembers) -> void
 {
-  if (instantiationDepth > 16 || !argsConcrete(types, classTy) || !classTy->decl || !classTy->decl->ownScope)
+  if (instantiationDepth > maxInstantiationDepth || !argsConcrete(types, classTy) || !classTy->decl || !classTy->decl->ownScope)
     return;
   for (const Ty* a : classTy->args)
     if (impl.holdsText(a) && current && classTy->decl->kind == NodeKind::ClassDecl && !static_cast<ClassDecl*>(classTy->decl)->name.empty())
@@ -2663,7 +2663,7 @@ auto GlobalScope::Impl::Walker::checkClassMembers(Walker& sub, const Ty* classTy
 
 auto GlobalScope::Impl::Walker::demandMember(FunctionDecl* f, const Subst* classSubst) -> void
 {
-  if (!f || !classSubst || classSubst->empty() || probing || !f->templateParams.empty() || instantiationDepth > 16)
+  if (!f || !classSubst || classSubst->empty() || probing || !f->templateParams.empty() || instantiationDepth > maxInstantiationDepth)
     return;
   Decl* cls = f->parent && f->parent->kind == NodeKind::ClassDecl ? f->parent : impl.owningClassOf(f);
   if (!cls || cls->kind != NodeKind::ClassDecl || !cls->isTemplate || cls->templateParams.empty() || !cls->ownScope)
@@ -2882,6 +2882,31 @@ auto GlobalScope::Impl::Walker::instantiateFunction(FunctionDecl* f, const Subst
         if (!element || !element->isKnown() || types.isDependent(element))
           return nullptr;
   }
+  // The explicit specialization written for these arguments (`template<> auto make<A>(i32)` of `template<typename T> auto
+  // make(i32)`), which a call of them calls (codegen's definitionOf): the return its body deduces, as a plain function's
+  // (its one instance). Until 2026-12-01 such a call had the primary's (none without a body: `auto x = make<A>(7);` a
+  // local of unknown type, which no check reported; codegen's "a local of unknown type").
+  if (needReturn && !classSubst && !f->templateParams.empty())
+    if (FunctionDecl* spec = impl.functionSpecializationFor(f, subst); spec && spec != f && spec->body && spec->templateParams.empty())
+      return instantiateFunction(spec, Subst{}, true, nullptr, objectType, record);
+  // So for a member of a class template's instance with an explicit specialization for it (`template<> auto
+  // Box<f64>::get()`), whose body is typed as the instance's member (the class's check claims the same instance):
+  // until 2026-12-01 a call had the class template's member's type, and `auto x = d.get();` took 2 of the 2.5 the
+  // specialization returns, silently.
+  if (needReturn && f->templateParams.empty())
+    if (const Subst* forClass = classSubst ? classSubst : &subst; !forClass->empty())
+      if (Decl* cls = impl.owningClassOf(f); cls && cls->kind == NodeKind::ClassDecl && !Impl::effectiveParams(cls).empty())
+      {
+        TemplateArgs classArgs;
+        for (const Subst::Pair& pair : forClass->pairs)
+          classArgs.pairs.push_back({pair.param, pair.type});
+        if (Decl* d = impl.outer->definitionOf(f, classArgs); d && d != f && d->kind == NodeKind::FunctionDecl &&
+                                                               Impl::isMemberSpecialization(static_cast<FunctionDecl*>(d)) && static_cast<FunctionDecl*>(d)->body)
+        {
+          Subst classPart = *forClass;
+          return instantiateFunction(static_cast<FunctionDecl*>(d), Subst{}, true, &classPart, objectType, record);
+        }
+      }
   // A function template declared first and defined later, a member defined after its class (`template<bool B> auto*
   // Net::maybeGet(int) const {...}`) or a free one: the definition's body, the one codegen emits (definitionOf). Until
   // 2026-11-27 only a member whose `auto` return was needed found it, so no other such instance was checked, and the
@@ -2890,7 +2915,7 @@ auto GlobalScope::Impl::Walker::instantiateFunction(FunctionDecl* f, const Subst
   if (!f->body)
     if (Decl* d = impl.outer->definitionOf(f); d && d->kind == NodeKind::FunctionDecl)
       def = static_cast<FunctionDecl*>(d);
-  if (!def->body || instantiationDepth > 16)
+  if (!def->body || instantiationDepth > maxInstantiationDepth)
     return nullptr;
   if (classSubst)
     for (const Subst::Pair& pair : classSubst->pairs)
@@ -7691,8 +7716,28 @@ auto GlobalScope::Impl::Walker::narrows(Expr* e, const Ty* from, const Ty* to, s
     const Ty* u = impl.declaredUnderlying(f);
     f = u && u->isKnown() && u->kind != TyKind::Enum ? types.unqualified(u) : types.intType(32);
   }
+  std::string target = types.toString(t, &impl.symbols);
+  if (t->kind == TyKind::Enum)
+  {
+    // An enumeration with a fixed underlying type U from a list's one value converts it to U, a narrowing conversion
+    // refused as one to U ([dcl.init.list] 3.8, C++17): `Feature{300}` of an `enum class Feature : u8` (until 2026-12-01
+    // built, 44). One without a fixed type takes no other type's value: code generation's error.
+    Decl* def = t->decl;
+    if (def && !def->ownScope)
+    {
+      Entry entry{def, nullptr};
+      if (Scope* s = impl.scopeOfEntry(entry, 0))
+        def = s->owner;
+    }
+    auto* d = def && def->kind == NodeKind::EnumDecl ? static_cast<EnumDecl*>(def) : nullptr;
+    const Ty* u = !d ? nullptr : d->underlying ? impl.declaredUnderlying(t) : d->isClass ? types.intType(32) : nullptr;
+    if (!u || !u->isKnown() || u->kind == TyKind::Enum)
+      return false;
+    t = types.unqualified(u);
+    target += " (" + types.toString(t, &impl.symbols) + ")";
+  }
   auto integral = [](const Ty* x) { return x->kind == TyKind::Int || x->kind == TyKind::Char || x->kind == TyKind::Bool; };
-  std::string source = types.toString(f, &impl.symbols), target = types.toString(t, &impl.symbols);
+  std::string source = types.toString(f, &impl.symbols);
   if ((f->kind == TyKind::Pointer || f->kind == TyKind::MemberPointer) && t->kind == TyKind::Bool)
   {
     why = source + " to bool";
@@ -10695,7 +10740,7 @@ auto GlobalScope::Impl::Walker::genericLambdaCall(const Ty* t, CallExpr* c, cons
   c->templateArgCount = uint8_t(own.pairs.size()); // the count last: other threads type the same call
   // The instantiation's own copy of the body, typed once (null while the lambda calls itself
   // through a capture).
-  const Ty* callTy = instantiationDepth > 16 ? nullptr : impl.checkLambdaInstance(t, own, nullptr, &stats);
+  const Ty* callTy = instantiationDepth > maxInstantiationDepth ? nullptr : impl.checkLambdaInstance(t, own, nullptr, &stats);
   return callTy && callTy->kind == TyKind::Function ? callTy->inner : unknown(Why::AutoReturn);
 }
 
@@ -11880,17 +11925,18 @@ auto GlobalScope::Impl::Walker::enumUnaryOperator(P op, bool postfix, const Ty* 
       operands.push_back(types.intType());
     return returnTypeOfCall(f, &subst, none, nullptr, nullptr, &operands);
   }
-  if (!f || isMember || !f->templateParams.empty())
-    return nullptr;
-  // Only one that takes the enumeration as it is (not through a conversion to some class).
-  const Ty* ft = impl.declaredTypeOf(f, nullptr, 0);
-  if (!ft || ft->kind != TyKind::Function || ft->args.size() != (twoOperands ? 2u : 1u) ||
-      types.unqualified(types.stripRef(ft->args[0])) != types.unqualified(types.stripRef(operand)))
+  // Only one that takes the enumeration as it is (not through a conversion to some class); a template's for the
+  // arguments the operands deduce (OpenTTD's `++zoom` of `template <typename E, enable_if_t<...> = true> E&
+  // operator++(E&)`).
+  std::vector<const Ty*> operands{operand};
+  if (twoOperands)
+    operands.push_back(types.intType());
+  if (!f || isMember || !impl.takesEnumOperands(f, operands, subst.empty() ? nullptr : &subst))
     return nullptr;
   if (chosen)
     *chosen = f;
   Span<Expr*> none;
-  return returnTypeOfCall(f, nullptr, none, nullptr);
+  return returnTypeOfCall(f, subst.empty() ? nullptr : &subst, none, nullptr, nullptr, &operands);
 }
 
 auto GlobalScope::Impl::Walker::enumOperator(P op, const Ty* lhs, const Ty* rhs, uint32_t token, FunctionDecl** chosen, bool* member) -> const Ty*
@@ -11910,12 +11956,13 @@ auto GlobalScope::Impl::Walker::enumOperator(P op, const Ty* lhs, const Ty* rhs,
     std::vector<const Ty*> operands{rhs};
     return returnTypeOfCall(f, &subst, none, nullptr, nullptr, &operands);
   }
-  if (!f || isMember || !impl.takesEnumOperands(f, lhs, rhs))
+  std::vector<const Ty*> operands{lhs, rhs};
+  if (!f || isMember || !lhs || !rhs || !impl.takesEnumOperands(f, operands, subst.empty() ? nullptr : &subst))
     return nullptr;
   if (chosen)
     *chosen = f;
   Span<Expr*> none;
-  return returnTypeOfCall(f, subst.empty() ? nullptr : &subst, none, nullptr);
+  return returnTypeOfCall(f, subst.empty() ? nullptr : &subst, none, nullptr, nullptr, &operands);
 }
 
 auto GlobalScope::Impl::Walker::unparenthesized(Expr* e) -> Expr*

@@ -915,6 +915,73 @@
       return k - 1;
     }
 
+    // The leftmost token of an expression: a binary one's left side's, a conditional's condition's, a postfix one's
+    // operand's.
+    static uint32_t leftmostTokenOf(Expr* e)
+    {
+      for (;;)
+      {
+        if (e->kind == NodeKind::BinaryExpr)
+          e = static_cast<BinaryExpr*>(e)->lhs;
+        else if (e->kind == NodeKind::ConditionalExpr)
+          e = static_cast<ConditionalExpr*>(e)->cond;
+        else if (e->kind == NodeKind::MemberExpr || e->kind == NodeKind::CallExpr || e->kind == NodeKind::IndexExpr ||
+                 (e->kind == NodeKind::UnaryExpr && static_cast<UnaryExpr*>(e)->postfix))
+          e = e->kind == NodeKind::MemberExpr ? static_cast<MemberExpr*>(e)->base
+            : e->kind == NodeKind::CallExpr   ? static_cast<CallExpr*>(e)->callee
+            : e->kind == NodeKind::IndexExpr  ? static_cast<IndexExpr*>(e)->base
+                                              : static_cast<UnaryExpr*>(e)->operand;
+        else
+          return e->token;
+      }
+    }
+
+    // A conditional whose condition is a `<` comparison and whose operands shift at its level (OpenTTD's landscape.cpp:
+    // `return x + y < (int)TILE_SIZE ? (TILE_SIZE - x - y) >> 1 : (1 + x + y - TILE_SIZE) >> 1;`): kpp's parse, which
+    // knows no template's name, reads `y<...` to the `>>` as a template-id's arguments, the conditional one of them, and
+    // refuses the two readings ("`a < b >> c` reads two ways", design.md 22), a parse error. parenthesizeShiftsAfterLess
+    // looks no further than the `?`, where the comparison's right side ends. C++ reads the comparison: it is written in
+    // parentheses, which no template-id's argument list closes.
+    void parenthesizeLessBeforeShiftingConditional(ConditionalExpr* c)
+    {
+      if (!c->then || !c->cond || c->cond->kind != NodeKind::BinaryExpr || P(static_cast<BinaryExpr*>(c->cond)->op) != P::Less)
+        return;
+      uint32_t question = c->token, first = leftmostTokenOf(c->cond);
+      if (first == 0 || first >= question || question >= toks.size() || !toks[question].is(P::Question) ||
+          toks[first].offset >= toks[question].offset)
+        return;
+      bool shift = false;
+      for (uint32_t k = question + 1, depth = 0; k < toks.size() && !shift; ++k)
+      {
+        const Token& t = toks[k];
+        if (t.getKind() == TokenKind::End || t.getKind() == TokenKind::Directive)
+          break;
+        if (t.is(P::LParen) || t.is(P::LBracket) || t.is(P::LBrace))
+          ++depth;
+        else if (t.is(P::RParen) || t.is(P::RBracket) || t.is(P::RBrace))
+        {
+          if (depth == 0)
+            break;
+          --depth;
+        }
+        else if (depth == 0 && (t.is(P::Semi) || t.is(P::Comma)))
+          break;
+        else if (depth == 0)
+          shift = t.is(P::Shr) || (t.is(P::Greater) && k + 1 < toks.size() && toks[k + 1].is(P::Greater) && toks[k + 1].offset == t.offset + 1);
+      }
+      if (!shift)
+        return;
+      // (after the token before the condition, the space kept: no other edit starts there, as one may at its first token,
+      // `this->`)
+      uint32_t after = endOffset(first - 1);
+      if (after < toks[first].offset && text[after] == ' ')
+        replace(after, 1, " (");
+      else
+        insert(toks[first].offset, "(");
+      insert(endOffset(question - 1), ")");
+      counts.add("comparisons before a conditional that shifts written in parentheses");
+    }
+
     // Whether e is a name the front end found a type's declaration for. (C's own, `(size_t)(x).m`, the parse
     // reads as casts of the whole postfix expression, as C++ does.)
     static bool resolvesToType(Expr* e)
@@ -971,6 +1038,30 @@
         return;
       }
     }
+    // `std::array<T, N>({a, b})`: C++ copies the array that the braces make, braces that kpp would have name their type
+    // (an argument's), so the converter writes them as the array's own, `std::Array<T, N>{{a, b}}` (the inner braces the
+    // elements', the outer the Array's): the same array, std::array being an aggregate whose only constructors are its
+    // copy and move. OpenTTD's strings_func.h, MakeParameters: `return std::array<StringParameter, sizeof...(args)>(
+    // {std::forward<StringParameter>(args)...});`, which the checker could not name for each of its instances ("the
+    // braces of a function argument name their type, here std::Array<StringParameter, 1>{...}, another in another
+    // instance, so no fix fits the line").
+    void arrayOfBracesWrittenAsBraces(CallExpr* call)
+    {
+      if (!call->callee || call->callee->kind != NodeKind::NameExpr || call->args.size() != 1 || !call->args[0] ||
+          call->args[0]->kind != NodeKind::BraceInitExpr)
+        return;
+      const QualifiedName& n = static_cast<NameExpr*>(call->callee)->name;
+      if (n.parts.size() != 2 || n.parts[0].symbol == UINT32_MAX || n.parts[1].symbol == UINT32_MAX || !n.parts[1].hasTemplateArgs ||
+          symbols.name(n.parts[0].symbol) != "std" || symbols.name(n.parts[1].symbol) != "array")
+        return;
+      uint32_t open = call->token, close = open < toks.size() && toks[open].is(P::LParen) ? closingParenToken(open) : UINT32_MAX;
+      if (close == UINT32_MAX)
+        return;
+      replace(toks[open].offset, 1, "{");
+      replace(toks[close].offset, 1, "}");
+      counts.add("std::array<T, N>({...}) written as the array's braces, std::Array<T, N>{{...}}");
+    }
+
     // Whether the body walked is a static member function's (its in-class declaration's `static`, which an out-of-line
     // definition takes): it has no object, so a member it names bare gets no `this->`, a function there being a static one of
     // the name's overloads, which C++ calls without an object. The name's first declaration, which the walk's NameExpr
@@ -1022,6 +1113,7 @@
         {
           auto* call = static_cast<CallExpr*>(e);
           parenthesizeCastOperand(call);
+          arrayOfBracesWrittenAsBraces(call);
           if (variants && call->callee->kind == NodeKind::NameExpr && !call->args.empty())
           {
             // std::get<T>(x), std::visit(f, x)...: which variant x is declared as, for the rewrite in run().
@@ -1191,6 +1283,7 @@
           break;
         }
         case NodeKind::ConditionalExpr:
+          parenthesizeLessBeforeShiftingConditional(static_cast<ConditionalExpr*>(e));
           walkExpr(static_cast<ConditionalExpr*>(e)->cond, owner);
           walkExpr(static_cast<ConditionalExpr*>(e)->then, owner);
           walkExpr(static_cast<ConditionalExpr*>(e)->else_, owner);

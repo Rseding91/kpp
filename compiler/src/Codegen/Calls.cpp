@@ -1808,7 +1808,7 @@ auto codegen::Emitter::argumentText(const Ty* pt, Expr* arg, Node* at) -> std::s
         refuseTemporary(("an argument of type " + types.toString(argTy, &symbols)).c_str());
         return "ptr " + convertedTemporary(cls, arg, at); // `f("text")` with `f(const String&)`, a lambda with `f(const Function<void()>&)`
       }
-      if (argTy && isClass(cls) && isClass(argTy) && classKey(argTy) != classKey(cls) && !baseInstantiation(argTy, classDef(cls->decl, at), at))
+      if (argTy && isClass(cls) && isClass(argTy) && classKey(argTy) != classKey(cls) && !isOrDerivesFrom(argTy, cls, at))
       {
         if (typedUnionOf(cls, at))
         {
@@ -1962,7 +1962,7 @@ auto codegen::Emitter::argumentText(const Ty* pt, Expr* arg, Node* at) -> std::s
     }
     const Ty* argTy = arg->ty && arg->ty->isKnown() && !types.isDependent(arg->ty) ? types.stripRef(arg->ty) : nullptr;
     if (argTy && isClass(pt) && (!isClass(argTy) || (classKey(argTy) != classKey(pt) &&
-                                                     !baseInstantiation(argTy, classDef(pt->decl, at), at) &&
+                                                     !isOrDerivesFrom(argTy, pt, at) &&
                                                      !conversionOperator(argTy, types.unqualified(pt), at))))
     {
       // Through a converting constructor (a typed union: from an alternative's value); the

@@ -698,8 +698,16 @@ auto GlobalScope::Impl::functionArgument(const Lookup& l, Decl* param, int depth
   // `template<auto F>` given one function: a pointer to it, noexcept as it is; given a member function that is not
   // static (`registerRead<&Train::weight>`), a pointer to that member, `R (C::*)(Args...)` const as the function is
   // (until 2026-11-23 a pointer to a function, `double()*`, so that decltype(F) matched no member pointer pattern
-  // and `(obj->*F)()` was "a member pointer of unknown type").
-  if (pt && pt->kind == TyKind::Auto && l.decl && l.decl->kind == NodeKind::FunctionDecl && (!l.overloads || l.overloads->size() <= 1) && l.decl->templateParams.empty())
+  // and `(obj->*F)()` was "a member pointer of unknown type"). One function declared more than once is one function: a
+  // C function a program's import declares beside the library's declaration of it (stdio.h's fclose and clib's), as
+  // sameFunction has them; until 2026-12-01 no argument, so OpenTTD's `AutoRelease<FILE, fclose> f;`, a std::UniquePtr
+  // whose deleter calls the argument, had an unknown type, and so did every class holding a FileHandle.
+  bool oneFunction = !l.overloads || l.overloads->size() <= 1;
+  if (!oneFunction && l.decl && l.decl->kind == NodeKind::FunctionDecl)
+    oneFunction = std::all_of(l.overloads->begin(), l.overloads->end(), [&](const Entry& e) {
+      return e.decl && e.decl->kind == NodeKind::FunctionDecl && sameFunction(static_cast<FunctionDecl*>(l.decl), static_cast<FunctionDecl*>(e.decl));
+    });
+  if (pt && pt->kind == TyKind::Auto && l.decl && l.decl->kind == NodeKind::FunctionDecl && oneFunction && l.decl->templateParams.empty())
     if (const Ty* t = declaredTypeOf(l.decl, nullptr, depth + 1); t && t->kind == TyKind::Function)
     {
       const Ty* named = namedFunctionType(l.decl, t, nullptr);
@@ -2302,8 +2310,11 @@ auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) 
       // and an alias it found would be ill-formed). Found, the alias was its own argument: an endless
       // NamedBool<NamedBool<...>>, cut at some depth, so that a call taking it resolved or not by the
       // order of the threads (the game's tests, 2026-11-05). The class the namespace gets instead.
-      if (n->elaborated && n->name.parts.size() == 1 && !n->name.parts[0].hasTemplateArgs && l.found != Found::No && l.decl &&
-          (l.decl->kind == NodeKind::UsingAliasDecl || (l.decl->kind == NodeKind::VariableDecl && (l.decl->flags & DF_Typedef))))
+      auto aliasFound = [&] {
+        return l.found != Found::No && l.decl &&
+               (l.decl->kind == NodeKind::UsingAliasDecl || (l.decl->kind == NodeKind::VariableDecl && (l.decl->flags & DF_Typedef)));
+      };
+      if (n->elaborated && n->name.parts.size() == 1 && !n->name.parts[0].hasTemplateArgs && aliasFound())
         l = Lookup{};
       if (l.found == Found::Local && l.decl && l.decl->when && n->resolved && n->resolved != l.decl && n->resolved->when)
       {
@@ -2312,8 +2323,16 @@ auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) 
       }
       if (l.found == Found::Local && l.decl && l.decl->when && l.decl->whenKnown == 0)
         return types.unknown(); // a local a false `when` declares: no type (the walk said so where it is used)
-      if (l.decl && l.decl->kind == NodeKind::UsingAliasDecl && static_cast<UsingAliasDecl*>(l.decl)->type == t && n->name.parts.size() == 1)
-        l = lookupPastAlias(static_cast<UsingAliasDecl*>(l.decl), n->name.parts[0].symbol, depth + 1); // `using Option = Option<DataType>;`
+      // An alias's own name in its type is what is around the alias, as C++ declares it after its type ([basic.scope.pdecl]
+      // 3): `using Option = Option<DataType>;`, and a typedef's, `typedef struct Pool<Titem, Tindex> Pool;` in a class nested
+      // in Pool (OpenTTD's PoolItem, whose members name the pool as Pool; until 2026-12-01 the typedef was its own type, no
+      // type, and each call through it was codegen's "a call that did not resolve"). And an elaborated name with template
+      // arguments names a class template's instance, never an alias found first (C++ finds none such, [dcl.type.elab] 4):
+      // `template <struct Pool<Titem, Tindex> *Tpool>` of that class.
+      if (aliasFound() && n->name.parts.size() == 1 &&
+          ((n->elaborated && n->name.parts[0].hasTemplateArgs) ||
+           (l.decl->kind == NodeKind::UsingAliasDecl ? static_cast<UsingAliasDecl*>(l.decl)->type : static_cast<VariableDecl*>(l.decl)->type) == t))
+        l = lookupPastAlias(l.decl, n->name.parts[0].symbol, depth + 1);
       if (n->name.parts.size() >= 2 && !n->name.last().hasTemplateArgs && n->name.parts[n->name.parts.size() - 2].hasTemplateArgs)
       {
         // `Num<I>::Type` with I still a parameter: the member of whichever specialisation the
@@ -2603,9 +2622,9 @@ auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) 
       {
         const Ty* pt = convertType(static_cast<ParamDecl*>(p)->type, ctx, depth);
         // As a function's own (FunctionDecl): an array parameter is a pointer to its element
-        // (`unsigned (*)(unsigned rep[3])` is `unsigned (*)(unsigned*)`), a top-level const is no
-        // part of the type.
-        if (pt && pt->kind == TyKind::Array)
+        // (`unsigned (*)(unsigned rep[3])` is `unsigned (*)(unsigned*)`), a function parameter a pointer to the
+        // function, a top-level const is no part of the type.
+        if (pt && (pt->kind == TyKind::Array || pt->kind == TyKind::Function))
           pt = types.decay(pt);
         if (pt && !pt->isReference() && pt->kind != TyKind::Pack)
           pt = types.unqualified(pt);
@@ -3321,7 +3340,9 @@ auto GlobalScope::Impl::computeDeclaredType(Decl* d, const Subst* subst, int dep
       if (pd->isPack && subst && t && !packForm && !packParamOf(t))
         if (const Ty* elements = expandedPattern(pd, ctx, depth))
           return elements;
-      return t && t->kind == TyKind::Array ? types.decay(t) : t; // `double m[3][3]` is a pointer parameter
+      // `double m[3][3]` is a pointer parameter, and so is `PreChangeCheck check` of a function type, a pointer to it ([dcl.fct] 5;
+      // until 2026-12-01 the function type: a call through it called the parameter's own slot)
+      return t && (t->kind == TyKind::Array || t->kind == TyKind::Function) ? types.decay(t) : t;
     }
     case NodeKind::EnumeratorDecl:
       return d->parent && d->parent->kind == NodeKind::EnumDecl ? enumTypeIn(d->parent, subst) : types.intType();
@@ -3362,8 +3383,8 @@ auto GlobalScope::Impl::computeDeclaredType(Decl* d, const Subst* subst, int dep
       {
         auto* pd = static_cast<ParamDecl*>(p);
         const Ty* pt = convertType(pd->type, pctx, depth + 1);
-        if (pt && pt->kind == TyKind::Array)
-          pt = types.decay(pt); // `f(double m[3][3])` takes a pointer, as in C
+        if (pt && (pt->kind == TyKind::Array || pt->kind == TyKind::Function))
+          pt = types.decay(pt); // `f(double m[3][3])` takes a pointer, as in C, and `f(void callback(i32))` a pointer to the function
         if (pt && !pt->isReference() && pt->kind != TyKind::Pack)
           pt = types.unqualified(pt); // `f(const int x)` is f(int): the const is the definition's business
         if (pd->isPack && spliceIfPack(pt, params))
@@ -3375,7 +3396,7 @@ auto GlobalScope::Impl::computeDeclaredType(Decl* d, const Subst* subst, int dep
           // `const Box<Ts>&... boxes` with Ts bound: the pattern once per element, one parameter each ([temp.variadic] 5);
           // until 2026-11-10 one parameter, the pack spliced into the class's arguments (Box<int, char>), so no call took it
           for (const Ty* e : elements->args)
-            params.push_back(e->kind == TyKind::Array ? types.decay(e) : !e->isReference() ? types.unqualified(e) : e);
+            params.push_back(e->kind == TyKind::Array || e->kind == TyKind::Function ? types.decay(e) : !e->isReference() ? types.unqualified(e) : e);
         }
         else
         {
@@ -4612,7 +4633,22 @@ auto GlobalScope::Impl::specializationMatches(FunctionDecl* f, const Ty* primary
   for (Decl* p : f->templateParams)
     if (!written.find(p) || (args && written.find(p) != args->find(p)))
       return false;
-  return substitute(primary, written) == st;
+  const Ty* expected = substitute(primary, written);
+  if (expected == st)
+    return true;
+  // A placeholder return type (`template<> auto* getSpec<A>(i32)` of `template<typename T> auto* getSpec(i32)`, OpenTTD's
+  // newgrf_act3.cpp): the specialization writes the primary's placeholder ([dcl.spec.auto] 13), and the type kept for it
+  // is the signature its body deduced (the walk caches that for callers): its parameters decide, and its return type as
+  // written. Until 2026-12-01 the deduced `A*(int32)` met `auto*(int32)`, so no call found the specialization ("getSpec
+  // is used, but no definition of it was found").
+  Type* writtenReturn = spec->trailingReturn ? spec->trailingReturn : spec->returnType;
+  if (!expected || expected->kind != TyKind::Function || !containsAuto(expected->inner) || !writtenReturn || !astMentionsAuto(writtenReturn) ||
+      expected->variadic != st->variadic || expected->args.size() != st->args.size())
+    return false;
+  for (size_t i = 0; i < st->args.size(); ++i)
+    if (expected->args[i] != st->args[i])
+      return false;
+  return convertType(writtenReturn, ctx, 0) == expected->inner;
 }
 
 auto GlobalScope::Impl::specializedTemplateOf(FunctionDecl* spec) -> FunctionDecl*

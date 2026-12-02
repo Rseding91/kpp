@@ -736,6 +736,10 @@ public:
   // capturing a parameter pack lays out, whichever function needs the closure first.
   const Ty* typeInInstanceOf(Decl* d, const Decl* in);
   const Ty* typeOfAstIn(Type* t, Decl* context, const TemplateArgs& args);
+  // A base class written in c's base clause (c->bases[i].type) under args: its names looked up around c, with c's template
+  // parameters, as the checker's lookups and layouts do and C++ does, never among c's members or its bases' (a member of a
+  // base named as the base, typeOfAstIn's scope for a type written inside c).
+  const Ty* baseTypeIn(Type* t, ClassDecl* c, const TemplateArgs& args);
   // The template parameter packs a written type names that args bind to packs, as the walk finds those a pack parameter's
   // pattern expands (packsNamedIn): `ToString<Decay<Ps>>... in` names Ps, where its declared type, a decltype its template's
   // parameters decide, names none.
@@ -938,7 +942,8 @@ public:
   std::optional<bool> typeTraitValue(NameExpr* e, Decl* context, const TemplateArgs& args);
 private:
   struct Impl;
-  const Ty* inTypeContextOf(Node* t, Decl* param, bool asArgument, Decl* context, const TemplateArgs& args, const TemplateArgs* earlier = nullptr);
+  const Ty* inTypeContextOf(Node* t, Decl* param, bool asArgument, Decl* context, const TemplateArgs& args,
+                            const TemplateArgs* earlier = nullptr, bool inClass = true);
   // aliasNameOf's table, made again after the index changed (under Impl::aliasNamesMutex).
   void makeAliasNames();
   // Types `nodes` (f itself, or an instantiation's copy of f's nodes) for one instantiation of f;
