@@ -1,0 +1,34 @@
+// spec: a static constant or an enumerator of a base that is an instance of a class template, brought into a class template by a using-declaration (`using Base::Degree;` with `using Base = Spline<T, 3 + Extra>;`) and named through the class (`This::Degree`, as kpp writes a static member, design.md 23c), is the base's under the arguments of the instance that the using-declaration's qualifier names, as `Base::Degree` is: in a constexpr local, an array bound and a static assertion, each instance its own; clang's output
+// found 2026-12-02 converting Unreal's GeometryCore: TPolyBezierSpline<InValueType> : TBSpline<InValueType, 3>, with `using Base::Degree;` and `constexpr int32 EndMult = Degree + 1;`, written This::Degree: "the constexpr variable EndMult is no constant" (the base template's parameters unbound)
+template<typename T, i32 D>
+class Spline
+{
+public:
+  static constexpr i32 Degree = D;
+  enum { Order = D + 1 };
+};
+
+template<typename T, i32 Extra>
+class Bezier : public Spline<T, 3 + Extra>
+{
+public:
+  using Base = Spline<T, 3 + Extra>;
+  using Base::Degree;
+  using Base::Order;
+
+  i32 knots() const
+  {
+    constexpr i32 End = This::Degree + 1;
+    i32 weights[This::Degree] = {};
+    static_assert(This::Order == This::Degree + 1);
+    return End * 100 + i32(sizeof(weights) / sizeof(i32)) * 10 + This::Order;
+  }
+};
+
+i32 main()
+{
+  Bezier<f32, 0> cubic;
+  Bezier<f64, 2> quintic;
+  std::println(cubic.knots(), " ", quintic.knots());
+  return 0;
+}

@@ -1777,6 +1777,25 @@ auto GlobalScope::Impl::constName(NameExpr* n, const TypeContext& ctx) -> std::o
     if (const Ty* q = convertType(n->name.typeQualifier, ctx, 1); q && types.unqualified(types.stripRef(q))->kind == TyKind::Class)
       if (Subst qs = memberSubst(types.unqualified(types.stripRef(q)), l.foundIn, 1); !qs.pairs.empty())
         return memberConstant(l.decl, ctx, qs);
+  // `This::Degree` through the class's `using Base::Degree;` (`using Base = TBSpline<ValueType, 3>;`): the base's static
+  // member under the arguments of the instance that the using-declaration's qualifier names for the qualifier's, as
+  // `Base::Degree` is (Unreal's TPolyBezierSpline, `constexpr int32 EndMult = Degree + 1;`, written This::Degree: until
+  // 2026-12-02 no constant, the base template's parameters unbound).
+  if (n->name.parts.size() > 1 && l.decl && l.foundIn && l.foundIn->kind == ScopeKind::Class && l.foundIn->owner)
+    if (UsingNameDecl* u = l.decl->kind == NodeKind::UsingNameDecl ? static_cast<UsingNameDecl*>(l.decl) : usingDeclarationOf(l.foundIn, n->name.last().symbol);
+        u && !u->isEnum)
+    {
+      Lookup target = usingTarget(u, 1);
+      const Ty* qualifier = nullptr;
+      qualifierSubst(n->name, ctx, 1, nullptr, &qualifier);
+      Scope* qualifierScope = qualifier && qualifier->kind == TyKind::Class && !types.isDependent(qualifier) ? classScopeOf(qualifier) : nullptr;
+      const Ty* self = !qualifierScope ? nullptr : qualifierScope == l.foundIn ? qualifier : instantiationOfBase(qualifier, qualifierScope, l.foundIn, 1);
+      const Ty* named = self && self->kind == TyKind::Class && !types.isDependent(self) ? usingQualifierOf(u, self, l.foundIn, 1) : nullptr;
+      if (named && !types.isDependent(named) && target.decl && target.foundIn &&
+          (target.decl->kind == NodeKind::VariableDecl || target.decl->kind == NodeKind::EnumeratorDecl))
+        if (Subst ms = memberSubst(named, target.foundIn, 1); !ms.pairs.empty())
+          return memberConstant(target.decl, ctx, ms);
+    }
   // `Bits<uint64_t>::count`: a static member of a class template, under that instantiation's
   // arguments.
   if (n->name.parts.size() > 1 && l.decl && (l.decl->kind == NodeKind::VariableDecl || l.decl->kind == NodeKind::EnumeratorDecl))
