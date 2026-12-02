@@ -3899,8 +3899,8 @@
             // std::views and std::ranges::subrange are the library's views (Views.kpp, docs/stdlib/views.md);
             // std::ranges' algorithms over a whole range, their results and dangling are the library's std::ranges
             // (Ranges.kpp, algorithms.md), in its names: as in C++, argument-dependent lookup does not find them, so
-            // that a program's own find(v, x) or distance(path) stays the program's (a projection is not in the
-            // library: a call that passes one fits no overload, an error). Its range access is std's.
+            // that a program's own find(v, x) or distance(path) stays the program's; a projection stays the last
+            // argument, as the library takes it. Its range access is std's.
             static const std::map<std::string, std::string> viewNames = {
               {"views::iota", "std::iotaView"}, {"views::transform", "std::transformView"}, {"views::reverse", "std::reverseView"},
               {"views::take", "std::takeView"}, {"views::filter", "std::filterView"}, {"ranges::reverse_view", "std::reverseView"},
