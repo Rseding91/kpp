@@ -13,8 +13,10 @@ failed, so a stream that only reached the end is true while `good()` is false. `
 that cannot read leaves the string as it was. A stream closed or default-constructed stays good until
 an operation fails, so `out.close(); if (!out)` is true only when a write failed. An InFileStream's
 `fail()` says whether anything failed, and `clear()` forgets the state, so the next read asks the file
-again (spec library/in_file_stream_fail_and_clear_follow_std). OutFileStream has no `fail()` or `clear()`
-yet, and neither has `rdstate()`: a program that calls one does not compile.
+again (spec library/in_file_stream_fail_and_clear_follow_std). An OutFileStream's `fail()` is `!good()` (an
+output stream has no end), and `clear()` forgets the state, the file's error flag too, so a stream with a file
+writes again (spec library/out_file_stream_fail_and_clear_follow_std). Neither has `rdstate()` yet: a program
+that calls it does not compile.
 
 StringStream (std::stringstream, std::ostringstream and std::istringstream convert to it) is an OutStream over a
 String: `<<` writes to it as to any OutStream, `str()` is the String and `str(text)` starts it over. As std's, writing

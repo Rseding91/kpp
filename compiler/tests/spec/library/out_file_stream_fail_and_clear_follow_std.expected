@@ -1,0 +1,18 @@
+default constructed      bool 1 not 0 good 1 fail 0
+write with no file       bool 0 not 1 good 0 fail 1
+cleared                  bool 1 not 0 good 1 fail 0
+missing directory        bool 0 not 1 good 0 fail 1
+missing: cleared         bool 1 not 0 good 1 fail 0
+missing: write           bool 0 not 1 good 0 fail 1
+opened                   bool 1 not 0 good 1 fail 0
+written and flushed      bool 1 not 0 good 1 fail 0
+open while open          bool 0 not 1 good 0 fail 1
+write after failing      bool 0 not 1 good 0 fail 1
+cleared                  bool 1 not 0 good 1 fail 0
+written after clearing   bool 1 not 0 good 1 fail 0
+closed                   bool 1 not 0 good 1 fail 0
+closed twice             bool 0 not 1 good 0 fail 1
+moved, failed            bool 0 not 1 good 0 fail 1
+moved, cleared           bool 1 not 0 good 1 fail 0
+file: 13 bytes, first
+second

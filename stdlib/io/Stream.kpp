@@ -334,7 +334,18 @@ public:
   }
 
   bool good() const { return !this.failed && (!this.handle || ferror(this.handle) == 0); }
+  // Whether anything failed (std::ofstream's fail(): an output stream has no end, so it is !good()).
+  bool fail() const { return !this.good(); }
   operator bool() const { return this.good(); }
+
+  // Forgets the state, the file's error flag too, so a stream with a file writes again and one without
+  // fails at its next write (std::basic_ios::clear; clearerr).
+  void clear()
+  {
+    this.failed = false;
+    if (this.handle)
+      clearerr(this.handle);
+  }
 
   // A stream that failed writes nothing, and one with no file fails, as std's ostream.
   OutFileStream& write(const char* data, ContainerSize count)
