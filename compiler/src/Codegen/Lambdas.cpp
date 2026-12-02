@@ -737,6 +737,14 @@ auto codegen::Emitter::makeClosure(LambdaExpr* l, const std::string& into) -> Va
     }
     if (info.byRef[i])
       fn += "  store ptr " + addr + ", ptr " + field + "\n";
+    else if (const Ty* object = types.stripRef(local.ty);
+             isClass(info.fieldTypes[i]) && object && templateTakesLvalueOf(info.fieldTypes[i], types.lref(object), l, false))
+    {
+      // `[a]` of a non-const object that a constructor template takes better than the copy constructor: the member is
+      // direct-initialized by it ([expr.prim.lambda.capture] 15), as `W c(a)` is.
+      constructFromPlace(field, info.fieldTypes[i], addr, object, l, false);
+      parts.built(field, info.fieldTypes[i]);
+    }
     else if (isAggregate(info.fieldTypes[i]))
     {
       if (isClass(info.fieldTypes[i]))

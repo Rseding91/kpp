@@ -4723,9 +4723,43 @@ auto GlobalScope::Impl::constCopyRunsCode(const Ty* t) -> bool
     return it->second;
   std::optional<bool> copy = constructibleFromSelf(t, false, TraitForm::Trivially);
   std::optional<bool> move = constructibleFromSelf(t, true, TraitForm::Trivially);
-  bool runs = (copy && !*copy) || (move && !*move);
+  bool runs = (copy && !*copy) || (move && !*move) || constLvalueTemplate(t, false, nullptr); // (a copy of a non-const one)
   known.emplace(t, runs);
   return runs;
+}
+
+auto GlobalScope::Impl::constLvalueTemplate(const Ty* t, bool implicitOnly, Subst* deduced) -> FunctionDecl*
+{
+  t = t ? types.unqualified(types.stripRef(t)) : nullptr;
+  if (!t || t->kind != TyKind::Class || !t->isKnown() || types.isDependent(t) || mentionsUnknown(t))
+    return nullptr;
+  ClassDecl* def = classDefinition(t);
+  if (!def || def->isTypedUnion)
+    return nullptr;
+  bool templates = false;
+  for (Decl* m : membersRead(def))
+    templates = templates || (m->kind == NodeKind::FunctionDecl && (m->flags & DF_Constructor) && !static_cast<FunctionDecl*>(m)->templateParams.empty());
+  if (!templates)
+    return nullptr;
+  const Ty* given = types.lref(t);
+  bool ambiguous = false;
+  FunctionDecl* f = chooseConstructor(t, {given}, nullptr, nullptr, implicitOnly, &ambiguous);
+  if (!f || ambiguous || f->templateParams.empty() || (f->flags & DF_Delete) || f->params.empty())
+    return nullptr;
+  Subst own = substFor(t);
+  deduceCall(f, declaredTypeOf(f, own.empty() ? nullptr : &own, 0), {given}, own);
+  if (!fillDefaultTemplateArgs(f, own))
+    return nullptr;
+  if (implicitOnly && f->explicitCondition && isExplicit(f, &own))
+    return nullptr; // (`explicit(cond)` true for this argument)
+  const Ty* pt = declaredTypeOf(f->params[0], &own, 0);
+  if (pt && pt->kind == TyKind::Pack)
+    pt = pt->args.size() == 1 ? pt->args[0] : nullptr;
+  if (!pt || pt->kind != TyKind::LRef || !pt->inner || pt->inner->isConst || types.unqualified(pt->inner) != t)
+    return nullptr;
+  if (deduced)
+    *deduced = own;
+  return f;
 }
 
 auto GlobalScope::Impl::constIntrinsicCall(CallExpr* c) -> CallIntrinsic
@@ -4805,6 +4839,20 @@ auto GlobalScope::Impl::constCopyConstruct(const Ty* t, const ConstValue& v, con
   ClassDecl* def = classDefinition(t);
   if (!layout || !def || depth > maxNestedLevels)
     return std::nullopt;
+  // A non-const lvalue (a place that is written through) that a constructor template takes better than the copy constructor:
+  // that template, as codegen runs it (templateTakesLvalue; until 2026-12-02 the copy, where run time ran the template). A
+  // place not known, or a template that only a direct-initialization takes (one not marked implicit), which this copy may
+  // be or not: no constant.
+  if (!moving && constLvalueTemplate(t, false, nullptr) && (!at || at->writable()))
+  {
+    Subst own;
+    FunctionDecl* f = at ? constLvalueTemplate(t, true, &own) : nullptr;
+    if (!f)
+      return std::nullopt;
+    std::vector<std::optional<ConstPlace>> places{at};
+    std::vector<uint8_t> categories{1};
+    return constRunConstructor(f, t, {v}, depth + 1, &own, nullptr, &places, target, &categories);
+  }
   SpecialMembers special = specialMembersOf(def, t);
   FunctionDecl* ctor = moving && special.moveCtor ? special.moveCtor : special.copyCtor ? special.copyCtor : special.copyCtorNonConst;
   if (ctor && (ctor->flags & DF_Delete))
@@ -4831,6 +4879,7 @@ auto GlobalScope::Impl::constCopyConstruct(const Ty* t, const ConstValue& v, con
       part->path.push_back(i);
       part->type = partType; // (the member's: a constructor's reference parameter binds it as one)
       part->bits = i < layout->bases.size() ? 0 : layout->fieldBits[i - layout->bases.size()];
+      part->readOnly = part->readOnly || !moving; // (the implicit copy constructor's `const T& other`: its members are const)
     }
     std::optional<ConstValue> e = (*v.parts)[i].isObject() ? constCopyConstruct(partType, (*v.parts)[i], part, moving, depth + 1)
                                                           : std::optional<ConstValue>((*v.parts)[i]);
@@ -5669,8 +5718,22 @@ auto GlobalScope::Impl::constConstruct(const Ty* t, const std::vector<ConstValue
   const ConstClassLayout* layout = constLayoutOf(t, depth);
   if (!layout || depth > 512)
     return std::nullopt;
-  if (args.size() == 1 && args[0].isObject() && args[0].type && types.unqualified(types.stripRef(args[0].type)) == t)
-    return args[0]; // a copy (the interpreter's values are copied by value)
+  // A copy (the interpreter's values are copied by value), unless a constructor template takes the argument, a non-const
+  // lvalue, better than the copy constructor (constLvalueTemplate): `W c(a)` with a forwarding `template<typename T>
+  // W(T&&)` runs it, as below (until 2026-12-02 a copy at compile time, the template at run time).
+  auto lvalueTemplate = [&]
+  {
+    if (!constLvalueTemplate(t, implicitOnly, nullptr))
+      return false;
+    if (written && written->size() == 1 && (*written)[0] && (*written)[0]->ty && (*written)[0]->ty->isKnown())
+    {
+      const Ty* given = argumentType((*written)[0], (*written)[0]->ty, types);
+      return given && given->kind == TyKind::LRef && given->inner && !given->inner->isConst;
+    }
+    return categories && categories->size() == 1 && (*categories)[0] == 1 && places && places->size() == 1 && (*places)[0] && (*places)[0]->writable();
+  };
+  if (args.size() == 1 && args[0].isObject() && args[0].type && types.unqualified(types.stripRef(args[0].type)) == t && !lvalueTemplate())
+    return args[0];
   // `B b = d;`, `B(makeD())`, `Out{d, 5}` with d of a class derived from B, which declares no
   // constructor: B's implicit copy constructor given d's base part, a copy of it (slicing), not
   // B's members initialized from d (no constant: "a conversion of D to int32").
@@ -11074,7 +11137,11 @@ auto GlobalScope::Impl::constRangeFor(RangeForStmt* r, const TypeContext& ctx, s
   }
   else if (ht->kind == TyKind::Class)
   {
-    bool write = declared && declared->isReference() && declared->inner && !declared->inner->isConst;
+    // The begin() that is not const where the elements are written (`for (auto& v : table)`) or copied from a range that
+    // is not const, as C++'s `auto&& range` calls it: an element, a non-const lvalue, may be taken by a constructor template
+    // better than by the copy constructor (constLvalueTemplate: `for (W w : ws)` with a forwarding `template<typename T>
+    // W(T&&)`; until 2026-12-02 `begin() const`, whose elements are const, copied them).
+    bool write = declared && (declared->isReference() ? declared->inner && !declared->inner->isConst : range->writable());
     std::optional<ConstValue> b = constRangeEnd(*held, symBegin, depth + 1, &*range, write);
     std::optional<ConstValue> e = constRangeEnd(*held, symEnd, depth + 1, &*range, write);
     bool empty = b && e && b->kind == ConstValue::Kind::Int && e->kind == ConstValue::Kind::Int && b->i == 0 && e->i == 0; // two nulls

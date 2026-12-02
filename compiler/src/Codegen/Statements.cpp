@@ -1693,10 +1693,11 @@ auto codegen::Emitter::iteratorLoop(RangeForStmt* f, Value begin, Value end) -> 
       slot = sretAddr; // built in the caller's result, each iteration (builtInResult)
     else
       allocas += "  " + slot + " = alloca " + llType(vt, v) + "\n";
-    if (elementMadeInto(element.ty, vt) || elementConstructsInto(element.ty, vt, v))
+    if (elementMadeInto(element.ty, vt) || elementConstructsInto(element.ty, vt, v) || templateTakesLvalueOf(vt, element.ty, v, true))
     {
       // `for (String name : names)` over a Vector<const char*>: made from the element (`for (Span<i32> shard : vectors)`
-      // over Vectors: by Span's constructor).
+      // over Vectors: by Span's constructor; `for (W w : ws)` by a constructor template that takes the element, an lvalue,
+      // better than the copy constructor, templateTakesLvalue).
       std::string addr = resultAddress(element, v);
       makeFromElement(slot, vt, addr, element.ty, v);
     }

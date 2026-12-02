@@ -581,6 +581,11 @@
   // Whether copying an object of class t (or an array of them) runs code: a copy or move constructor
   // that is not trivial (a user-provided one, a member's or a base's). Otherwise a copy is the value.
   bool constCopyRunsCode(const Ty* t);
+  // The constructor template that a non-const lvalue of class t is copied by, as codegen's templateTakesLvalue chooses it:
+  // one that takes it as t& (a forwarding `template<typename T> W(T&&)`), which binds it better than the copy constructor's
+  // const t& ([over.ics.rank] 3.2.6); implicitOnly: one that converts (a copy-initialization's). Its arguments as deduced
+  // for that lvalue in deduced, when given. Null for any other class.
+  FunctionDecl* constLvalueTemplate(const Ty* t, bool implicitOnly, Subst* deduced);
 
   // An expression's value category for the copy of a class object it initialises: 0 a prvalue (the
   // object itself), 1 an lvalue (copied), 2 an xvalue (moved). source: what `move(x)`, a

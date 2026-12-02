@@ -2741,6 +2741,22 @@ auto codegen::Emitter::makeFromElement(const std::string& slot, const Ty* cls, c
   initializeFrom(slot, cls, &name, at);
 }
 
+auto codegen::Emitter::constructFromPlace(const std::string& dst, const Ty* cls, const std::string& addr, const Ty* objectTy, Node* at, bool copyInit) -> void
+{
+  VariableDecl object{};
+  object.kind = NodeKind::VariableDecl;
+  object.token = at->token;
+  NameExpr name{};
+  name.kind = NodeKind::NameExpr;
+  name.token = at->token;
+  name.resolved = &object;
+  name.ty = types.stripRef(objectTy);
+  locals[&object] = {addr, types.stripRef(objectTy), false};
+  struct Forget { ~Forget() { locals.erase(d); } std::unordered_map<Decl*, Local>& locals; Decl* d; } forget{locals, &object};
+  Expr* one = &name;
+  constructInto(dst, types.unqualified(types.stripRef(cls)), Span<Expr*>{&one, 1}, at, false, copyInit);
+}
+
 auto codegen::Emitter::constructFromVector(const std::string& addr, const Ty* cls, Value v, bool copyInit, Node* at) -> void
 {
   cls = types.unqualified(types.stripRef(cls));
@@ -3056,6 +3072,46 @@ auto codegen::Emitter::implicitCopyOrMoveTakes(ClassDecl* c, const Ty* t, const 
   if (pt->kind == TyKind::RRef)
     return !copyCtor && !moveCtor && !assignment && !destructor;
   return !copyCtor && types.stripRef(pt)->isConst; // `const T&`; a non-const T& binds better than the copy's
+}
+
+auto codegen::Emitter::templateTakesLvalue(const Ty* t, Expr* source, Node* at, bool copyInit) -> bool
+{
+  // (Until 2026-12-02 only a direct-initialization, `W c(a)`, chose among the constructors: every other initialization
+  // from a non-const lvalue copied it, where C++ runs the template, silently.)
+  if (!source || !source->ty || !source->ty->isKnown())
+    return false;
+  return templateTakesLvalueOf(t, argumentType(source, withCurrentArgs(source->ty), types), at, copyInit);
+}
+
+auto codegen::Emitter::templateTakesLvalueOf(const Ty* t, const Ty* given, Node* at, bool copyInit) -> bool
+{
+  t = t ? types.unqualified(types.stripRef(t)) : nullptr;
+  if (!t || !isClass(t) || isLambda(t) || !given || given->kind != TyKind::LRef || !given->inner || given->inner->isConst || !given->isKnown() ||
+      types.isDependent(given) || !isClass(given->inner) || classKey(given->inner) != classKey(t))
+    return false;
+  ClassDecl* c = classDef(t->decl, at);
+  if (!c || c->isTypedUnion)
+    return false;
+  bool templates = false;
+  for (Decl* m : c->members)
+    templates = templates || (m->kind == NodeKind::FunctionDecl && (m->flags & DF_Constructor) && !static_cast<FunctionDecl*>(m)->templateParams.empty());
+  if (!templates)
+    return false;
+  FunctionDecl* f = findConstructor(t, {given}, at, {}, copyInit);
+  if (!f || f->templateParams.empty() || (f->flags & DF_Delete))
+    return false;
+  TemplateArgs args = global.classArgsOf(canonicalClass(t, at));
+  global.deduceArgs(f, {given}, args);
+  if (copyInit && global.isExplicit(f, args))
+    return false; // (`explicit(cond)` true for this argument)
+  const Ty* pt;
+  {
+    ArgsScope scope(*this, &args);
+    pt = declType(f->params[0]);
+  }
+  if (pt && pt->kind == TyKind::Pack)
+    pt = pt->args.size() == 1 ? pt->args[0] : nullptr;
+  return pt && pt->kind == TyKind::LRef && pt->inner && !pt->inner->isConst && isClass(pt->inner) && classKey(pt->inner) == classKey(t);
 }
 
 auto codegen::Emitter::moveConstruct(const std::string& dst, const std::string& src, const Ty* t, Node* at) -> void
@@ -3883,6 +3939,14 @@ auto codegen::Emitter::initializeFrom(const std::string& addr, const Ty* t, Expr
     {
       // Another class: through a converting constructor, a base, or its conversion operator
       // (`String text = vec;` with `operator String()`), never by copying it as a t.
+      Expr* one = init;
+      constructInto(addr, t, Span<Expr*>{&one, 1}, at, false, copyInit);
+      return;
+    }
+    // A non-const lvalue of the class that a constructor template takes better than the copy constructor (`W c = a;` with a
+    // forwarding `template<typename T> implicit W(T&&)`): that template, as `W c(a)` runs it (templateTakesLvalue).
+    if (!evaluated && sameClass && templateTakesLvalue(t, init, at, copyInit))
+    {
       Expr* one = init;
       constructInto(addr, t, Span<Expr*>{&one, 1}, at, false, copyInit);
       return;

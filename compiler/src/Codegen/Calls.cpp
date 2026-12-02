@@ -1987,6 +1987,15 @@ auto codegen::Emitter::argumentText(const Ty* pt, Expr* arg, Node* at) -> std::s
         constructInto(copy, pt, Span<Expr*>{&one, 1}, at, false, true); // (an argument copy-initializes its parameter)
       return parameter(copy);
     }
+    if (templateTakesLvalue(pt, arg, at, true))
+    {
+      // A non-const lvalue of the class that a constructor template takes better than the copy constructor: that template
+      // makes the parameter (`take(a)` with a forwarding `template<typename T> implicit W(T&&)`), as `W c(a)` runs it.
+      std::string copy = newObjectSlot(pt, at);
+      Expr* one = arg;
+      constructInto(copy, pt, Span<Expr*>{&one, 1}, at, false, true);
+      return parameter(copy);
+    }
     Value v = rvalue(arg);
     if (!isAggregate(v.ty))
     {

@@ -531,6 +531,19 @@
     // destructor; the implicit copy constructor when c declares none ([class.copy.ctor] 6 and 8).
     bool implicitCopyOrMoveTakes(ClassDecl* c, const Ty* t, const Ty* pt, Node* at);
 
+    // Whether source, a non-const lvalue of class t (`W c = a;`, `take(a)`, `return this.held;`, `[a]`, `for (W w : ws)`),
+    // initializes a t by a constructor template that takes it as t& (a forwarding `template<typename T> W(T&&)`), which binds
+    // it better than the copy constructor's const t& ([over.ics.rank] 3.2.6), as overload resolution among the constructors
+    // has it in every initialization from an object of the class ([dcl.init] 17.6.2): constructInto then runs it, as it does
+    // for `W c(a)`. copyInit: only a constructor that converts (one marked implicit) is a candidate.
+    bool templateTakesLvalue(const Ty* t, Expr* source, Node* at, bool copyInit);
+    // The same for an lvalue that presents itself as given (an element of a loop, a variable a lambda captures).
+    bool templateTakesLvalueOf(const Ty* t, const Ty* given, Node* at, bool copyInit);
+
+    // Builds an object of class cls at dst from the object of type objectTy at addr, an lvalue, as `T x(object);` would
+    // (copyInit: `T x = object;`), by the constructor that takes it (a constructor template templateTakesLvalue chooses).
+    void constructFromPlace(const std::string& dst, const Ty* cls, const std::string& addr, const Ty* objectTy, Node* at, bool copyInit);
+
     void moveConstruct(const std::string& dst, const std::string& src, const Ty* t, Node* at);
 
     // Copy-constructs the object at src into dst (user copy constructor or bitwise copy); with

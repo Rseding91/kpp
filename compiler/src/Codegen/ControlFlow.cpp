@@ -597,8 +597,10 @@ auto codegen::Emitter::rangeFor(RangeForStmt* f) -> void
       slot = sretAddr; // built in the caller's result, each iteration (builtInResult)
     else
       allocas += "  " + slot + " = alloca " + llType(vt, v) + "\n";
-    if (elementMadeInto(elementTy, vt) || elementConstructsInto(elementTy, vt, v))
-      makeFromElement(slot, vt, element, elementTy, v); // (`for (Span<i32> shard : vectors)`: by Span's constructor)
+    // (`for (Span<i32> shard : vectors)`: by Span's constructor; `for (W w : ws)` by a constructor template that takes the
+    // element, an lvalue, better than the copy constructor, templateTakesLvalue)
+    if (elementMadeInto(elementTy, vt) || elementConstructsInto(elementTy, vt, v) || templateTakesLvalueOf(vt, types.lref(types.stripRef(elementTy)), v, true))
+      makeFromElement(slot, vt, element, elementTy, v);
     else if (isClass(vt))
       copyConstruct(slot, elementAs(element, elementTy, vt, v), vt, v);
     else if (const Ty* array = types.unqualified(vt); array->kind == TyKind::Array)
