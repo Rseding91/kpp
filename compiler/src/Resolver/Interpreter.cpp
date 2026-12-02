@@ -1148,7 +1148,7 @@ auto GlobalScope::Impl::constValueIn(Expr* e, const TypeContext& ctx, int depth)
       Expr* arg = f->args.size() == 1 ? f->args[0] : nullptr;
       if (arg && arg->kind == NodeKind::BraceInitExpr && static_cast<BraceInitExpr*>(arg)->args.size() == 1)
         arg = static_cast<BraceInitExpr*>(arg)->args[0]; // `int{x}`
-      return arg ? constConverted(constValue(arg, ctx, depth + 1), t) : std::nullopt;
+      return arg ? constCastTo(constValue(arg, ctx, depth + 1), t, depth) : std::nullopt;
     }
     case NodeKind::RequiresExpr:
       if (ctx.variableTemplate && ctx.subst)
@@ -2580,7 +2580,7 @@ auto GlobalScope::Impl::constCall(CallExpr* c, const TypeContext& ctx, int depth
     const Ty* to = typeTrait(*traitPart, ctx, depth + 1);
     to = to && to->isKnown() ? types.unqualified(to) : nullptr;
     if (to && (to->isArithmetic() || to->kind == TyKind::Enum) && c->args.size() <= 1 && !(c->args.empty() && enumWithConstructors(to)))
-      return c->args.empty() ? constConverted(ConstValue::integer(0), to) : constConverted(constValue(c->args[0], ctx, depth + 1), to);
+      return c->args.empty() ? constConverted(ConstValue::integer(0), to) : constCastTo(constValue(c->args[0], ctx, depth + 1), to, depth);
     if (to && to->kind == TyKind::Class && !isUndeducedClassTemplate(to))
     {
       // `Conditional<wide, Size, Small>(3, 4)`: the object the constructor the arguments choose makes, as below.
@@ -2634,7 +2634,7 @@ auto GlobalScope::Impl::constCall(CallExpr* c, const TypeContext& ctx, int depth
     if (to && c->args.empty() && enumWithConstructors(to))
       return constEnumConstruct(to, {}, depth + 1); // `Dir()` of a kpp enum with constructors: its default one (kovarex, 2026-11-11)
     if (to && (to->isArithmetic() || to->kind == TyKind::Enum))
-      return c->args.empty() ? constConverted(ConstValue::integer(0), to) : constConverted(constValue(c->args[0], ctx, depth + 1), to);
+      return c->args.empty() ? constConverted(ConstValue::integer(0), to) : constCastTo(constValue(c->args[0], ctx, depth + 1), to, depth);
     if (to && (to->kind == TyKind::Pointer || to->kind == TyKind::MemberPointer) && c->args.empty())
       return constConverted(ConstValue::integer(0), to); // `Data()` of an alias of a (member) pointer type: the null one
     if (d && d->kind == NodeKind::EnumDecl)
@@ -3508,16 +3508,16 @@ auto GlobalScope::Impl::constTruth(const ConstValue& v, int depth) -> std::optio
   return r && r->isScalar() ? std::optional<bool>(r->truthy()) : std::nullopt;
 }
 
-auto GlobalScope::Impl::constByConversionOperator(const ConstValue& v, const Ty* t, int depth) -> std::optional<ConstValue>
+auto GlobalScope::Impl::constByConversionOperator(const ConstValue& v, const Ty* t, int depth, bool explicitCast) -> std::optional<ConstValue>
 {
   const Ty* from = types.unqualified(types.stripRef(v.type));
   const Ty* to = types.unqualified(types.stripRef(t));
   // The conversion operator the one rule chooses (design.md 24, chooseConversion), as codegen calls
   // it: one to the type itself first, else by the best standard conversion; never an explicit one
-  // (a copy-initialization's, an argument's, a return's, not a condition's: constTruth).
+  // (a copy-initialization's, an argument's, a return's, not a condition's: constTruth), but in an explicit cast.
   const Ty* cls = nullptr;
   Subst subst;
-  FunctionDecl* op = chooseConversion(from, to, GlobalScope::ConversionKind::ToType, false, &cls, &subst, false);
+  FunctionDecl* op = chooseConversion(from, to, GlobalScope::ConversionKind::ToType, explicitCast, &cls, &subst, false);
   if (!op || !cls || !constDefinition(op))
   {
     if (constWhy().empty())
@@ -3535,6 +3535,14 @@ auto GlobalScope::Impl::constByConversionOperator(const ConstValue& v, const Ty*
   }
   std::optional<ConstValue> r = constCallOn(op, subst, {}, &self, depth + 1);
   return r ? constAsDeclared(r, t) : std::nullopt; // (then the standard conversion to t)
+}
+
+auto GlobalScope::Impl::constCastTo(std::optional<ConstValue> v, const Ty* t, int depth) -> std::optional<ConstValue>
+{
+  if (v && t && !t->isReference() && v->isObject() && v->type && types.unqualified(types.stripRef(v->type))->kind == TyKind::Class)
+    if (const Ty* to = types.unqualified(t); to->isArithmetic() || to->kind == TyKind::Enum || to->kind == TyKind::Pointer)
+      return constByConversionOperator(*v, t, depth, true);
+  return constConverted(v, t);
 }
 
 auto GlobalScope::Impl::constClassOperator(const Ty* t, P op, const std::vector<const Ty*>& argTypes, Subst& subst, int depth, bool templates, const Ty* object) -> FunctionDecl*

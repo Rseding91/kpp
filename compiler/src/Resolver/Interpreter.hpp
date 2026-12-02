@@ -420,8 +420,13 @@
   std::optional<bool> constTruth(const ConstValue& v, int depth);
   // A class object v converted to the scalar type t outside a condition (`int x = result;`, an
   // argument, a return): the conversion operator chooseConversion takes run on it (no explicit
-  // one), its result converted to t.
-  std::optional<ConstValue> constByConversionOperator(const ConstValue& v, const Ty* t, int depth);
+  // one, but in an explicit cast, `u8(token)`), its result converted to t.
+  std::optional<ConstValue> constByConversionOperator(const ConstValue& v, const Ty* t, int depth, bool explicitCast = false);
+  // An explicit conversion's value (`u8(token)`, `(u8)token`, `static_cast<u8>(token)`, `UnderlyingType<E>(value)`): a class
+  // object's to a scalar type by its conversion function, an explicit one's too (the cast direct-initializes, [expr.static.cast]
+  // 4), then the standard conversion to t, as code generation converts it; else constConverted's. (Until 2026-12-02 a class
+  // object's was no constant: `static_assert(u8(three) == 3)` of uLang's SToken.)
+  std::optional<ConstValue> constCastTo(std::optional<ConstValue> v, const Ty* t, int depth);
 
   // Whether the operator of a class is `= default` (`operator<=>`, `operator==`).
   static bool constDefaulted(FunctionDecl* f) { return f && (f->flags & DF_Default) && !f->body; }
