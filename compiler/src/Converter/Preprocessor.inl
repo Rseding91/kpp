@@ -786,5 +786,10 @@
     {"bit_cast", "std::bitCast"}, {"byteswap", "std::byteswap"}, {"rotl", "std::rotl"}, {"popcount", "std::popcount"},
     {"countl_zero", "std::countlZero"}, {"countl_one", "std::countlOne"}, {"countr_zero", "std::countrZero"}, {"countr_one", "std::countrOne"},
     {"bit_width", "std::bitWidth"}, {"bit_ceil", "std::bitCeil"}, {"bit_floor", "std::bitFloor"}, {"has_single_bit", "std::hasSingleBit"},
-    {"iota", "std::iota"}, {"reduce", "std::reduce"}, {"cbegin", "std::cbegin"}, {"cend", "std::cend"}};
+    {"iota", "std::iota"}, {"reduce", "std::reduce"}, {"cbegin", "std::cbegin"}, {"cend", "std::cend"},
+    // more of them (OpenTTD, 2026-12-02: kdtree.hpp's `std::partition(begin, end, ...)` and gfx_layout.h's
+    // `std::transform_reduce(std::begin(vec), ...)` lost their `std::`, "'partition' is not declared")
+    {"partition", "std::partition"}, {"stable_partition", "std::stablePartition"}, {"partition_point", "std::partitionPoint"},
+    {"is_partitioned", "std::isPartitioned"}, {"partition_copy", "std::partitionCopy"}, {"transform_reduce", "std::transformReduce"},
+    {"inner_product", "std::innerProduct"}, {"data", "std::data"}, {"empty", "std::empty"}};
 
