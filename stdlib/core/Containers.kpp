@@ -262,6 +262,16 @@ public:
   implicit Span(const InitializerList<U>& values) : items(values.begin()), length(values.size()) {}
   template<typename U> requires (Extent != dynamicExtent && isConvertible<const U(*)[], T(*)[]>)
   Span(const InitializerList<U>& values) : items(values.begin()), length(values.size()) {}
+  // A String's or a StringView's characters, as std::span's constructor of a contiguous range takes a std::string's
+  // or a std::string_view's: a String's as char or const char, a const String's and a StringView's as const char
+  // (OpenTTD's StringBuilder, `this->PutBuffer(str)` of a std::string_view for a std::span<const char>; until
+  // 2026-12-02 no Span took one).
+  implicit Span(String& text) requires (Extent == dynamicExtent && spanChars<T>) : Span(text.data(), text.size()) {}
+  Span(String& text) requires (Extent != dynamicExtent && spanChars<T>) : Span(text.data(), text.size()) {}
+  implicit Span(const String& text) requires (Extent == dynamicExtent && spanConstChars<T>) : Span(text.data(), text.size()) {}
+  Span(const String& text) requires (Extent != dynamicExtent && spanConstChars<T>) : Span(text.data(), text.size()) {}
+  implicit Span(StringView text) requires (Extent == dynamicExtent && spanConstChars<T>) : Span(text.data(), text.size()) {}
+  Span(StringView text) requires (Extent != dynamicExtent && spanConstChars<T>) : Span(text.data(), text.size()) {}
   // From a span of other elements (T const) or another extent: implicit when the length is sure
   // to fit, explicit from a span of any length to a fixed extent.
   template<typename U, ContainerSize N> requires (!(isSame<U, T> && N == Extent) && isConvertible<U(*)[], T(*)[]> && (Extent == dynamicExtent || N == Extent))
@@ -307,6 +317,13 @@ private:
   ContainerSize length = Extent == dynamicExtent ? 0 : Extent;
 };
 
+// Whether a Span of T may view a String's characters (T char or const char), and a StringView's or a const String's
+// (T const char).
+template<typename T>
+constexpr bool spanChars = isConvertible<char(*)[], T(*)[]>;
+template<typename T>
+constexpr bool spanConstChars = isConvertible<const char(*)[], T(*)[]>;
+
 // Deduction (std::span's guides): `Span(weights)` of a Vector<float> is a Span<float>, of an Array
 // or a built-in array a Span of its count, of a pointer and a count or of two pointers a Span of
 // any length (NURBS::calcPointWeight's `std::span(this->weights)`).
@@ -326,3 +343,8 @@ template<typename T>
 Span(const Vector<T>& values) -> Span<const T>;
 template<typename T>
 Span(const InitializerList<T>& values) -> Span<const T>;
+// (a String's a Span<char>, a const String's and a StringView's a Span<const char>, as std::span's guide of a range:
+// saveload.h's `std::span span{collection};` of a std::string)
+Span(String& text) -> Span<char>;
+Span(const String& text) -> Span<const char>;
+Span(StringView text) -> Span<const char>;

@@ -19,12 +19,16 @@ Members:
   span of any length; for a fixed extent, explicit from a Vector, a Subrange or an InitializerList
   (whose count must be the extent), and only from an Array or a plain array of that count. Until
   2026-12-01 any U whose pointer converts to T* was taken, a derived class's too.
+- From a String's characters (a Span of char or const char) or a const String's or a StringView's (a Span of
+  const char), as std::span's constructor of a contiguous range takes a std::string's and a std::string_view's:
+  implicit for a span of any length, explicit for a fixed extent, whose count the text's must be (2026-12-02).
 - From another Span (of U as const U, by the same rule, or of another extent): implicit when the
   count is sure to fit (to any length, or between the same fixed extent), explicit from a span of
   any length to a fixed extent.
 - Deduction, as std::span's guides: `Span(vector)` is a `Span<T>` (`Span<const T>` of a const
   Vector), `Span(list)` of an InitializerList a `Span<const T>`, `Span(array)` of an Array or a
-  plain array a `Span<T, N>`, `Span(p, count)` and `Span(first, last)` a `Span<T>`.
+  plain array a `Span<T, N>`, `Span(p, count)` and `Span(first, last)` a `Span<T>`, `Span(text)` of a String a
+  `Span<char>`, of a const String or a StringView a `Span<const char>`.
 - `size()`, `size_bytes()`, `empty()`; `operator[](i)`, `data()`, `begin()`, `end()` (pointers),
   `rbegin()`, `rend()` (from the last element to the first), `front()`, `back()`. Accessing an
   element out of range is a program error, not checked.
