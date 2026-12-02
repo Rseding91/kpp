@@ -1,0 +1,53 @@
+// spec: casts one after another through parenthesised names of types, the last of them a name the parser knows for a type's (kpp's i32, u8, usize...), followed by `.`, `->`, `[`, `(`, `++` or `--`, cast the whole postfix expression, as C++ does and as one such cast does: `(Box)(i32)(item).kind` is `(Box)((i32)((item).kind))`; and three or more casts one after another (`(Wide)(Word)(Byte)(data)`) are each of the next, as two are (language/chained_casts_of_parenthesised_type_names); clang prints the same
+// found by the OpenTTD thread (2026-12-02): script_vehicle.cpp's `(ScriptRoad::RoadType)(int)(::RoadVehicle::Get(vehicle_id))->roadtype`, converted with i32 for int, was "RoadType has no member 'roadtype'": the parse read the casts as calls, which the walk made casts of `(...)` alone, so `(Box)(i32)(item).kind` silently took the member of a Box made of the item (207 where C++ gives 105), and the other postfix expressions here were code generation's errors (indexing a non-pointer, Box's operator() and operator++(int)); three casts one after another were code generation's "taking the address of Byte" (in std::println's arguments, "a call to std::println with 5 arguments, which takes 2")
+struct Item
+{
+  implicit operator i32() const { return 7; }
+
+  i32 kind = 5;
+};
+
+struct Box
+{
+  implicit Box(i32 k) : kind(k + 100) {}
+
+  i32 kind = 0;
+};
+
+struct Road
+{
+  enum Kind { Rail, Tram, Street };
+};
+
+struct Vehicle
+{
+  i64 kind = 2;
+};
+
+using Byte = unsigned char;
+using Word = unsigned int;
+using Wide = unsigned long long;
+
+i32 twice(i32 v)
+{
+  return v * 2;
+}
+
+i32 main()
+{
+  Item item;
+  Vehicle vehicle;
+  Vehicle* p = &vehicle;
+  Wide values[] = { 10, 20 };
+  Wide* q = values;
+  i32 count = 5;
+  Box box = (Box)(i32)(item).kind;
+  Road::Kind kind = (Road::Kind)(i32)(p)->kind;
+  Wide second = (Wide)(u32)(q)[1];
+  Box doubled = (Box)(i32)(twice)(4);
+  Box up = (Box)(i32)(count)++;
+  Wide data = 0x00000003FFFFFF07ull;
+  std::println(box.kind, " ", i32(kind), " ", second, " ", doubled.kind, " ", up.kind, " ", count);
+  std::println((Wide)(Word)(Byte)(data), " ", (Wide)(Word)(u8)(data), " ", (Wide)(Word)(Byte)(data + 1));
+  return 0;
+}

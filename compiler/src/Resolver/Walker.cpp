@@ -8878,9 +8878,31 @@ auto GlobalScope::Impl::Walker::parenthesisedTypeName(Expr* inner) -> NameExpr*
   return type ? n : nullptr;
 }
 
+auto GlobalScope::Impl::Walker::castChain(Expr* e, std::vector<Expr*>* names) -> ParenExpr*
+{
+  if (!e || e->kind != NodeKind::CallExpr || static_cast<CallExpr*>(e)->args.size() != 1)
+    return nullptr;
+  std::vector<Expr*> found; // (the last cast's name first)
+  Expr* callee = static_cast<CallExpr*>(e)->callee;
+  for (; callee && callee->kind == NodeKind::CallExpr; callee = static_cast<CallExpr*>(callee)->callee)
+  {
+    auto* c = static_cast<CallExpr*>(callee);
+    if (c->args.size() != 1 || !parenthesisedTypeName(c->args[0]))
+      return nullptr;
+    found.push_back(c->args[0]);
+  }
+  if (found.empty() || !callee || callee->kind != NodeKind::ParenExpr || !parenthesisedTypeName(static_cast<ParenExpr*>(callee)->inner))
+    return nullptr;
+  if (names)
+    names->assign(found.rbegin(), found.rend());
+  return static_cast<ParenExpr*>(callee);
+}
+
 auto GlobalScope::Impl::Walker::checkPostfixAfterParenthesisedType(Expr* base, uint32_t token) -> void
 {
-  if (file && parenthesisedTypeCallee(base))
+  // (`(T)(U)(x).m` too, casts one after another, which typeOfCallUnpacked makes of the calls: until 2026-12-02 the
+  // postfix applied to them, `(Box)(Count)(item).kind` the member of a Box made of the item, silently)
+  if (file && (parenthesisedTypeCallee(base) || castChain(base, nullptr)))
     impl.reportCheckerError(file, token, "`(T)(x)` followed by `.`, `->`, `[`, `(`, `++` or `--` is a cast of the whole postfix "
                                          "expression in C++; write `T(x)` or `(T)((x)...)` to say which");
 }
@@ -10137,24 +10159,30 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
     c->calleeClass = nullptr; // (set below where the callee is one instance's among several)
   // `(u64)(u32)(x)`, parsed `((u64)(u32))(x)`: casts one after another, `(u64)((u32)(x))`, the one way C++ reads it when
   // the second parenthesised name is a type too (until 2026-11-22 "`(T)(x)` followed by `(` is a cast of the whole
-  // postfix expression", Unreal's xxhash `(xxh_u64)(xxh_u32)(data_key & 0xFFFFFFFF)`).
-  if (c->callee && c->callee->kind == NodeKind::CallExpr && c->args.size() == 1 && !probesSharedNodes())
-    if (auto* cast = static_cast<CallExpr*>(c->callee); parenthesisedTypeCallee(cast) && parenthesisedTypeName(cast->args[0]))
+  // postfix expression", Unreal's xxhash `(xxh_u64)(xxh_u32)(data_key & 0xFFFFFFFF)`); three or more as well,
+  // `(Wide)(Word)(Byte)(x)` (until 2026-12-02 code generation's "taking the address of Byte").
+  std::vector<Expr*> chain;
+  if (ParenExpr* first = !probesSharedNodes() ? castChain(c, &chain) : nullptr)
+  {
+    Arena& arena = impl.instanceArena();
+    Span<Expr*> operand = c->args;
+    for (size_t i = chain.size(); i-- > 0;) // (the last cast, of x, first)
     {
-      Arena& arena = impl.instanceArena();
       auto* paren = arena.make<ParenExpr>();
       paren->kind = NodeKind::ParenExpr;
-      paren->token = cast->args[0]->token;
-      paren->inner = cast->args[0];
+      paren->token = chain[i]->token;
+      paren->inner = chain[i];
       auto* inner = arena.make<CallExpr>();
       inner->kind = NodeKind::CallExpr;
       inner->token = c->token;
       inner->callee = paren;
-      inner->args = c->args;
-      Expr* operand = inner;
-      c->callee = cast->callee;
-      c->args = Span<Expr*>{arena.array(&operand, 1), 1};
+      inner->args = operand;
+      Expr* cast = inner;
+      operand = Span<Expr*>{arena.array(&cast, 1), 1};
     }
+    c->callee = first;
+    c->args = operand;
+  }
   if (c->callee && c->callee->kind == NodeKind::CallExpr)
     checkPostfixAfterParenthesisedType(c->callee, c->token);
   if (NameExpr* typeName = parenthesisedTypeCallee(c); typeName && !probesSharedNodes())

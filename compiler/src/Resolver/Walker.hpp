@@ -1102,9 +1102,14 @@
     NameExpr* parenthesisedTypeCallee(Expr* e);
     // The name of a type an expression is, as the parser read it (`u32` of `(u32)`), or null.
     NameExpr* parenthesisedTypeName(Expr* inner);
+    // `(T)(U)(x)`, `(T)(U)(V)(x)`: casts one after another through parenthesised names of types, which the parser read
+    // as calls of calls, `((T)(U))(x)`. The first cast's parenthesised name (`(T)`), or null when e is no such chain;
+    // names, when given, gets the next ones' names (U, then V).
+    ParenExpr* castChain(Expr* e, std::vector<Expr*>* names);
 
     // `(T)(x).m`, `(T)(x)[i]`, `(T)(x)(y)`, `(T)(x)++`: C++ casts the whole postfix expression, the
-    // parser read the cast as a call the postfix applies to; said, not compiled as the other one.
+    // parser read the cast as a call the postfix applies to; said, not compiled as the other one. So
+    // are casts one after another before one, `(T)(U)(x).m`.
     void checkPostfixAfterParenthesisedType(Expr* base, uint32_t token);
 
     // Whether this walk owns the nodes it types, so that it may rewrite them: an instance's copy, a

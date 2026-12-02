@@ -1,0 +1,53 @@
+// spec: casts one after another through parenthesised names of types, the last of them a name the parser cannot tell from a value's (an alias's, a class's), followed by `.`, `->`, `[`, `(`, `++` or `--` (`(Box)(Count)(item).kind`, `(Wide)(Word)(p)->value`), are an error that asks which is meant, as one such cast is (language/parenthesised_type_before_a_postfix_expression_is_error): C++ casts the whole postfix expression, `(Box)((Count)((item).kind))`, where the parse read the casts first; a name the parser knows for a type's is read as C++ reads it (language/casts_one_after_another_before_a_postfix_expression)
+// found by the OpenTTD thread (2026-12-02): `(Box)(Count)(item).kind`, of a Box with a member kind, silently took the member of a Box made of the item (207 where C++ gives 105); the others were code generation's errors (`->` of something not a pointer, indexing a non-pointer, Box's operator() and operator++(int), taking the address of Count)
+// error: casts_one_after_another_before_a_postfix_expression_is_error.kpp:45: error: `(T)(x)` followed by `.`, `->`, `[`, `(`, `++` or `--` is a cast of the whole postfix expression in C++; write `T(x)` or `(T)((x)...)` to say which
+// error: casts_one_after_another_before_a_postfix_expression_is_error.kpp:46: error: `(T)(x)` followed by `.`, `->`, `[`, `(`, `++` or `--` is a cast of the whole postfix expression in C++; write `T(x)` or `(T)((x)...)` to say which
+// error: casts_one_after_another_before_a_postfix_expression_is_error.kpp:47: error: `(T)(x)` followed by `.`, `->`, `[`, `(`, `++` or `--` is a cast of the whole postfix expression in C++; write `T(x)` or `(T)((x)...)` to say which
+// error: casts_one_after_another_before_a_postfix_expression_is_error.kpp:48: error: `(T)(x)` followed by `.`, `->`, `[`, `(`, `++` or `--` is a cast of the whole postfix expression in C++; write `T(x)` or `(T)((x)...)` to say which
+// error: casts_one_after_another_before_a_postfix_expression_is_error.kpp:49: error: `(T)(x)` followed by `.`, `->`, `[`, `(`, `++` or `--` is a cast of the whole postfix expression in C++; write `T(x)` or `(T)((x)...)` to say which
+// error: casts_one_after_another_before_a_postfix_expression_is_error.kpp:50: error: `(T)(x)` followed by `.`, `->`, `[`, `(`, `++` or `--` is a cast of the whole postfix expression in C++; write `T(x)` or `(T)((x)...)` to say which
+using Count = i32;
+using Word = u32;
+using Wide = u64;
+
+struct Item
+{
+  implicit operator i32() const { return 7; }
+
+  i32 kind = 5;
+};
+
+struct Box
+{
+  implicit Box(i32 k) : kind(k + 100) {}
+
+  i32 kind = 0;
+};
+
+struct Holder
+{
+  Wide value = 3;
+};
+
+i32 twice(i32 v)
+{
+  return v * 2;
+}
+
+i32 main()
+{
+  Item item;
+  Holder holder;
+  Holder* p = &holder;
+  Wide values[] = { 10, 20 };
+  Wide* q = values;
+  i32 count = 5;
+  Box box = (Box)(Count)(item).kind;
+  Wide wide = (Wide)(Word)(p)->value;
+  Wide second = (Wide)(Word)(q)[1];
+  Box doubled = (Box)(Count)(twice)(4);
+  Box up = (Box)(Count)(count)++;
+  Wide three = (Wide)(Word)(Count)(holder).value;
+  std::println(box.kind, " ", wide, " ", second, " ", doubled.kind, " ", up.kind, " ", three, " ", count);
+  return 0;
+}

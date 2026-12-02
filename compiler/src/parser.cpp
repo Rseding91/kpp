@@ -1033,6 +1033,14 @@ namespace
       return s[0] == 'f' ? bits == "32" || bits == "64" : bits == "8" || bits == "16" || bits == "32" || bits == "64";
     }
 
+    // A name only a type has, which no declaration needs to tell: C's sized integers' (`size_t`, `uint32_t`) and kpp's
+    // own numbers' (design.md 13: `(usize)-1` as `(size_t)-1`).
+    static bool isNumberTypeName(std::string_view s)
+    {
+      return s == "size_t" || s == "ptrdiff_t" || s == "intptr_t" || s == "uintptr_t" || s.starts_with("__int") ||
+             ((s.starts_with("int") || s.starts_with("uint")) && s.ends_with("_t")) || isKppNumberName(s);
+    }
+
     static bool typeOnlyArgument(Node* n)
     {
       if (!n)
@@ -2394,6 +2402,16 @@ namespace
       const QualifiedName& name = static_cast<NamedType*>(t)->name;
       return name.parts.size() == 1 && !name.global && !name.parts[0].hasTemplateArgs && name.parts[0].special == 0 &&
              localNameKind(name.parts[0].symbol) == 1;
+    }
+
+    // `i32`, `size_t`: a type's name of one part that only a type has (isNumberTypeName), unless a local value has it.
+    bool isNumberTypeNamed(Type* t) const
+    {
+      if (!t || t->kind != NodeKind::NamedType)
+        return false;
+      const QualifiedName& name = static_cast<NamedType*>(t)->name;
+      return name.parts.size() == 1 && !name.global && !name.parts[0].hasTemplateArgs && name.parts[0].special == 0 &&
+             localNameKind(name.parts[0].symbol) != -1 && isNumberTypeName(spelling(toks[t->token]));
     }
 
     void declareLocal(uint32_t symbol, bool type)
@@ -8332,7 +8350,11 @@ namespace
       uint32_t nodes = out.nodeCount;
       advance();
       Type* t = parseType();
-      bool type = t && at(P::RParen) && (t->kind != NodeKind::NamedType || isTemplateTypeName(t) || isLocalTypeName(t));
+      // (kpp's numbers too: OpenTTD's `(ScriptRoad::RoadType)(int)(::RoadVehicle::Get(vehicle_id))->roadtype`, converted
+      // with i32 for int, is `(ScriptRoad::RoadType)((i32)((...)->roadtype))`, where until 2026-12-02 the parse read the
+      // casts as calls, which the walk made casts of `(...)` alone: `(Box)(i32)(item).kind` took the member of a Box.)
+      bool type = t && at(P::RParen) &&
+                  (t->kind != NodeKind::NamedType || isTemplateTypeName(t) || isLocalTypeName(t) || isNumberTypeNamed(t));
       // Or a parenthesised name that a name, literal, `!`, `~` or `::` follows, which only a cast can be
       // followed by: `(uint32)(uint8)Pos[1]` (Unreal's Utf8Iterator.cpp) is `(uint32)((uint8)Pos[1])`, and OpenTTD's
       // `(ScriptRoad::RoadType)(uint)::RoadVehInfo(engine_id)->roadtype` casts `(uint)::RoadVehInfo(...)`.
@@ -8359,12 +8381,7 @@ namespace
         obviousType = name.parts.size() == 1 && !name.parts[0].hasTemplateArgs && cTypedefNames.count(name.parts[0].symbol);
       }
       if (!obviousType)
-      {
-        std::string_view s = spelling(toks[t->token]);
-        // (and kpp's own names of them, design.md 13: `(usize)-1` as `(size_t)-1`)
-        obviousType = s == "size_t" || s == "ptrdiff_t" || s == "intptr_t" || s == "uintptr_t" || s.starts_with("__int") ||
-                      ((s.starts_with("int") || s.starts_with("uint")) && s.ends_with("_t")) || isKppNumberName(s);
-      }
+        obviousType = isNumberTypeName(spelling(toks[t->token]));
       if (obviousType)
         return atIdent() || at(TokenKind::Number) || at(TokenKind::String) || at(TokenKind::Char) || at(P::LParen) ||
                at(P::Minus) || at(P::Plus) || at(P::Bang) || at(P::Tilde) || at(P::Star) || at(P::Amp) ||
