@@ -13068,6 +13068,19 @@ auto GlobalScope::Impl::Walker::typeOfUnaryOperator(UnaryExpr* u, OperatorCall& 
             owner = declaring;
         }
       }
+      // A member function whose body deduces its return type (`auto s71(const char*)`) of a class template's instance: the
+      // type that instance's body deduces, as its call's is (returnTypeOfCall). The name kept `auto` there (a member of a
+      // template: settledCalleeType leaves it to the instance), so a pointer to it matched no parameter: VerseCompiler's
+      // `WhenExpr(..., &CParser::S71, &RightExpr)` in CParser<SGenerateVst> was a call of no function, "a local of unknown
+      // type" (until 2026-12-02).
+      if (d->kind == NodeKind::FunctionDecl && s->kind == TyKind::Function && impl.containsAuto(s->inner) && d->templateParams.empty() &&
+          static_cast<FunctionDecl*>(d)->body && owner && owner->kind == TyKind::Class && !types.isDependent(owner))
+      {
+        Subst classSubst = impl.substFor(owner);
+        if (const Ty* r = instantiateFunction(static_cast<FunctionDecl*>(d), Subst{}, true, classSubst.empty() ? nullptr : &classSubst);
+            r && r->isKnown() && !impl.containsAuto(r) && !types.isDependent(r))
+          s = types.functionLike(s, r, s->args);
+      }
       return types.memberPointer(s, owner);
     }
   }

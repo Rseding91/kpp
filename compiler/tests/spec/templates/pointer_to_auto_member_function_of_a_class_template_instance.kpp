@@ -1,0 +1,29 @@
+// spec: a pointer to a member function whose body deduces its return type (`auto s71(const char*)`), of a class template's instance, has the type that instance's body deduces: it is given for a parameter of that pointer type, of a member function template too and as its default argument, and initializes an `auto` local, a const member function's likewise; clang and g++ print the same
+// found converting Unreal's VerseCompiler (2026-12-02): `WhenExpr(..., &CParser::S71, &RightExpr)` in CParser<SGenerateVst>, with `auto S71(SText What)`, was code generation's "a local of unknown type": the pointer's type kept `auto`, so the call matched no function (a member of a class that is no template had its type)
+template<typename G>
+class Parser
+{
+public:
+  auto s71(const char*) { return G(71); }
+  auto s72(const char*) const { return G(72); }
+
+  template<class C>
+  G run(const C& c, G (Parser::*onError)(const char*) = &Parser::s71) { return G(c) + (this.*onError)("x"); }
+
+  G plain(G (Parser::*onError)(const char*)) { return (this.*onError)("y"); }
+  G constant(G (Parser::*onError)(const char*) const) const { return (this.*onError)("y"); }
+
+  G go()
+  {
+    auto pointer = &Parser::s71;
+    return this.run(1, &Parser::s71) + this.plain(&Parser::s71) + (this.*pointer)("z") + this.run(u8(2)) + this.constant(&Parser::s72);
+  }
+};
+
+i32 main()
+{
+  Parser<i32> whole;
+  Parser<f64> real;
+  std::println(whole.go(), " ", real.go());
+  return 0;
+}
