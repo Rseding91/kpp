@@ -3377,7 +3377,10 @@ name lookup" (kovarex, 2026-11-04).
   inside another list's argument: `EnableIf<!isSame<T, A> && !isSame<T, B>>>`, the game's
   IDWithQualityFilter). Found as Atlas.kpp's
   `x < source->width >> (mip + 1)`, read as a template-id so that a mipmap loop never ran; the
-  converter writes such C++ as `x < (source->width >> (mip + 1))` (C's 675a5395). Spec
+  converter writes such C++ as `x < (source->width >> (mip + 1))` (C's 675a5395), but not after a class template's
+  or an alias template's name, whose `<` C++ reads as its template arguments however it is spaced (Unreal's
+  AnalyticsProviderCSV.h, `using TArchives = TMap < FString, TSharedPtr<FArchive>>;`, whose last argument it wrote in
+  parentheses until 2026-12-02, a parse error; cppinput spaced_template_arguments_closed_by_a_shift_token). Spec
   language/less_than_then_shift_needs_parentheses.
 - **Template arguments by the token after `>`** (C#'s rule). In an expression, `name<...>` is a
   template-id when the token after its matching `>` is `(`, `::`, `{`, `)`, `,`, `>`, `;`, `]`, `.`,

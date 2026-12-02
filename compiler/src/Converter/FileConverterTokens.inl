@@ -2910,6 +2910,12 @@
         if (!toks[op].is(P::Less) || toks[op].offset == toks[op - 1].offset + toks[op - 1].length ||
             !(toks[op - 1].getKind() == TokenKind::Identifier || toks[op - 1].is(P::RParen) || toks[op - 1].is(P::RBracket)))
           continue;
+        // (nor after a class template's or an alias template's name, whose `<` C++ reads as its template arguments'
+        // however it is spaced: Unreal's AnalyticsProviderCSV.h, `using TArchives = TMap < FString, TSharedPtr<FArchive>>;`,
+        // whose second argument was written in parentheses, a parse error; not a value of the name, a local's or a member's)
+        if (toks[op - 1].getKind() == TokenKind::Identifier && programNames && programNames->templateNames.count(std::string(spelling(op - 1))) &&
+            !valueNamedAt(std::string(spelling(op - 1)), toks[op - 1].offset) && !(op >= 2 && (toks[op - 2].is(P::Dot) || toks[op - 2].is(P::Arrow))))
+          continue;
         bool shift = false;
         uint32_t end = op + 1;
         for (int depth = 0; end < toks.size(); ++end)

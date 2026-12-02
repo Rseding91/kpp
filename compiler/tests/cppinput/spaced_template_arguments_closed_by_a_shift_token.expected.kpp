@@ -1,0 +1,42 @@
+// cppinput: a class template's or an alias template's name before a spaced `<` (Unreal's AnalyticsProviderCSV.h:
+// `using TArchives = TMap < FString, TSharedPtr<FArchive>>;`): C++ reads its template arguments however the `<` is
+// spaced, so the last one, closed by `>>`, stays as written; a comparison of values before a shift is still written
+// in parentheses
+template <typename K, typename V>
+struct TMap
+{
+  K key;
+  V value;
+};
+
+template <typename T>
+struct TSharedPtr
+{
+  T* pointer = nullptr;
+};
+
+template <typename T, typename U>
+using TPair = TMap<T, U>;
+
+struct FArchive
+{
+  i32 size = 0;
+};
+
+using TArchives = TMap < i32, TSharedPtr<FArchive>>;
+using TCounts = TPair < i32, TSharedPtr<i32>>;
+
+i32 pick(bool first, i32 second, i32 third) { return first ? second + third : 0; }
+
+i32 main()
+{
+  FArchive archive;
+  archive.size = 3;
+  TArchives archives;
+  archives.key = 1;
+  archives.value.pointer = &archive;
+  TCounts counts;
+  counts.key = 2;
+  i32 limit = 8, size = 64;
+  return pick(archives.key < limit, archives.value.pointer->size + counts.key, (size >> 4)) == 9 ? 0 : 1;
+}
