@@ -1676,7 +1676,10 @@ auto codegen::Emitter::staticMemberClass(VariableDecl* v, Node* e, Node* at, con
     return element && element->kind == TyKind::Enum && !element->args.empty() ? element : nullptr;
   }
   Decl* owner = global.owningClass(v);
-  if (!owner || owner->templateParams.empty())
+  // A class template's member, or one of a class nested in a template (`Outer<N>::Inner::count`): an object per instance, as
+  // the class's member functions are one per instance. Until 2026-12-02 a nested class's was one object, "Outer::Inner::count",
+  // for every instance of Outer, silently: `Outer<1>::Inner::count += 5` was read back from `Outer<2>::Inner::count`.
+  if (!owner || !global.isTemplateContext(owner))
     return nullptr;
   if (classTy)
   {
