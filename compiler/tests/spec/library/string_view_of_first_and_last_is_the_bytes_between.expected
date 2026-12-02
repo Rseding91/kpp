@@ -1,0 +1,10 @@
+array    8 [ab000000]
+span     3 [ab0]
+pointers 5 [hello]
+data is first 1
+string   4 [text]
+vector   2 [xy]
+mixed    2 [ab]
+empty    0 []
+empty at first 1 1
+count 0  0 []
