@@ -131,6 +131,8 @@
   // with a Const<float>): the result of its one non-explicit conversion operator to a non-class
   // type, its own or inherited (under its arguments); null when it has none or several.
   const Ty* scalarConversionOf(const Ty* cls);
+  // GlobalScope::subscriptPointerOf says what it does.
+  const Ty* subscriptPointerOf(const Ty* object, bool* ambiguousOut);
   // A class object as chooseConversion takes it, from the type an argument presents to overload
   // resolution (argumentType's: an lvalue T&, an xvalue T&&, a prvalue T): an lvalue as T&, an
   // rvalue as T&&, which a ref-qualified conversion operator tells apart.

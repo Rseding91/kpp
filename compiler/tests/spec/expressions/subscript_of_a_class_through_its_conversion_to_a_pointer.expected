@@ -1,0 +1,10 @@
+conv conv conv conv conv conv conv conv conv conv conv 
+5 16 7 7
+conv conv conv 
+20 7
+conv conv conv conv conv 
+3 6
+4 7 3 9
+object conv index = 20
+object conv index 
+index object conv = 9

@@ -1,0 +1,81 @@
+// spec: a subscript of a class with no operator[] that takes the index is the built-in one on the pointer its implicit conversion operator gives ([over.match.oper] 3.3, [over.built] 14): read, assigned, compounded, `2[a]`, an element's member, a reference and a pointer to an element, a const object's const conversion beside a non-const one, in a template; the object, then its conversion, then the index, and `2[a]` the index first (clang's and g++'s output)
+// found 2026-12-02 converting Unreal's Navmesh: Recast's rcScopedDelete and rcScopedStructArrayDelete and Detour's dtFixedArray, `operator T*()` and no operator[], were typed unknown, and codegen said "rcScopedDelete has no operator[]" (18 of Navmesh's functions)
+extern "C" int printf(const char* format, ...);
+
+template<class T> class Scoped
+{
+public:
+  Scoped(int n) : ptr(new T[n]) {}
+  ~Scoped() { delete[] this.ptr; }
+  implicit operator T*()
+  {
+    printf("conv ");
+    return this.ptr;
+  }
+
+private:
+  T* ptr = nullptr;
+};
+
+struct Point
+{
+  int x = 0;
+  int y = 0;
+};
+
+class Table
+{
+public:
+  implicit operator int*() { return this.values; }
+  implicit operator const int*() const { return this.constants; }
+
+  int values[3] = {1, 2, 3};
+  int constants[3] = {7, 8, 9};
+};
+
+Scoped<int>* global = nullptr;
+
+Scoped<int>& object()
+{
+  printf("object ");
+  return *global;
+}
+
+int index()
+{
+  printf("index ");
+  return 1;
+}
+
+template<class C> int third(C& c) { return c[2]; }
+
+int main()
+{
+  Scoped<int> a(4);
+  global = &a;
+  a[0] = 5;
+  a[1] = a[0] + 1;
+  a[1] += 10;
+  2[a] = 7;
+  a[3] = third(a);
+  printf("\n%d %d %d %d\n", a[0], a[1], a[2], 3[a]);
+  int& r = a[1];
+  r = 20;
+  int* p = &a[2];
+  printf("\n%d %d\n", a[1], p[0]);
+  Scoped<Point> points(2);
+  points[1].x = 3;
+  points[1].y = points[1].x * 2;
+  printf("\n%d %d\n", points[1].x, points[1].y);
+  Table table;
+  const Table& constant = table;
+  table[0] = 4;
+  printf("%d %d %d %d\n", table[0], constant[0], third(table), third(constant));
+  int v = object()[index()];
+  printf("= %d\n", v);
+  object()[index()] = 9;
+  printf("\n");
+  v = index()[object()];
+  printf("= %d\n", v);
+  return 0;
+}

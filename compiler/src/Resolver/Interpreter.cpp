@@ -9305,7 +9305,7 @@ auto GlobalScope::Impl::constPlaceOf(Expr* e, const TypeContext& ctx, int depth,
   if (e->kind == NodeKind::IndexExpr)
   {
     auto* x = static_cast<IndexExpr*>(e);
-    if (x->args.size() != 1)
+    if (x->args.size() != 1 || constClassConvertedForSubscript(x))
       return std::nullopt;
     const Ty* bt = x->base && x->base->ty ? types.unqualified(types.stripRef(x->base->ty)) : nullptr;
     bool pointer = bt && bt->kind == TyKind::Pointer && !types.isDependent(bt);
@@ -9826,9 +9826,17 @@ auto GlobalScope::Impl::constMemberRead(MemberExpr* m, const TypeContext& ctx, i
   return part;
 }
 
+auto GlobalScope::Impl::constClassConvertedForSubscript(IndexExpr* x) -> bool
+{
+  const Ty* t = x->indexFirst && x->base && x->base->ty ? types.unqualified(types.stripRef(x->base->ty)) : nullptr;
+  if (t && t->kind == TyKind::Class && constWhy().empty())
+    constWhy() = "a subscript `i[object]` of a class converting to a pointer";
+  return t && t->kind == TyKind::Class;
+}
+
 auto GlobalScope::Impl::constIndex(IndexExpr* x, const TypeContext& ctx, int depth) -> std::optional<ConstValue>
 {
-  if (x->args.size() != 1)
+  if (x->args.size() != 1 || constClassConvertedForSubscript(x))
     return std::nullopt;
   if (std::optional<ConstPlace> place = constPlaceOf(x, ctx, depth + 1))
     return constRead(*place);

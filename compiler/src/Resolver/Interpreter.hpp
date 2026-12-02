@@ -1263,6 +1263,10 @@
   // `items[i]` of an array the evaluation holds, `text[i]` through a pointer into one, `names[i]`
   // of a class by its operator[]: the element, its index checked.
   std::optional<ConstValue> constIndex(IndexExpr* x, const TypeContext& ctx, int depth);
+  // `2[scoped]`, the walk's swap (indexFirst) leaving a class as the base: the built-in subscript of the pointer it
+  // converts to (GlobalScope::subscriptPointerOf), which the evaluator does not run, never the class's operator[] (a
+  // member candidate only where the left operand is a class, [over.match.oper] 3.1). Its reason set.
+  bool constClassConvertedForSubscript(IndexExpr* x);
 
   // A member operator of a class (`names[i]`: operator[]) run on an object the evaluation holds.
   std::optional<ConstValue> constOperatorCall(const ConstValue& object, uint32_t name, Span<Expr*> args, const TypeContext& ctx, int depth, const Ty* objectType = nullptr);
