@@ -7286,6 +7286,29 @@ namespace
 
     bool looksLikeDeclaration()
     {
+      if (at(P::LBracket) && at(P::LBracket, 1))
+      {
+        // `for ([[maybe_unused]] int i = 0, unused = 0; ...)`, `if ([[maybe_unused]] auto x = f(); ...)`: an attribute
+        // before a for's init-statement or a condition is its declaration's ([stmt.pre]; `[[` opens nothing else,
+        // [dcl.attr.grammar] 7), which parseDeclarationInner reads: what follows it decides (until 2026-12-02 the
+        // attribute was read as a lambda, "expected a capture", spec language/attribute_before_a_for_or_condition_declaration)
+        uint32_t save = pos;
+        while (at(P::LBracket) && at(P::LBracket, 1))
+        {
+          int level = 0;
+          do
+          {
+            if (at(P::LBracket))
+              ++level;
+            else if (at(P::RBracket))
+              --level;
+            advance();
+          } while (level > 0 && !at(TokenKind::End));
+        }
+        bool result = looksLikeDeclaration();
+        restore(save);
+        return result;
+      }
       if (at(TokenKind::Keyword))
       {
         switch (Kw(tok().id))
