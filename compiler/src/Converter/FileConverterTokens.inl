@@ -2700,12 +2700,16 @@
           counts.add("printf calls left as they are (a + flag on %" + std::string(1, conversions[k].conversion) + ")");
           return false;
         }
-      // widenFormatArguments' casts for this format go: the pieces say the width
+      // widenFormatArguments' casts for this format go: the pieces say the width. Each is no edit at all, so that another
+      // rewrite of the argument's token, which the cast's replacement of it took, stands: a macro written out at its uses
+      // (`printf("%zu", SIZE_LIMIT)` was `usize(SIZE_LIMIT)`, the token as it was written, "'SIZE_LIMIT' is not declared"
+      // until 2026-12-02).
       if (auto widened = widenedFormats.find(format->token); widened != widenedFormats.end())
         for (size_t index : widened->second)
         {
           Edit& e = edits[index];
-          e.text = e.length == 0 ? std::string() : std::string(text.substr(e.offset, e.length));
+          e.length = 0;
+          e.text.clear();
         }
       auto literal = [&](const std::string& s) { return rawLiterals > 0 ? "R\"" + rawDelimiter + "(" + s + ")" + rawDelimiter + "\"" : "\"" + s + "\""; };
       // (the library's names, `::toString` where the program's own hides it: NoiseProgram's

@@ -1,0 +1,16 @@
+// A printf whose 64-bit conversion (%zu) takes a macro written out at its uses: the pieces it becomes hold the macro's
+// text, as the preprocessor writes it there. The argument was the token as it stood, `usize(SIZE_LIMIT)`, where the
+// cast widenFormatArguments had written around it went ("'SIZE_LIMIT' is not declared").
+
+private const i32 LIMIT = 4;
+usize used = 0;
+
+// macro written out at its uses: SIZE_LIMIT
+// macro written out at its uses: USED
+
+i32 main()
+{
+  used = 5;
+  std::print(usize((used)), " of ", usize((usize(LIMIT) + sizeof(i32))), "\n");
+  return (used) == 5 && (usize(LIMIT) + sizeof(i32)) == 8 ? 0 : 1;
+}
