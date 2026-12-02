@@ -1,0 +1,6 @@
+set 1 0 0 kind 7 7
+set type 1
+multiset 1 0 1
+map 1 0 thirty-one twelve
+same key 0 0
+multimap 1 0 0
