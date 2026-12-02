@@ -10,6 +10,13 @@
     // classes (INTEGER where an integer or a pointer lies in it, SSE where only floats do), when
     // enough of those registers are left, and any other on the stack (`byval`) or through the slot.
     static bool isCFunction(const FunctionDecl* f) { return (f->flags & DF_ExternC) || (f->file && f->file->isImported); }
+    // setjmp and its relatives, which return twice (clang's builtins of attribute `j`): setjmp, glibc's _setjmp (its
+    // setjmp macro) and __sigsetjmp (its sigsetjmp), MSVC's _setjmp, _setjmpex and _setjmp3, vfork, getcontext.
+    static bool returnsTwice(std::string_view name)
+    {
+      return name == "setjmp" || name == "_setjmp" || name == "sigsetjmp" || name == "__sigsetjmp" || name == "_setjmpex" ||
+             name == "_setjmp3" || name == "savectx" || name == "qsetjmp" || name == "vfork" || name == "getcontext";
+    }
 
     // AAPCS64 (Linux arm64, Apple's arm64): a homogeneous floating-point aggregate (1 to 4 floats or
     // doubles of one type) in that many vector registers, as `[N x float]`; any other struct of up to

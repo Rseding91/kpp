@@ -101,6 +101,7 @@ public:
 
   ContainerSize size() const noexcept { return this.length; }
   ContainerSize capacity() const noexcept { return this.allocated; }
+  ContainerSize max_size() const noexcept { return maxContainerSize; }
   T* data() noexcept { return this.items; }
   const T* data() const noexcept { return this.items; }
   bool empty() const noexcept { return this.length == 0; }

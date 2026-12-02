@@ -432,6 +432,15 @@ builds win less unless machine code is cached per function.
   was a constant of that file's line or count, a silent wrong answer. Specs interop/c_macro_constant_with_a_comparison,
   c_macro_constant_with_a_string_in_sizeof, c_macro_string_concatenation,
   c_macro_constant_of_a_choice_or_a_comma_expression, c_macro_of_a_list_is_error, c_macro_of_the_place_of_its_use_is_error.
+- **setjmp (2026-12-02).** A call of an imported setjmp, _setjmp, __sigsetjmp (glibc's sigsetjmp), _setjmpex, _setjmp3,
+  savectx, qsetjmp, vfork or getcontext returns twice, and its declaration says so to LLVM (`returns_twice`, as clang
+  marks those names): after a longjmp the caller resumes at the call, so LLVM gives no stack slot of a value live
+  across it to another value and makes no tail call after it. Until then the calls were plain ones (nothing in kpp's
+  programs called one; OpenTTD's libpng errors do). glibc's setjmp is a macro of _setjmp, which saves no signal mask;
+  kpp's `setjmp` is glibc's function of that name, which saves it as sigsetjmp(env, 1) does, and longjmp then restores
+  it: write `_setjmp` for C's. On Windows a call of one is an error: MSVC's setjmp takes its caller's frame as a
+  hidden argument (clang's EmitMSVCRTSetJmp), which kpp does not pass yet. Specs interop/setjmp_returns_twice,
+  setjmp_on_windows_is_error.
 - **Converted code imports once per library (kovarex, 2026-11-02).** An import is the whole program's
   wherever it is written, so the converter writes no import into a converted file: each library's
   (each converted root's) C headers are imported once, in its `c-imports.kpp` (src/c-imports.kpp for
@@ -470,7 +479,12 @@ builds win less unless machine code is cached per function.
   - **Flexible array members.** `T items[];` as a struct's last data member, with another data
     member before it, has C's meaning: `sizeof` ends where the array starts (rounded up to the
     alignment), offsetof gives its start, and the elements are past the struct, indexed through a
-    pointer or a reference. Errors (C's and clang's): one before another data member, alone, in a
+    pointer or a reference. The member before it may be a base's (2026-12-02, OpenTTD's `struct
+    LanguagePack : LanguagePackHeader { char data[]; }`, a file's header and its strings, which clang
+    and GCC take in C++): the elements start after the base's whole size, as a derived class's members
+    do (section 9), so where clang has them for a base with no tail padding (spec
+    language/flexible_array_member_after_a_bases_data). Errors (C's and clang's): one before another
+    data member, alone (no data before it, the struct's or a base's: an empty base is none), in a
     union, in a base, or held by value in another class; `sizeof` of the member, a range-for over it
     and a value for it in an aggregate's braces (it has no length). The struct's default constructor
     makes none of its elements, of a class type too (`std::Atomic<Bucket*> buckets[];`), as clang has
