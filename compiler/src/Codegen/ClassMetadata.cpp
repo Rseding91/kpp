@@ -1922,8 +1922,9 @@ auto codegen::Emitter::constructInto(const std::string& addr, const Ty* t, Span<
     // the implicit copy: `Ref(const int&&) = delete` beside Ref's `operator const int&()`;
     // `ConvertingElement(const Tree&, uint32_t index = 0)` beside Tree's converting template).
     TemplateArgs classArgs = global.classArgsOf(canonicalClass(t, at));
+    std::vector<const Ty*> given = argTypesOf(args);
     if (!ctor->templateParams.empty())
-      global.deduceArgs(ctor, argTypesOf(args), classArgs); // `template<typename... Args> Str(Args&&...)` as Str(Str&): as deduced
+      global.deduceArgs(ctor, given, classArgs); // `template<typename... Args> Str(Args&&...)` as Str(Str&): as deduced
     const Ty* pt;
     {
       ArgsScope scope(*this, &classArgs);
@@ -1933,7 +1934,7 @@ auto codegen::Emitter::constructInto(const std::string& addr, const Ty* t, Span<
       pt = pt->args.empty() ? nullptr : pt->args[0];
     if (!pt || !isClass(types.stripRef(pt)) || classKey(pt) != classKey(t))
       ctor = nullptr; // a converting constructor of another class: not for a copy
-    else if (!ctor->templateParams.empty() && implicitCopyOrMoveTakes(c, t, pt, at))
+    else if (!ctor->templateParams.empty() && implicitCopyOrMoveTakes(c, t, pt, given.size() == 1 ? given[0] : firstTy, at))
       ctor = nullptr; // as good as the implicit copy or move constructor, which wins as no template
   }
   if (ctor && (ctor->flags & DF_Delete))
@@ -3042,7 +3043,7 @@ auto codegen::Emitter::memberObject(const Ty* classTy, Decl* d, const std::strin
   return addr;
 }
 
-auto codegen::Emitter::implicitCopyOrMoveTakes(ClassDecl* c, const Ty* t, const Ty* pt, Node* at) -> bool
+auto codegen::Emitter::implicitCopyOrMoveTakes(ClassDecl* c, const Ty* t, const Ty* pt, const Ty* given, Node* at) -> bool
 {
   if (!pt || !pt->isReference() || !isClass(types.stripRef(pt)) || classKey(types.stripRef(pt)) != classKey(t))
     return false;
@@ -3069,26 +3070,36 @@ auto codegen::Emitter::implicitCopyOrMoveTakes(ClassDecl* c, const Ty* t, const 
         (q->kind == TyKind::RRef ? moveCtor : copyCtor) = true;
     }
   }
+  // (A non-const rvalue goes to the implicit move constructor, whose T&& binds it as well as a template's T&& and better than
+  // a const T&& ([over.ics.rank] 3.2.6); a const one to a template's const T&&, which binds it better than the copy's const
+  // T& (3.2.3) and which no move constructor takes: `W c(std::move(constant))` with a forwarding template, until 2026-12-02
+  // a copy.)
   if (pt->kind == TyKind::RRef)
-    return !copyCtor && !moveCtor && !assignment && !destructor;
+    return !types.stripRef(given)->isConst && !copyCtor && !moveCtor && !assignment && !destructor;
   return !copyCtor && types.stripRef(pt)->isConst; // `const T&`; a non-const T& binds better than the copy's
 }
 
-auto codegen::Emitter::templateTakesLvalue(const Ty* t, Expr* source, Node* at, bool copyInit) -> bool
+auto codegen::Emitter::templateTakesObject(const Ty* t, Expr* source, Node* at, bool copyInit) -> bool
 {
   // (Until 2026-12-02 only a direct-initialization, `W c(a)`, chose among the constructors: every other initialization
-  // from a non-const lvalue copied it, where C++ runs the template, silently.)
+  // from an object of the class copied or moved it, and one from an object of a derived class sliced it, where C++ runs
+  // the template, silently.)
   if (!source || !source->ty || !source->ty->isKnown())
     return false;
-  return templateTakesLvalueOf(t, argumentType(source, withCurrentArgs(source->ty), types), at, copyInit);
+  return templateTakesObjectOf(t, argumentType(source, withCurrentArgs(source->ty), types), at, copyInit);
 }
 
-auto codegen::Emitter::templateTakesLvalueOf(const Ty* t, const Ty* given, Node* at, bool copyInit) -> bool
+auto codegen::Emitter::templateTakesObjectOf(const Ty* t, const Ty* given, Node* at, bool copyInit) -> bool
 {
   t = t ? types.unqualified(types.stripRef(t)) : nullptr;
-  if (!t || !isClass(t) || isLambda(t) || !given || given->kind != TyKind::LRef || !given->inner || given->inner->isConst || !given->isKnown() ||
-      types.isDependent(given) || !isClass(given->inner) || classKey(given->inner) != classKey(t))
+  if (!t || !isClass(t) || isLambda(t) || !given || !given->isKnown() || types.isDependent(given))
     return false;
+  const Ty* object = types.unqualified(types.stripRef(given));
+  if (!isClass(object) || isLambda(object))
+    return false;
+  bool same = classKey(object) == classKey(t);
+  if ((same && !given->isReference()) || (!same && !isOrDerivesFrom(object, t, at)))
+    return false; // (a prvalue of t is the object itself, guaranteed elision; another class converts, constructInto)
   ClassDecl* c = classDef(t->decl, at);
   if (!c || c->isTypedUnion)
     return false;
@@ -3104,6 +3115,8 @@ auto codegen::Emitter::templateTakesLvalueOf(const Ty* t, const Ty* given, Node*
   global.deduceArgs(f, {given}, args);
   if (copyInit && global.isExplicit(f, args))
     return false; // (`explicit(cond)` true for this argument)
+  if (!same)
+    return true; // (chooseConstructor weighed it against the implicit copy and move constructors, which take a derived object too)
   const Ty* pt;
   {
     ArgsScope scope(*this, &args);
@@ -3111,7 +3124,10 @@ auto codegen::Emitter::templateTakesLvalueOf(const Ty* t, const Ty* given, Node*
   }
   if (pt && pt->kind == TyKind::Pack)
     pt = pt->args.size() == 1 ? pt->args[0] : nullptr;
-  return pt && pt->kind == TyKind::LRef && pt->inner && !pt->inner->isConst && isClass(pt->inner) && classKey(pt->inner) == classKey(t);
+  // A parameter that is a reference to t binds the object as the copy or move constructor's does, where the implicit one, as
+  // good, wins as no template (implicitCopyOrMoveTakes: a const lvalue, a movable xvalue); any other takes it worse.
+  bool toT = pt && pt->isReference() && isClass(types.stripRef(pt)) && classKey(types.stripRef(pt)) == classKey(t);
+  return toT && !implicitCopyOrMoveTakes(c, t, pt, given, at);
 }
 
 auto codegen::Emitter::moveConstruct(const std::string& dst, const std::string& src, const Ty* t, Node* at) -> void
@@ -3145,7 +3161,7 @@ auto codegen::Emitter::moveConstruct(const std::string& dst, const std::string& 
     emitCall("", "void " + useFunction(move, args, canonicalClass(t, at)) + "(ptr " + dst + ", ptr " + src + ")", callMayThrow(move, args, false));
     return;
   }
-  if (!move && !defaultedMove && !implicitCopyOrMoveTakes(c, t, types.rref(types.unqualified(t)), at))
+  if (!move && !defaultedMove && !implicitCopyOrMoveTakes(c, t, types.rref(types.unqualified(t)), types.rref(types.unqualified(t)), at))
   {
     // No move constructor, not even an implicit one: a constructor template taking the rvalue
     // as a T&& is the one C++ chooses, over a copy constructor's const T& (`template<typename...
@@ -3188,7 +3204,7 @@ auto codegen::Emitter::moveConstruct(const std::string& dst, const std::string& 
   // The user copy constructor if any, else memberwise: moves where the class has its implicit move
   // constructor, copies where it has none, its source left as it is (a destructor, copy
   // constructor or copy assignment of its own, [class.copy.ctor] 8).
-  copyConstruct(dst, src, t, at, c->isTypedUnion || implicitCopyOrMoveTakes(c, t, types.rref(types.unqualified(t)), at));
+  copyConstruct(dst, src, t, at, c->isTypedUnion || implicitCopyOrMoveTakes(c, t, types.rref(types.unqualified(t)), types.rref(types.unqualified(t)), at));
 }
 
 auto codegen::Emitter::copyConstruct(const std::string& dst, const std::string& src, const Ty* t, Node* at, bool move) -> void
@@ -3568,7 +3584,7 @@ auto codegen::Emitter::assignObject(const std::string& dst, const std::string& s
     move = move && pt && pt->kind == TyKind::RRef;
     op = nullptr; // the memberwise assignment below
   }
-  else if (move && !op && !implicitCopyOrMoveTakes(classDef(t->decl, at), t, types.rref(types.unqualified(t)), at))
+  else if (move && !op && !implicitCopyOrMoveTakes(classDef(t->decl, at), t, types.rref(types.unqualified(t)), types.rref(types.unqualified(t)), at))
     move = false;
   if (op)
   {
@@ -3685,7 +3701,7 @@ auto codegen::Emitter::assignmentDeleted(const Ty* t, bool move, Node* at, int d
     const Ty* pt = op->params.size() == 1 ? declType(op->params[0]) : nullptr;
     movesParts = pt && pt->kind == TyKind::RRef;
   }
-  else if (move && implicitCopyOrMoveTakes(c, t, types.rref(t), at))
+  else if (move && implicitCopyOrMoveTakes(c, t, types.rref(t), types.rref(t), at))
     movesParts = true;
   else if (declaresMoveMember(c, t, false, at) || declaresMoveMember(c, t, true, at))
     return true; // (a declared move constructor or move assignment deletes the implicit copy assignment)
@@ -3943,9 +3959,10 @@ auto codegen::Emitter::initializeFrom(const std::string& addr, const Ty* t, Expr
       constructInto(addr, t, Span<Expr*>{&one, 1}, at, false, copyInit);
       return;
     }
-    // A non-const lvalue of the class that a constructor template takes better than the copy constructor (`W c = a;` with a
-    // forwarding `template<typename T> implicit W(T&&)`): that template, as `W c(a)` runs it (templateTakesLvalue).
-    if (!evaluated && sameClass && templateTakesLvalue(t, init, at, copyInit))
+    // An object of the class that a constructor template takes better than the copy or move constructor (`W c = a;` of a
+    // non-const a with a forwarding `template<typename T> implicit W(T&&)`): that template, as `W c(a)` runs it
+    // (templateTakesObject).
+    if (!evaluated && sameClass && templateTakesObject(t, init, at, copyInit))
     {
       Expr* one = init;
       constructInto(addr, t, Span<Expr*>{&one, 1}, at, false, copyInit);

@@ -1,0 +1,133 @@
+// spec: a forwarding constructor template (`template<typename T> implicit W(T&&)`) beside the implicit copy and move constructors takes, in every initialization (a direct one, a copy-initialization, an argument), at compile time as at run time, a non-const lvalue of its class (as W(W&), bound better than by the copy's const W&) and a const xvalue (as W(const W&&), bound better than by the copy's const W&, [over.ics.rank] 3.2.3, and no move constructor takes a const rvalue); a const lvalue and an xvalue tie with the implicit constructors, which win as no template ([over.match.best] 2.4). Beside a user-declared copy constructor, which leaves the class no move constructor ([class.copy.ctor] 8), it takes an xvalue too (V(V&&) over V(const V&)). It takes any object of a class derived from W, which the copy and move constructors take only by a derived-to-base conversion, of Conversion rank ([over.ics.ref] 1), in every initialization, a returned local, an aggregate's member, an array's element and a loop variable too; a class without such a constructor is sliced; clang and g++ print the same
+// found by the OpenTTD thread (2026-12-02) beside classes/forwarding_constructor_template_takes_a_non_const_lvalue_of_its_class_in_every_initialization (an argument of a derived class was sliced, and a const xvalue copied, at run time too; an xvalue of V copied at compile time)
+struct W
+{
+  W() {}
+  template<typename T>
+  implicit W(T&&) : marker(2) {}
+
+  i32 marker = 1;
+};
+
+struct V
+{
+  V() {}
+  V(const V& other) : marker(other.marker) {}
+  template<typename T>
+  implicit V(T&&) : marker(2) {}
+
+  i32 marker = 1;
+};
+
+struct D : W
+{
+};
+
+struct Plain
+{
+  i32 marker = 1;
+};
+
+struct PlainDerived : Plain
+{
+};
+
+struct Holder
+{
+  W w;
+};
+
+struct Digits
+{
+  Digits& operator<<(i32 digit)
+  {
+    this.value = this.value * 10 + digit;
+    return this;
+  }
+
+  i64 value = 0;
+};
+
+template<typename C>
+i32 take(C c) { return c.marker; }
+
+W returnDerived()
+{
+  D d;
+  return d;
+}
+
+W returnDerivedReference(D& d) { return d; }
+i32 takePlain(Plain p) { return p.marker; }
+
+// an lvalue, a const lvalue, an xvalue and a const xvalue, each direct-initializing, copy-initializing and given by value
+template<typename C>
+i64 categories()
+{
+  C a;
+  const C c;
+  C x1, x2, x3;
+  const C cx1, cx2, cx3;
+  C directLvalue(a);
+  C copyLvalue = a;
+  C directConst(c);
+  C copyConst = c;
+  C directXvalue(std::move(x1));
+  C copyXvalue = std::move(x2);
+  C directConstXvalue(std::move(cx1));
+  C copyConstXvalue = std::move(cx2);
+  Digits out;
+  out << directLvalue.marker << copyLvalue.marker << take<C>(a) << directConst.marker << copyConst.marker << take<C>(c);
+  out << directXvalue.marker << copyXvalue.marker << take<C>(std::move(x3)) << directConstXvalue.marker << copyConstXvalue.marker;
+  out << take<C>(std::move(cx3));
+  return out.value;
+}
+
+i64 derivedCategories()
+{
+  D a;
+  const D c;
+  D x1, x2, x3;
+  W directLvalue(a);
+  W copyLvalue = a;
+  W directConst(c);
+  W copyConst = c;
+  W directXvalue(std::move(x1));
+  W copyXvalue = std::move(x2);
+  Digits out;
+  out << directLvalue.marker << copyLvalue.marker << take<W>(a) << directConst.marker << copyConst.marker << take<W>(c);
+  out << directXvalue.marker << copyXvalue.marker << take<W>(std::move(x3));
+  return out.value;
+}
+
+i64 derivedContexts()
+{
+  D d;
+  D elements[2];
+  std::Vector<D> vector(2);
+  Holder holder{d};
+  W array[1] = {d};
+  Digits out;
+  out << returnDerived().marker << returnDerivedReference(d).marker << holder.w.marker << array[0].marker;
+  for (W w : elements)
+    out << w.marker;
+  for (W w : vector)
+    out << w.marker;
+  PlainDerived plain;
+  out << takePlain(plain);
+  return out.value;
+}
+
+constexpr i64 FORWARDING = categories<W>();
+constexpr i64 BESIDE_A_COPY_CONSTRUCTOR = categories<V>();
+constexpr i64 DERIVED_CATEGORIES = derivedCategories();
+constexpr i64 DERIVED_CONTEXTS = derivedContexts();
+
+i32 main()
+{
+  std::println(categories<W>(), " ", FORWARDING);
+  std::println(categories<V>(), " ", BESIDE_A_COPY_CONSTRUCTOR);
+  std::println(derivedCategories(), " ", DERIVED_CATEGORIES);
+  std::println(derivedContexts(), " ", DERIVED_CONTEXTS);
+  return 0;
+}

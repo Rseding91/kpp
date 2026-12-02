@@ -1987,10 +1987,11 @@ auto codegen::Emitter::argumentText(const Ty* pt, Expr* arg, Node* at) -> std::s
         constructInto(copy, pt, Span<Expr*>{&one, 1}, at, false, true); // (an argument copy-initializes its parameter)
       return parameter(copy);
     }
-    if (templateTakesLvalue(pt, arg, at, true))
+    if (templateTakesObject(pt, arg, at, true))
     {
-      // A non-const lvalue of the class that a constructor template takes better than the copy constructor: that template
-      // makes the parameter (`take(a)` with a forwarding `template<typename T> implicit W(T&&)`), as `W c(a)` runs it.
+      // An object of the class or of a derived class that a constructor template takes better than the copy or move
+      // constructor (`take(a)` with a forwarding `template<typename T> implicit W(T&&)`, of a non-const a or of any object of
+      // a class derived from W): that template makes the parameter, as `W c(a)` runs it (templateTakesObject).
       std::string copy = newObjectSlot(pt, at);
       Expr* one = arg;
       constructInto(copy, pt, Span<Expr*>{&one, 1}, at, false, true);

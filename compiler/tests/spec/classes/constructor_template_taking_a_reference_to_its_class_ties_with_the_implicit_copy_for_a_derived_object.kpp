@@ -1,0 +1,154 @@
+// spec: a constructor template whose parameter, as an object of a class derived from the class deduces it, is a reference to the class itself (`template<typename K, i32 OtherBits> implicit Fixed(const Fixed<K, OtherBits>&)`, a conversion from another specialization, given a class derived from Fixed<i32, 8>) binds the object by the derived-to-base conversion the implicit copy constructor's const Fixed& and move constructor's Fixed&& bind it by ([over.ics.ref] 1): a const lvalue reference ties with the copy's, and with an rvalue the move's binds better ([over.ics.rank] 3.2.3), so the implicit constructor, no template, takes the object ([over.match.best] 2.4) and slices it, in a direct-initialization, a copy-initialization, an argument and a loop, at compile time as at run time, as a declared copy constructor does; a reference that is not const binds a non-const lvalue better than the copy's const reference (3.2.6), a const rvalue reference a const xvalue better than it (and a non-const one worse than the move's Fixed&&), and a reference to a base of the class binds worse than the copy's (4.4.4); an object of another specialization is the template's; clang and g++ print the same
+// found by the OpenTTD thread (2026-12-02) in the game's IR: `return UtilityConstants::instance().defaultItemWeight;` (a Const<Weight>, derived from FixedPointNumberTemplate<u64, 16>) ran `template <class K, u32 OtherPrecisionBits> FixedPointNumberTemplate(const FixedPointNumberTemplate<K, OtherPrecisionBits>&)` where C++ copies, in ItemPrototype::calculateWeight and two descriptions (the same value there: a shift by 0)
+template<typename T, i32 Bits>
+struct Fixed
+{
+  Fixed() {}
+  template<typename K, i32 OtherBits>
+  implicit Fixed(const Fixed<K, OtherBits>&) : marker(2) {}
+
+  i32 marker = 1;
+};
+
+template<typename T, i32 Bits>
+struct Mutable
+{
+  Mutable() {}
+  template<typename K, i32 OtherBits>
+  implicit Mutable(Mutable<K, OtherBits>&) : marker(2) {}
+
+  i32 marker = 1;
+};
+
+template<typename T, i32 Bits>
+struct WithCopy
+{
+  WithCopy() {}
+  WithCopy(const WithCopy&) : marker(1) {}
+  template<typename K, i32 OtherBits>
+  implicit WithCopy(const WithCopy<K, OtherBits>&) : marker(2) {}
+
+  i32 marker = 1;
+};
+
+template<typename T>
+struct RvalueOnly
+{
+  RvalueOnly() {}
+  template<typename K>
+  implicit RvalueOnly(const RvalueOnly<K>&&) : marker(2) {}
+
+  i32 marker = 1;
+};
+
+template<typename T>
+struct Base
+{
+  i32 marker = 1;
+};
+
+template<typename T>
+struct FromBase : Base<T>
+{
+  FromBase() {}
+  template<typename K>
+  implicit FromBase(const Base<K>&) { this.marker = 2; }
+};
+
+struct DerivedFixed : Fixed<i32, 8>
+{
+};
+
+struct DerivedMutable : Mutable<i32, 8>
+{
+};
+
+struct DerivedWithCopy : WithCopy<i32, 8>
+{
+};
+
+struct DerivedRvalueOnly : RvalueOnly<i32>
+{
+};
+
+struct DerivedFromBase : FromBase<i32>
+{
+};
+
+struct Digits
+{
+  Digits& operator<<(i32 digit)
+  {
+    this.value = this.value * 10 + digit;
+    return this;
+  }
+
+  i64 value = 0;
+};
+
+template<typename C>
+i32 take(C c) { return c.marker; }
+
+// a derived lvalue, const lvalue, xvalue and const xvalue, each direct-initializing, copy-initializing and given by value,
+// a loop's element, and another specialization built from a derived lvalue
+template<typename C, typename D, typename Other>
+i64 derived()
+{
+  D a;
+  const D c;
+  D x1, x2, x3;
+  const D cx1, cx2, cx3;
+  D elements[1];
+  C directLvalue(a);
+  C copyLvalue = a;
+  C directConst(c);
+  C copyConst = c;
+  C directXvalue(std::move(x1));
+  C copyXvalue = std::move(x2);
+  C directConstXvalue(std::move(cx1));
+  C copyConstXvalue = std::move(cx2);
+  Other other(a);
+  Digits out;
+  out << directLvalue.marker << copyLvalue.marker << take<C>(a) << directConst.marker << copyConst.marker << take<C>(c);
+  out << directXvalue.marker << copyXvalue.marker << take<C>(std::move(x3)) << directConstXvalue.marker;
+  out << copyConstXvalue.marker << take<C>(std::move(cx3));
+  for (C element : elements)
+    out << element.marker;
+  out << other.marker;
+  return out.value;
+}
+
+// the same without another specialization: a lvalue, a const lvalue, an xvalue and a const xvalue
+template<typename C, typename D>
+i64 categories()
+{
+  D a;
+  const D c;
+  D x1, x2;
+  const D cx1;
+  C directLvalue(a);
+  C copyLvalue = a;
+  C directConst(c);
+  C directXvalue(std::move(x1));
+  C directConstXvalue(std::move(cx1));
+  Digits out;
+  out << directLvalue.marker << copyLvalue.marker << take<C>(a) << directConst.marker << directXvalue.marker;
+  out << take<C>(std::move(x2)) << directConstXvalue.marker;
+  return out.value;
+}
+
+constexpr i64 FIXED = derived<Fixed<i32, 8>, DerivedFixed, Fixed<i32, 4>>();
+constexpr i64 MUTABLE = derived<Mutable<i32, 8>, DerivedMutable, Mutable<i32, 4>>();
+constexpr i64 WITH_COPY = categories<WithCopy<i32, 8>, DerivedWithCopy>();
+constexpr i64 RVALUE_ONLY = categories<RvalueOnly<i32>, DerivedRvalueOnly>();
+constexpr i64 FROM_BASE = categories<FromBase<i32>, DerivedFromBase>();
+
+i32 main()
+{
+  std::println(derived<Fixed<i32, 8>, DerivedFixed, Fixed<i32, 4>>(), " ", FIXED);
+  std::println(derived<Mutable<i32, 8>, DerivedMutable, Mutable<i32, 4>>(), " ", MUTABLE);
+  std::println(categories<WithCopy<i32, 8>, DerivedWithCopy>(), " ", WITH_COPY);
+  std::println(categories<RvalueOnly<i32>, DerivedRvalueOnly>(), " ", RVALUE_ONLY);
+  std::println(categories<FromBase<i32>, DerivedFromBase>(), " ", FROM_BASE);
+  return 0;
+}

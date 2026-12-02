@@ -598,8 +598,8 @@ auto codegen::Emitter::rangeFor(RangeForStmt* f) -> void
     else
       allocas += "  " + slot + " = alloca " + llType(vt, v) + "\n";
     // (`for (Span<i32> shard : vectors)`: by Span's constructor; `for (W w : ws)` by a constructor template that takes the
-    // element, an lvalue, better than the copy constructor, templateTakesLvalue)
-    if (elementMadeInto(elementTy, vt) || elementConstructsInto(elementTy, vt, v) || templateTakesLvalueOf(vt, types.lref(types.stripRef(elementTy)), v, true))
+    // element, an lvalue, better than the copy constructor, templateTakesObject)
+    if (elementMadeInto(elementTy, vt) || elementConstructsInto(elementTy, vt, v) || templateTakesObjectOf(vt, types.lref(types.stripRef(elementTy)), v, true))
       makeFromElement(slot, vt, element, elementTy, v);
     else if (isClass(vt))
       copyConstruct(slot, elementAs(element, elementTy, vt, v), vt, v);

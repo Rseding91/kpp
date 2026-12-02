@@ -4723,25 +4723,49 @@ auto GlobalScope::Impl::constCopyRunsCode(const Ty* t) -> bool
     return it->second;
   std::optional<bool> copy = constructibleFromSelf(t, false, TraitForm::Trivially);
   std::optional<bool> move = constructibleFromSelf(t, true, TraitForm::Trivially);
-  bool runs = (copy && !*copy) || (move && !*move) || constLvalueTemplate(t, false, nullptr); // (a copy of a non-const one)
+  bool runs = (copy && !*copy) || (move && !*move) || constCopyRunsTemplate(t); // (a copy of a non-const one, ...)
   known.emplace(t, runs);
   return runs;
 }
 
-auto GlobalScope::Impl::constLvalueTemplate(const Ty* t, bool implicitOnly, Subst* deduced) -> FunctionDecl*
+auto GlobalScope::Impl::constHasConstructorTemplate(const Ty* t) -> bool
 {
   t = t ? types.unqualified(types.stripRef(t)) : nullptr;
   if (!t || t->kind != TyKind::Class || !t->isKnown() || types.isDependent(t) || mentionsUnknown(t))
-    return nullptr;
+    return false;
+  static thread_local std::unordered_map<const Ty*, bool> known;
+  if (auto it = known.find(t); it != known.end())
+    return it->second;
   ClassDecl* def = classDefinition(t);
-  if (!def || def->isTypedUnion)
-    return nullptr;
   bool templates = false;
-  for (Decl* m : membersRead(def))
-    templates = templates || (m->kind == NodeKind::FunctionDecl && (m->flags & DF_Constructor) && !static_cast<FunctionDecl*>(m)->templateParams.empty());
-  if (!templates)
+  if (def && !def->isTypedUnion)
+    for (Decl* m : membersRead(def))
+      templates = templates || (m->kind == NodeKind::FunctionDecl && (m->flags & DF_Constructor) && !static_cast<FunctionDecl*>(m)->templateParams.empty());
+  known.emplace(t, templates);
+  return templates;
+}
+
+auto GlobalScope::Impl::constCopyRunsTemplate(const Ty* t) -> bool
+{
+  t = t ? types.unqualified(types.stripRef(t)) : nullptr;
+  if (!constHasConstructorTemplate(t))
+    return false;
+  return constTemplateTakes(t, types.lref(t), false, nullptr) || constTemplateTakes(t, types.rref(t), false, nullptr) ||
+         constTemplateTakes(t, types.rref(types.qualified(t, true, false)), false, nullptr);
+}
+
+auto GlobalScope::Impl::constTemplateTakes(const Ty* t, const Ty* given, bool implicitOnly, Subst* deduced) -> FunctionDecl*
+{
+  t = t ? types.unqualified(types.stripRef(t)) : nullptr;
+  if (!constHasConstructorTemplate(t) || !given || !given->isKnown() || types.isDependent(given))
     return nullptr;
-  const Ty* given = types.lref(t);
+  const Ty* object = types.unqualified(types.stripRef(given));
+  bool same = object == t;
+  if (object->kind != TyKind::Class || (same && !given->isReference()) || (!same && !derivesFrom(object, t)))
+    return nullptr; // (a prvalue of t is the object itself; another class converts)
+  ClassDecl* def = classDefinition(t);
+  if (!def)
+    return nullptr;
   bool ambiguous = false;
   FunctionDecl* f = chooseConstructor(t, {given}, nullptr, nullptr, implicitOnly, &ambiguous);
   if (!f || ambiguous || f->templateParams.empty() || (f->flags & DF_Delete) || f->params.empty())
@@ -4752,14 +4776,85 @@ auto GlobalScope::Impl::constLvalueTemplate(const Ty* t, bool implicitOnly, Subs
     return nullptr;
   if (implicitOnly && f->explicitCondition && isExplicit(f, &own))
     return nullptr; // (`explicit(cond)` true for this argument)
+  if (!same)
+  {
+    if (deduced)
+      *deduced = own;
+    return f; // (chooseConstructor weighed it against the implicit copy and move constructors, which take a derived object too)
+  }
+  // A reference to t, which binds the object as the copy or move constructor's does: as good as the implicit one, which
+  // wins as no template ([over.match.best] 2.4), for a const lvalue (a const t&, where the class declares no copy
+  // constructor) and a non-const xvalue the implicit move constructor takes (as well as a t&&, better than a const t&&); a
+  // non-const t& binds better than the copy constructor's const t&, a const t&& a const xvalue better than it, and no move
+  // constructor takes a const rvalue (codegen's implicitCopyOrMoveTakes). Any other parameter takes it worse.
   const Ty* pt = declaredTypeOf(f->params[0], &own, 0);
   if (pt && pt->kind == TyKind::Pack)
     pt = pt->args.size() == 1 ? pt->args[0] : nullptr;
-  if (!pt || pt->kind != TyKind::LRef || !pt->inner || pt->inner->isConst || types.unqualified(pt->inner) != t)
+  if (!pt || !pt->isReference() || !pt->inner || types.unqualified(pt->inner) != t)
+    return nullptr;
+  SpecialMembers special = specialMembersOf(def, t);
+  bool copyCtor = special.copyCtor || special.copyCtorNonConst;
+  bool assignment = special.copyAssign || special.copyAssignNonConst || special.moveAssign;
+  bool implicitTakes = pt->kind == TyKind::RRef ? !types.stripRef(given)->isConst && !copyCtor && !special.moveCtor && !assignment && !special.destructor
+                                                : !copyCtor && pt->inner->isConst;
+  if (implicitTakes)
     return nullptr;
   if (deduced)
     *deduced = own;
   return f;
+}
+
+auto GlobalScope::Impl::constObjectTemplate(const Ty* t, const Ty* object, uint8_t category, const std::optional<ConstPlace>& at, std::optional<bool> copyInit,
+                                            Subst& deduced, bool& refuse) -> FunctionDecl*
+{
+  refuse = false;
+  t = t ? types.unqualified(types.stripRef(t)) : nullptr;
+  object = object ? types.unqualified(types.stripRef(object)) : nullptr;
+  if (!object || !constHasConstructorTemplate(t))
+    return nullptr;
+  auto given = [&](bool constant) -> const Ty* {
+    const Ty* o = types.qualified(object, constant, false);
+    return category == 0 ? o : category == 2 ? types.rref(o) : types.lref(o);
+  };
+  // (a prvalue is the value it is; an object's const is its place's)
+  std::optional<bool> constant = category == 0 ? std::optional<bool>(false) : at ? std::optional<bool>(!at->writable()) : std::nullopt;
+  bool any = false;
+  for (int c = 0; c < 2; ++c)
+    for (int m = 0; m < 2; ++m)
+      if ((!constant || *constant == (c == 1)) && (!copyInit || *copyInit == (m == 1)))
+        any = any || constTemplateTakes(t, given(c == 1), m == 1, nullptr);
+  if (!any)
+    return nullptr;
+  FunctionDecl* f = nullptr;
+  if (constant && copyInit)
+    f = constTemplateTakes(t, given(*constant), *copyInit, &deduced);
+  else if (constant)
+  {
+    Subst unused;
+    FunctionDecl* converting = constTemplateTakes(t, given(*constant), true, &deduced);
+    f = converting && converting == constTemplateTakes(t, given(*constant), false, &unused) ? converting : nullptr;
+  }
+  refuse = !f;
+  return f;
+}
+
+auto GlobalScope::Impl::constFromDerived(const Ty* t, const ConstValue& v, uint8_t category, const std::optional<ConstPlace>& at,
+                                         std::optional<bool> copyInit, int depth, bool& refused) -> std::optional<ConstValue>
+{
+  refused = false;
+  t = t ? types.unqualified(types.stripRef(t)) : nullptr;
+  const Ty* object = v.isObject() && v.type ? types.unqualified(types.stripRef(v.type)) : nullptr;
+  if (!t || !object || object == t || !constHasConstructorTemplate(t))
+    return std::nullopt;
+  Subst own;
+  FunctionDecl* f = constObjectTemplate(t, object, category, at, copyInit, own, refused);
+  if (!f)
+    return std::nullopt;
+  std::vector<std::optional<ConstPlace>> where{at};
+  std::vector<uint8_t> categories{category};
+  std::optional<ConstValue> made = constRunConstructor(f, t, {v}, depth + 1, &own, nullptr, &where, nullptr, &categories);
+  refused = !made;
+  return made;
 }
 
 auto GlobalScope::Impl::constIntrinsicCall(CallExpr* c) -> CallIntrinsic
@@ -4839,19 +4934,24 @@ auto GlobalScope::Impl::constCopyConstruct(const Ty* t, const ConstValue& v, con
   ClassDecl* def = classDefinition(t);
   if (!layout || !def || depth > maxNestedLevels)
     return std::nullopt;
-  // A non-const lvalue (a place that is written through) that a constructor template takes better than the copy constructor:
-  // that template, as codegen runs it (templateTakesLvalue; until 2026-12-02 the copy, where run time ran the template). A
-  // place not known, or a template that only a direct-initialization takes (one not marked implicit), which this copy may
-  // be or not: no constant.
-  if (!moving && constLvalueTemplate(t, false, nullptr) && (!at || at->writable()))
+  // An object that a constructor template takes better than the copy or move constructor (a non-const lvalue, a place that
+  // is written through; an xvalue of a class without a move constructor; a const xvalue): that template, as codegen runs it
+  // (templateTakesObject; until 2026-12-02 the copy or move, where run time ran the template). Where the choice depends on
+  // what is not known here (a place not known; a template not marked implicit, which a direct-initialization takes and a
+  // copy-initialization does not): no constant.
+  if (constCopyRunsTemplate(t))
   {
     Subst own;
-    FunctionDecl* f = at ? constLvalueTemplate(t, true, &own) : nullptr;
-    if (!f)
+    bool refuse = false;
+    FunctionDecl* f = constObjectTemplate(t, t, moving ? 2 : 1, at, std::nullopt, own, refuse);
+    if (refuse)
       return std::nullopt;
-    std::vector<std::optional<ConstPlace>> places{at};
-    std::vector<uint8_t> categories{1};
-    return constRunConstructor(f, t, {v}, depth + 1, &own, nullptr, &places, target, &categories);
+    if (f)
+    {
+      std::vector<std::optional<ConstPlace>> places{at};
+      std::vector<uint8_t> categories{uint8_t(moving ? 2 : 1)};
+      return constRunConstructor(f, t, {v}, depth + 1, &own, nullptr, &places, target, &categories);
+    }
   }
   SpecialMembers special = specialMembersOf(def, t);
   FunctionDecl* ctor = moving && special.moveCtor ? special.moveCtor : special.copyCtor ? special.copyCtor : special.copyCtorNonConst;
@@ -5718,21 +5818,24 @@ auto GlobalScope::Impl::constConstruct(const Ty* t, const std::vector<ConstValue
   const ConstClassLayout* layout = constLayoutOf(t, depth);
   if (!layout || depth > 512)
     return std::nullopt;
-  // A copy (the interpreter's values are copied by value), unless a constructor template takes the argument, a non-const
-  // lvalue, better than the copy constructor (constLvalueTemplate): `W c(a)` with a forwarding `template<typename T>
+  // A copy (the interpreter's values are copied by value), unless a constructor template takes the argument better than the
+  // copy or move constructor (constTemplateTakes): `W c(a)` of a non-const a with a forwarding `template<typename T>
   // W(T&&)` runs it, as below (until 2026-12-02 a copy at compile time, the template at run time).
-  auto lvalueTemplate = [&]
+  auto takenByTemplate = [&]
   {
-    if (!constLvalueTemplate(t, implicitOnly, nullptr))
+    if (!constCopyRunsTemplate(t))
       return false;
+    const Ty* given = nullptr;
     if (written && written->size() == 1 && (*written)[0] && (*written)[0]->ty && (*written)[0]->ty->isKnown())
+      given = argumentType((*written)[0], (*written)[0]->ty, types);
+    else if (categories && categories->size() == 1 && (*categories)[0] != 0 && places && places->size() == 1 && (*places)[0])
     {
-      const Ty* given = argumentType((*written)[0], (*written)[0]->ty, types);
-      return given && given->kind == TyKind::LRef && given->inner && !given->inner->isConst;
+      const Ty* object = types.qualified(t, !(*places)[0]->writable(), false);
+      given = (*categories)[0] == 2 ? types.rref(object) : types.lref(object);
     }
-    return categories && categories->size() == 1 && (*categories)[0] == 1 && places && places->size() == 1 && (*places)[0] && (*places)[0]->writable();
+    return given && constTemplateTakes(t, given, implicitOnly, nullptr);
   };
-  if (args.size() == 1 && args[0].isObject() && args[0].type && types.unqualified(types.stripRef(args[0].type)) == t && !lvalueTemplate())
+  if (args.size() == 1 && args[0].isObject() && args[0].type && types.unqualified(types.stripRef(args[0].type)) == t && !takenByTemplate())
     return args[0];
   // `B b = d;`, `B(makeD())`, `Out{d, 5}` with d of a class derived from B, which declares no
   // constructor: B's implicit copy constructor given d's base part, a copy of it (slicing), not
@@ -10438,6 +10541,16 @@ auto GlobalScope::Impl::constBindParameter(ParamDecl* p, const Ty* type, size_t 
       v = fromArray();
     if (given && !v)
       v = decayed();
+    // `take(d)` of a W parameter given an object of a class derived from W: the constructor template that takes the object
+    // itself (a forwarding one) over the copy or move constructor, which take it only converted to W, as codegen runs it
+    // (templateTakesObject; until 2026-12-02 a slice of it, at compile time and at run time).
+    if (given && !v && type && !type->isReference() && categories && i < categories->size())
+    {
+      bool refused = false;
+      v = constFromDerived(type, args[i], (*categories)[i], places && i < places->size() ? (*places)[i] : std::nullopt, true, depth + 1, refused);
+      if (refused)
+        return false;
+    }
     if (given && !v)
       v = constConvertTo(args[i], type, depth + 1);
     else if (!given)
@@ -10826,9 +10939,14 @@ auto GlobalScope::Impl::constRangeForIterators(RangeForStmt* r, const TypeContex
       if (!value || value->isUnset())
         return ConstFlow::Failed;
       const Ty* own = declared && !containsAuto(declared) ? declared : value->type;
+      std::optional<ConstValue> made;
+      bool refused = false;
       if (own && !own->isReference() && value->isObject() && value->type && types.unqualified(types.stripRef(value->type)) == types.unqualified(own) &&
           constCopyRunsCode(own))
         value = constCopyConstruct(own, *value, element, false, depth + 1);
+      else if (declared && !containsAuto(declared) && !declared->isReference() &&
+               ((made = constFromDerived(declared, *value, element ? 1 : 0, element, true, depth + 1, refused)) || refused))
+        value = made; // (an element of a class derived from the variable's, which a constructor template takes)
       else if (declared && !containsAuto(declared))
         value = constConvertTo(value, declared, depth + 1);
       if (!value)
@@ -11139,7 +11257,7 @@ auto GlobalScope::Impl::constRangeFor(RangeForStmt* r, const TypeContext& ctx, s
   {
     // The begin() that is not const where the elements are written (`for (auto& v : table)`) or copied from a range that
     // is not const, as C++'s `auto&& range` calls it: an element, a non-const lvalue, may be taken by a constructor template
-    // better than by the copy constructor (constLvalueTemplate: `for (W w : ws)` with a forwarding `template<typename T>
+    // better than by the copy constructor (constTemplateTakes: `for (W w : ws)` with a forwarding `template<typename T>
     // W(T&&)`; until 2026-12-02 `begin() const`, whose elements are const, copied them).
     bool write = declared && (declared->isReference() ? declared->inner && !declared->inner->isConst : range->writable());
     std::optional<ConstValue> b = constRangeEnd(*held, symBegin, depth + 1, &*range, write);
@@ -11207,10 +11325,15 @@ auto GlobalScope::Impl::constRangeFor(RangeForStmt* r, const TypeContext& ctx, s
       if (!element || element->isUnset())
         return ConstFlow::Failed;
       const Ty* own = declared && !containsAuto(declared) ? declared : element->type;
-      std::optional<ConstValue> value;
+      std::optional<ConstValue> value, made;
+      bool refused = false;
+      std::optional<ConstPlace> where = places || first ? std::optional<ConstPlace>(at) : std::nullopt;
       if (own && !own->isReference() && element->isObject() && element->type &&
           types.unqualified(types.stripRef(element->type)) == types.unqualified(own) && constCopyRunsCode(own))
-        value = constCopyConstruct(own, *element, places || first ? std::optional<ConstPlace>(at) : std::nullopt, false, depth + 1); // `for (String s : names)`: copied
+        value = constCopyConstruct(own, *element, where, false, depth + 1); // `for (String s : names)`: copied
+      else if (declared && !containsAuto(declared) && !declared->isReference() &&
+               ((made = constFromDerived(declared, *element, 1, where, true, depth + 1, refused)) || refused))
+        value = made; // (an element of a class derived from the variable's, which a constructor template takes)
       else
         value = declared && !containsAuto(declared) ? constConvertTo(element, declared, depth + 1) : element;
       if (!value)
