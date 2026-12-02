@@ -352,6 +352,13 @@ void GlobalScope::finishIndex()
     f->flags = g->flags & DF_Explicit;
     f->name = g->name;
     f->params = g->params;
+    // Its parameters belong to it, as a function's do (the parser's finishFunction): their types name its template
+    // parameters, also where the target names a parameter (`TRangeView(T&& Arg) -> TRangeView<decltype(Arg.begin()),
+    // ...>`), which is typed anew under the deduced arguments. Until 2026-12-02 they were the namespace's, so such a
+    // parameter's T&& was no type there and the guide gave no class: "a local of unknown type" (VerseCompiler's
+    // IRGenerator, `uLang::Invoke(F, TRangeView(Elements), ...)` "a call that did not resolve").
+    for (Decl* p : f->params)
+      p->parent = f.get();
     f->trailingReturn = g->target;
     f->requiresClause = g->requiresClause; // `template<class U> requires Small<U> G(U) -> G<char>;`
     impl->guidesOf[cls].push_back(f.get());

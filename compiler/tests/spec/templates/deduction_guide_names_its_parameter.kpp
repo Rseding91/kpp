@@ -1,0 +1,64 @@
+// spec: a deduction guide's class may name the guide's parameters (`RangeView(T&& range) -> RangeView<decltype(range.begin()), decltype(range.end())>`), typed under the arguments deduced as a function's trailing return type is: in a variable, in a call's argument passed on to a generic lambda, and as `decltype(range)` itself (`6`, `66`, `3`, as clang and g++ print)
+// unreal: uLang's TRangeView (RangeView.h), `template <typename T> TRangeView(T&& Arg) -> TRangeView<decltype(Arg.begin()), decltype(Arg.end())>;`, in VerseCompiler's IRGenerator `uLang::Invoke(F, TRangeView(Elements), TRangeView(TupleType->GetElements()))`: until 2026-12-02 the guide's parameters were no function's and its class had no type there, "a call that did not resolve"
+template <typename First, typename Last>
+struct RangeView
+{
+  template <typename Range>
+  RangeView(Range&& range) : RangeView(range.begin(), range.end()) {}
+
+  RangeView(First first, Last last) : first(first), last(last) {}
+
+  First begin() const { return this.first; }
+  Last end() const { return this.last; }
+
+  First first;
+  Last last;
+};
+
+template <typename T>
+RangeView(T&& range) -> RangeView<decltype(range.begin()), decltype(range.end())>;
+
+template <typename Element>
+struct Counted
+{
+  template <typename Range>
+  Counted(Range&& range) : count(range.size()) {}
+
+  usize count = 0;
+  Element* none = nullptr;
+};
+
+template <typename T>
+Counted(T&& range) -> Counted<std::RemoveCvRef<decltype(range)>>;
+
+template <typename Function, typename... Args>
+auto invoke(Function&& function, Args&&... args) -> decltype(std::forward<Function>(function)(std::forward<Args>(args)...))
+{
+  return std::forward<Function>(function)(std::forward<Args>(args)...);
+}
+
+template <typename Function>
+i32 withElements(const std::Vector<i32>& values, Function f) { return invoke(f, RangeView(values), RangeView(values)); }
+
+i32 main()
+{
+  std::Vector<i32> values = {1, 2, 3};
+  auto view = RangeView(values);
+  i32 sum = 0;
+  for (i32 v : view)
+    sum += v;
+  i32 total = withElements(values, [](auto&& elements, auto&& others) -> i32
+  {
+    i32 result = 0;
+    for (i32 v : elements)
+      result += v;
+    for (i32 v : others)
+      result += v * 10;
+    return result;
+  });
+  Counted counted(values);
+  std::println(sum);
+  std::println(total);
+  std::println(counted.count);
+  return 0;
+}
