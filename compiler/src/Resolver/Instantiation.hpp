@@ -280,8 +280,11 @@
   // &Record::field}`, `Overload{f, g}`.
   const Ty* deduceAggregateArgs(const Ty* primary, const std::vector<const Ty*>& argTypes);
 
-  // The canonical type a resolved name denotes when used as a type.
-  const Ty* typeOfTypeDecl(Decl* d, const Lookup& l, const NamePart& lastPart, const TypeContext& ctx, int depth);
+  // The canonical type a resolved name denotes when used as a type. writtenIn: the context of the code that names it, where
+  // ctx is not, which lastPart's written arguments are converted in (a qualified name's member, converted under the
+  // qualifier's arguments: `Box<i32>::With<T>` in Box<i8>'s member is With<i8> of Box<i32>).
+  const Ty* typeOfTypeDecl(Decl* d, const Lookup& l, const NamePart& lastPart, const TypeContext& ctx, int depth,
+                           const TypeContext* writtenIn = nullptr);
 
   // AST type -> canonical type.
   const Ty* convertType(Type* t, const TypeContext& ctx, int depth);
@@ -389,8 +392,10 @@
   // The parameter packs that s binds to packs and the pattern n names (by name, in its names and
   // template arguments, in types and expressions written in it), each once.
   // locals: where n is written, whose function parameter packs it may name (`decltype(*ps)...` of `Ps*... ps`): the
-  // template packs their types are.
-  void packsNamedIn(Node* n, const Subst& s, std::vector<Decl*>& out, int depth = 0, const LocalStack* locals = nullptr);
+  // template packs their types are. scope (and locals): where n is written, which of two parameters of a name s binds it
+  // names (an alias's own and those of the code naming it); without it, both.
+  void packsNamedIn(Node* n, const Subst& s, std::vector<Decl*>& out, int depth = 0, const LocalStack* locals = nullptr,
+                    Scope* scope = nullptr);
 
   // Whether a written type names something its generic conversion cannot keep for the
   // substitution to fill in later: a decltype, a built-in type trait (`RemoveReference<T>`), a

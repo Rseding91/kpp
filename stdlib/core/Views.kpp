@@ -9,8 +9,21 @@ struct ViewBase
 {
 };
 
+// Whether a view holds a range by value: another view, or a Span or a StringView, which refer to elements they do not own
+// as views do (C++'s std::views::all of a span or a string_view is a copy of it). Any other range is a container, held by
+// pointer: a view of a Span returned by a call (`orders() | filterView(f)`, `transformView(holder.items(), f)`) held a
+// pointer to that Span until 2026-12-02, which was gone when the view was read.
+template<typename Range>
+constexpr bool isViewedByValue = isBaseOf<ViewBase, Range> || isInstanceOf<Range, Span> || isSame<Range, StringView>;
+
+// Whether a range given as Range&& may be viewed: a container that is no temporary, or a range viewed by value. A view of
+// a temporary container would point at it after the statement (C++20 moves it into the view, an owning_view, which the
+// library does not have): an error.
+template<typename Range>
+constexpr bool isViewable = isLvalueReference<Range> || isViewedByValue<RemoveCvRef<Range>>;
+
 // The range a view is made from: a container by pointer (it must outlive the view), a view by value.
-template<typename Range, bool isView = isBaseOf<ViewBase, Range>>
+template<typename Range, bool isView = isViewedByValue<Range>>
 struct ViewedRange
 {
   Range* range = nullptr;
@@ -146,7 +159,9 @@ template<typename It, typename F>
 class TransformIterator
 {
 public:
-  using value_type = typename IteratorTraits<It>::value_type;
+  // What f gives, without its reference and const (C++'s transform_view: remove_cvref_t of invoke_result_t), which
+  // was the viewed range's element type until 2026-12-02.
+  using value_type = RemoveCvRef<InvokeResult<const F&, decltype(*declval<It>())>>;
   using difference_type = i64;
   using pointer = void;
   using reference = void;
@@ -219,7 +234,12 @@ private:
 };
 
 template<typename Range, typename F>
-TransformView<Range, F> transformView(const Range& range, F f) { return TransformView<Range, F>(range, f); }
+TransformView<RemoveCvRef<Range>, F> transformView(Range&& range, F f)
+{
+  static_assert(isViewable<Range>,
+                "transformView of a temporary container would refer to it after the statement: keep it in a variable");
+  return TransformView<RemoveCvRef<Range>, F>(range, f);
+}
 
 // `range | transformView(f)`: the adaptor that applies to the range on its left.
 template<typename F>
@@ -230,8 +250,14 @@ struct TransformAdaptor
 
 template<typename F>
 TransformAdaptor<F> transformView(F f) { return TransformAdaptor<F>{f}; }
+
 template<typename Range, typename F>
-TransformView<Range, F> operator|(const Range& range, const TransformAdaptor<F>& adaptor) { return TransformView<Range, F>(range, adaptor.f); }
+TransformView<RemoveCvRef<Range>, F> operator|(Range&& range, const TransformAdaptor<F>& adaptor)
+{
+  static_assert(isViewable<Range>,
+                "a temporary container | transformView(f) would refer to it after the statement: keep it in a variable");
+  return TransformView<RemoveCvRef<Range>, F>(range, adaptor.f);
+}
 
 // --- reverseView ---
 
@@ -290,4 +316,9 @@ private:
 };
 
 template<typename Range>
-ReverseView<Range> reverseView(const Range& range) { return ReverseView<Range>(range); }
+ReverseView<RemoveCvRef<Range>> reverseView(Range&& range)
+{
+  static_assert(isViewable<Range>,
+                "reverseView of a temporary container would refer to it after the statement: keep it in a variable");
+  return ReverseView<RemoveCvRef<Range>>(range);
+}

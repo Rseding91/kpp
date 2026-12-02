@@ -38,6 +38,10 @@ float tan(float x) { return (float)tan((double)x); }
 float log2(float x) { return (float)log2((double)x); }
 float log10(float x) { return (float)log10((double)x); }
 float hypot(float x, float y) { return (float)hypot((double)x, (double)y); }
+// A float's integral part, which a float pointer takes, and its fractional part: C's modff, as <cmath>'s std::modf(float, float*)
+// (a float's parts are floats exactly, so they are the double modf's).
+extern "C" float modff(float x, float* intpart);
+float modf(float x, float* intpart) { return modff(x, intpart); }
 
 // C99's math functions that <cmath> declares, each the C library's own, double and float (the float
 // one its `f` function, as std's float overloads are), and an integer argument taken as a double.

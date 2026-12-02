@@ -74,7 +74,7 @@ namespace
           type(static_cast<MemberPointerType*>(t)->classType);
           type(static_cast<MemberPointerType*>(t)->pointee);
           break;
-        case NodeKind::PackType: type(static_cast<PackType*>(t)->pattern); break;
+        case NodeKind::PackType: node(static_cast<PackType*>(t)->pattern); break; // (a type, or an expression: `(I * 2)...`)
         default: break;
       }
     }

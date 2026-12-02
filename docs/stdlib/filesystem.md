@@ -216,10 +216,10 @@ file_exists 17, cross_device_link 18, no_such_device 19, not_a_directory 20, is_
 invalid_argument 22, too_many_files_open 24, file_too_large 27, no_space_on_device 28,
 read_only_file_system 30, result_out_of_range 34, resource_deadlock_would_occur 36, filename_too_long 38,
 function_not_supported 40, directory_not_empty 41, not_supported 129,
-operation_not_supported 130, timed_out 138: the UCRT's; glibc's and FreeBSD's for the nine that differ there,
-resource_unavailable_try_again, resource_deadlock_would_occur, filename_too_long,
-function_not_supported, directory_not_empty, not_supported, operation_not_supported and timed_out,
-stdlib/platform). `make_error_code(e)`: the ErrorCode of e in the
+operation_not_supported 130, value_too_large 132, timed_out 138: the UCRT's; glibc's, FreeBSD's and macOS's for the
+ten that differ there, resource_unavailable_try_again, illegal_byte_sequence, resource_deadlock_would_occur,
+filename_too_long, function_not_supported, directory_not_empty, not_supported, operation_not_supported,
+value_too_large and timed_out, stdlib/platform). `make_error_code(e)`: the ErrorCode of e in the
 generic category. `ec == e` (and `!=`) for an ErrorCode and an Errc: a generic code equals the
 condition of its value; a system code equals, elsewhere than Windows, the condition of its value,
 and on Windows the condition its Windows error means, as MSVC's std::system_category has it: file,

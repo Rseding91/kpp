@@ -155,3 +155,57 @@ constexpr FromCharsResult fromChars(const char* first, const char* last, T& valu
   value = negative && number != 0 ? T(-i64(number - 1) - 1) : T(number);
   return FromCharsResult{at, Errc()};
 }
+
+// What toChars gives (std::to_chars_result): the end of what was written, and Errc() or the error.
+struct ToCharsResult
+{
+  char* ptr = nullptr;
+  Errc ec = Errc();
+
+  // (written: a struct with a pointer member has none of its own; C++20 gives to_chars_result a defaulted one)
+  bool operator==(const ToCharsResult& other) const = default;
+};
+
+// An integer written into [first, last) (std::to_chars of an integer type): a '-' when it is negative, then its digits
+// in base, 2 to 36 (after 9 the lower-case letters), without leading zeros (zero is "0"); no terminating zero is
+// written. The result's ptr is one past the last character written and ec Errc(); when they do not fit, ptr is last,
+// ec Errc::value_too_large and nothing is written.
+template<typename T> requires (isIntegral<T> && !isSame<T, bool>)
+constexpr ToCharsResult toChars(char* first, char* last, T value, i32 base = 10)
+{
+  assert(base >= 2 && base <= 36, "toChars of base ", base);
+  bool negative = false;
+  u64 magnitude = 0;
+  if constexpr (isSigned<T>)
+  {
+    negative = value < 0;
+    // (the minimum's magnitude too, which i64 cannot negate)
+    magnitude = negative ? u64(-(i64(value) + 1)) + 1 : u64(value);
+  }
+  else
+    magnitude = u64(value);
+  char digits[64]; // (u64's 64 in base 2, the most)
+  i32 count = 0;
+  do
+  {
+    i32 digit = i32(magnitude % u64(base));
+    digits[count] = char(digit < 10 ? i32('0') + digit : i32('a') + digit - 10);
+    ++count;
+    magnitude /= u64(base);
+  } while (magnitude != 0);
+  if (last - first < i64(count) + (negative ? 1 : 0))
+    return ToCharsResult{last, Errc::value_too_large};
+  char* at = first;
+  if (negative)
+  {
+    *at = '-';
+    ++at;
+  }
+  while (count > 0)
+  {
+    --count;
+    *at = digits[count];
+    ++at;
+  }
+  return ToCharsResult{at, Errc()};
+}

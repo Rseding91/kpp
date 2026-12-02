@@ -1,0 +1,25 @@
+// spec: a transformView's iterators have the function's result as their value_type, without its reference and const, as C++'s transform_view has (remove_cvref_t of invoke_result_t): an algorithm that keeps an element by value (uniqueCopy's previous one) keeps f's result, a double where the range holds integers; clang++ and g++ print the same with std::views::transform
+// found 2026-12-02 beside library/view_of_a_span_holds_a_copy_of_it: value_type was the viewed range's element type, so uniqueCopy of the halves of 2, 3, 4, 5 held each half as an i32 and printed `1 1 2 2`, silently
+f64 half(i32 x) { return x / 2.0; }
+
+struct Territory
+{
+  i32 id = 0;
+};
+
+i32 main()
+{
+  std::Vector<i32> numbers = {2, 3, 4, 5};
+  auto halves = std::transformView(numbers, &half);
+  std::Vector<f64> unique;
+  std::uniqueCopy(halves.begin(), halves.end(), std::backInserter(unique));
+  for (f64 x : unique)
+    std::print(x, " ");
+  std::println();
+  std::Vector<Territory> territories = {Territory{1}, Territory{2}};
+  auto all = std::transformView(territories, [](const Territory& t) -> const Territory& { return t; });
+  using Half = std::IteratorTraits<decltype(halves.begin())>::value_type;
+  using Element = std::IteratorTraits<decltype(all.begin())>::value_type;
+  std::println(std::isSame<Half, f64>, " ", std::isSame<Element, Territory>);
+  return 0;
+}

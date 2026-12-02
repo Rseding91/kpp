@@ -167,12 +167,18 @@ IndexSequence (std::index_sequence, tuple.md) is a class of its own, of i32 cons
 an integer_sequence of size_t: a function template that takes an `IntegerSequence<T, I...>` deduces nothing from an
 IndexSequence (an error), and `IndexSequence<...>::size()` is an i32 (2026-12-01).
 
-`<charconv>` has fromChars of an integer alone (std::from_chars, string.md; 2026-12-01): from_chars of a floating
-value, to_chars and chars_format are not in the library (a converted call to them is undeclared).
+`<charconv>` has fromChars and toChars of an integer alone (std::from_chars, 2026-12-01, and std::to_chars, 2026-12-02;
+string.md): from_chars and to_chars of a floating value and chars_format are not in the library (a converted call to
+them is an error).
 
 Any (std::any, any.md; 2026-12-01) has no constructor of `in_place_type<T>` and no emplace or makeAny of an
 initializer list: `makeAny<T>(args...)` and `emplace<T>(args...)` make the value in place (a converted
 `std::any(std::in_place_type<T>, ...)` is an error, "'std::in_place_type' is not declared").
+
+No owning_view (C++20's, P2415; views.md, 2026-12-02): a view of a temporary container (`transformView(f())`,
+`f() | transformView(g)`, `reverseView(f())` of a Vector f returns) is an error, where C++ moves the container into
+the view. Until 2026-12-02 the view held a pointer to the temporary, and to a temporary Span or StringView too, which a
+view now holds by value as C++'s does.
 
 Not in the library by decision: `<regex>`. Its one user is cxxopts, whose five fixed patterns are
 hand-written matchers in the conversion's overrides (docs/path-to-factorio.md, "cxxopts"); a
@@ -196,7 +202,8 @@ invalidation, complexity, return values of insert/erase/emplace/try_emplace, com
 with stateful and transparent comparators), FastMap/FastSet
 (as specified, including their weaker invalidation rules), sort and stableSort, lowerBound and
 upperBound, PriorityQueue, nthElement (introselect), the checked accessors (`at()` of every container, String's `substr`
-and `erase` throw OutOfRange), HashMap/HashSet (entries in nodes, std's interface, hasher and key equality parameters) and
+and `erase` throw OutOfRange), HashMap/HashSet (entries in nodes, std's interface, hasher and key equality parameters), HashMultiMap/HashMultiSet (each key's
+entries in a list of nodes, std's interface) and
 FastHashMap/FastHashSet (as specified), Deque/Queue/Stack (blocks; references survive pushes and
 pops at both ends), List, SharedPtr/WeakPtr/EnableSharedFromThis (atomic counts, deletion as the
 created type, shared_from_this throwing BadWeakPtr, atomic access), UniquePtr (conversions from UniquePtr<Derived>), UniqueArray (one pointer, its arrays laid out as

@@ -1,0 +1,100 @@
+// HashMultiMap and HashMultiSet (std::unordered_multimap, std::unordered_multiset). The order of a key's
+// entries is kpp's insertion order where C++ leaves it unspecified, so every list printed is sorted.
+
+template <typename M>
+void showKey(const char* what, const M& m, int key)
+{
+  Vector<int> values;
+  auto range = m.equal_range(key);
+  for (auto it = range.first; it != range.second; ++it)
+    values.push_back(it->second);
+  std::sort(values.begin(), values.end());
+  printf("%s %d:", what, key);
+  for (int v : values)
+    printf(" %d", v);
+  printf(" (count %d, contains %d)\n", (int)m.count(key), (int)m.contains(key));
+}
+
+// The entries an iteration visits, and how often it moves from one key to another.
+template <typename M>
+void walk(const char* what, const M& m)
+{
+  int visited = 0;
+  int runs = 0;
+  long long sum = 0;
+  bool first = true;
+  int last = 0;
+  for (const auto& entry : m)
+  {
+    if (first || entry.first != last)
+      ++runs;
+    first = false;
+    last = entry.first;
+    sum += entry.first * 1000 + entry.second;
+    ++visited;
+  }
+  printf("%s: %d entries, %d runs, sum %lld, size %d\n", what, visited, runs, sum, (int)m.size());
+}
+
+int main()
+{
+  HashMultiMap<int, int> m;
+  for (int i = 0; i < 60; ++i)
+    m.emplace(i % 7, i);
+  m.insert(Pair<int, int>(3, 100));
+  walk("m", m);
+  showKey("m", m, 3);
+  showKey("m", m, 6);
+  showKey("m", m, 9);
+
+  // erase(position) of every even value: the next position is returned.
+  int erased = 0;
+  for (auto it = m.begin(); it != m.end();)
+  {
+    if (it->second % 2 == 0)
+    {
+      it = m.erase(it);
+      ++erased;
+    }
+    else
+      ++it;
+  }
+  printf("erased %d\n", erased);
+  walk("odd", m);
+  showKey("odd", m, 3);
+
+  // erase(key), erase of a key's range, a key emptied entry by entry.
+  printf("erase 5: %d, again %d\n", (int)m.erase(5), (int)m.erase(5));
+  auto ones = m.equal_range(1);
+  m.erase(ones.first, ones.second);
+  showKey("after", m, 1);
+  while (m.count(2) > 0)
+    m.erase(m.find(2));
+  showKey("after", m, 2);
+  walk("after", m);
+
+  // Copies, moves, ==, merge, clear.
+  HashMultiMap<int, int> copy = m;
+  printf("copy == m %d\n", (int)(copy == m));
+  copy.emplace(0, 1);
+  printf("copy == m %d\n", (int)(copy == m));
+  HashMultiMap<int, int> moved = std::move(copy);
+  printf("moved %d, source %d\n", (int)moved.size(), (int)copy.size());
+  HashMultiMap<int, int> extra = {{0, 2}, {8, 3}, {0, 4}};
+  moved.merge(extra);
+  printf("merged %d, extra %d\n", (int)moved.size(), (int)extra.size());
+  showKey("moved", moved, 0);
+  walk("moved", moved);
+  moved.clear();
+  walk("cleared", moved);
+
+  HashMultiSet<int> s = {4, 1, 4, 2, 4, 1};
+  s.insert(2);
+  printf("set %d: %d %d %d %d\n", (int)s.size(), (int)s.count(1), (int)s.count(2), (int)s.count(4), (int)s.count(3));
+  printf("erase 4: %d, size %d\n", (int)s.erase(4), (int)s.size());
+  s.erase(s.find(1));
+  printf("set %d: %d %d\n", (int)s.size(), (int)s.count(1), (int)s.count(2));
+  HashMultiSet<int> t = {2, 1, 2};
+  printf("s == t %d\n", (int)(s == t));
+  return 0;
+}

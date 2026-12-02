@@ -196,6 +196,14 @@ builds win less unless machine code is cached per function.
   written on another declaration of the template counts; a nested class template's count is its own
   parameters', not its enclosing template's. `Pair<int>` was codegen's "the layout of Pair<int32>:
   the member b has an unknown type". Spec templates/class_template_named_with_too_few_arguments_is_error.
+  Template arguments for a class or an alias that is no template are an error too (2026-12-02): "Plain
+  is not a template: it takes no template arguments, 1 given". No error said so: the name was a type
+  of its own with the class's members, and a call of its member function named a function nothing
+  defines, which clang refused in the IR (OpenTTD's `std::basic_string_view<char,
+  CaseInsensitiveCharTraits>`, which the converter writes as `std::StringView<char, ...>`: StringView
+  has no character traits). An alias's own name in its type is what is around the alias, as
+  convertType has it (`using Option = Option<T>;`). Spec
+  templates/template_arguments_for_a_class_that_is_no_template_is_error.
 - A class template's default template arguments add up over its declarations in its scope, as in C++
   ([temp.param] 12; 2026-11-10): one written only on a declaration before the definition is taken
   where the class is named and where a partial specialization is matched, in terms of that
@@ -220,6 +228,14 @@ builds win less unless machine code is cached per function.
   partial specializations that both match and neither more specialized than the other are
   ambiguous, a compile error where the type is named (templates/ambiguous_partial_specializations_are_error;
   the first declared was taken).
+- A template argument that reads both as a function type and as a call (`Holder<std::size(values)>`;
+  the parser keeps both, as it cannot tell a function from a type) is the call where a name of the
+  type reading is no type (a function, a variable, an enumerator, a constant parameter), as in C++
+  ([temp.arg] 2 prefers the type only where both readings are valid): the walk checks it as the
+  expression it is, its names resolved and typed (2026-12-02). Until then no walk took it, and
+  `std::size` of a function's local array, which its reference parameter refers to and reads
+  nothing of, made no constant (OpenTTD's `std::array<Height, std::size(curve_maps)>`). Spec
+  templates/template_argument_call_given_a_local_array_is_a_constant.
 - An argument the compiler cannot evaluate (2026-11-30): a class template with specializations named
   with a value argument that is no constant the compiler could evaluate (a C function's result;
   Unreal's `__is_pod` until kpp had std::isPod) names none of its classes, since which one the argument
@@ -3422,7 +3438,11 @@ name lookup" (kovarex, 2026-11-04).
   were guessed from the parentheses' contents (a literal or an expression made a namespace-scope
   variable, empty or a builtin type a local function). kpp's own sources only: the converter's C++
   input keeps the guesses, and the converter writes the game's namespace- and class-scope objects
-  `T x{args}` (`static constexpr CargoStationID EMPTY_CARGO_STATION_ID{CargoStationID(-1)};`). A
+  `T x{args}` (`static constexpr CargoStationID EMPTY_CARGO_STATION_ID{CargoStationID(-1)};`). In
+  that input a lambda first makes an object, as C++ reads it: no parameter starts with `[` but an
+  attribute's `[[` (Unreal's uLangCore, `const CAllocatorInstance GSystemAllocatorInstance([](...)
+  -> void * { ... }, ...)`, until 2026-12-02 a function's parameters, a parse error; cppinput
+  namespace_scope_object_built_from_lambdas). A
   typedef's declarator is a function type wherever it looks like one (`typedef int Local(int, int);`
   in a body). A function's parameter whose type names a variable is an error, so `Box box(four);`
   at namespace scope is "'four' is a variable, not a type", never an object. This replaces kpp v0's
@@ -3673,7 +3693,13 @@ kovarex, 2026-11-07:
   in a static constexpr function a silent wrong constant (FSHAHash::GetStringLen's
   `(sizeof(UEArrayCountHelper(this.Hash)) - 1) * 2` was -2, not 40). Specs
   kpp/required_this_data_member_in_a_static_or_friend_function_is_named_by_its_class,
-  kpp/this_in_a_static_or_friend_function_is_error.
+  kpp/this_in_a_static_or_friend_function_is_error. A name of static and non-static member functions named bare is
+  `this.f` where it is called, which calls either (kpp/bare_member_of_a_mixed_overload_set), and `This::f` where it is
+  a value, not called (an argument, an initializer, `&f`): C++ makes no value of a non-static member function's bare
+  name, so the value is a static one's, the one of the type wanted ([over.over]). Until 2026-12-02 the fix said
+  `this.f` there too, the error "is a member function, not a value: call it" once written (Unreal's uLangCore,
+  `: CAllocatorInstance(Allocate, Reallocate, Deallocate)` beside a member `void * Allocate(uint32_t)`). Spec
+  kpp/bare_member_of_a_mixed_overload_set_as_a_value_is_error.
 - **Nested types and enumerators** stay bare; `This::State` works too.
 - **A bare name is a local, a parameter or a global, never a member** (Q10: "required this is the point of
   this, to make it very clear what is meant by saying just speed"). `void setX(i32 x) { this.x = x; }` is

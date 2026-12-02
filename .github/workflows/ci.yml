@@ -954,7 +954,7 @@ jobs:
           "$kpp" --stop-server
 
       # The language server on Linux (tests/lsp_smoke.py): an error published at its place, none once
-      # the file is fixed, shutdown and exit.
+      # the file is fixed, a namespace's function found by workspace/symbol, shutdown and exit.
       - name: the language server
         run: python3 compiler/tests/lsp_smoke.py
 

@@ -2224,7 +2224,12 @@ auto GlobalScope::Impl::constArguments(Span<Expr*> args, const TypeContext& ctx,
         named = static_cast<ParenExpr*>(named)->inner;
       Decl* d = named && named->kind == NodeKind::NameExpr ? static_cast<NameExpr*>(named)->resolved : nullptr;
       const Ty* declared = d && d->kind == NodeKind::VariableDecl ? static_cast<VariableDecl*>(d)->cachedType.load(std::memory_order_acquire) : nullptr;
-      if (declared && !(d->flags & DF_Typedef) && !declared->isReference() && a->ty && a->ty->isKnown() && !types.isDependent(a->ty))
+      // (a local of a template's instance, whose type its arguments give and no cache holds: `T items[5];` in
+      // `static_assert(std::size(items) == 5)`, until 2026-12-02 "a condition the compiler cannot evaluate yet")
+      if (!declared && d && d->kind == NodeKind::VariableDecl && ctx.subst && !ctx.subst->empty())
+        declared = declaredTypeOf(d, ctx.subst, depth + 1);
+      if (declared && declared->isKnown() && !(d->flags & DF_Typedef) && !declared->isReference() && a->ty && a->ty->isKnown() &&
+          !types.isDependent(a->ty))
         v = ConstValue::unset(a->ty); // (not a reference variable's, whose referent is read to bind it)
     }
     if (!v)

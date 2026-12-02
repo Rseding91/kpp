@@ -96,6 +96,7 @@ private:
   template<typename E2, typename K, typename KeyOf, typename Hasher, typename KeyEqual, bool s> friend class HashTable;
   template<typename K, typename V, typename Hasher, typename KeyEqual, bool s> friend class HashMap;
   template<typename T, typename Hasher, typename KeyEqual, bool s> friend class HashSet;
+  template<typename F, typename G> friend class HashMultiIterator; // (its group's position: at the table's end or not)
 
   u8* tags = nullptr;
   char* slots = nullptr;

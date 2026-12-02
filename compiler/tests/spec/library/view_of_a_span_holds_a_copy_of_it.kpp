@@ -1,0 +1,55 @@
+// spec: a view of a Span or a StringView holds a copy of it, as C++'s views hold a view (std::views::all of a span is the span): transformView and reverseView of a Span a call returns, and `|` with one, made in a function and read after it returns, read the elements; a transformView of a StringView reads its characters; a view of a container refers to the container (an element changed after the view is made is read changed); clang++ and g++ print the same with std::views
+// openttd: script_order.cpp's `v->Orders() | std::views::filter(...)` and the other views of a std::span a call returns (vehicle_base.h's Orders()); found 2026-12-02: the view held a pointer to the Span, a temporary, and a view returned from a function crashed when read (exit 139)
+struct Holder
+{
+  std::Vector<i32> items;
+
+  std::Span<const i32> view() const { return std::Span<const i32>(this.items.data(), this.items.size()); }
+  std::StringView name() const { return "abc"; }
+};
+
+i32 twice(i32 x) { return 2 * x; }
+
+auto doubled(const Holder& holder) { return std::transformView(holder.view(), &twice); }
+auto backwards(const Holder& holder) { return std::reverseView(holder.view()); }
+auto piped(const Holder& holder) { return holder.view() | std::transformView(&twice); }
+auto letters(const Holder& holder) { return std::transformView(holder.name(), [](char c) { return char(i32(c) - 32); }); }
+
+// (the frames of the calls above, written over)
+void clobber()
+{
+  volatile i64 junk[32];
+  for (i32 i = 0; i < 32; ++i)
+    junk[i] = 0x0101010101010101 * i;
+}
+
+i32 main()
+{
+  Holder holder;
+  holder.items = std::Vector<i32>{1, 2, 3};
+  auto a = doubled(holder);
+  auto b = backwards(holder);
+  auto c = piped(holder);
+  auto d = letters(holder);
+  clobber();
+  std::String text;
+  for (i32 x : a)
+    text << x << " ";
+  text << "| ";
+  for (i32 x : b)
+    text << x << " ";
+  text << "| ";
+  for (i32 x : c)
+    text << x << " ";
+  text << "| ";
+  for (char x : d)
+    text << x;
+  std::println(text);
+  std::Vector<i32> kept = {4, 5};
+  auto view = std::transformView(kept, &twice);
+  kept[1] = 50;
+  for (i32 x : view)
+    std::print(x, " ");
+  std::println();
+  return 0;
+}

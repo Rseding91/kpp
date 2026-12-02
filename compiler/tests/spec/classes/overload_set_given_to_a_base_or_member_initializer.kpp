@@ -1,0 +1,51 @@
+// spec: a name of several functions given to a base's or a member's initializer is the one of the type the constructor's parameter or the member takes ([over.over]), as for a construction elsewhere: a static member function named through `This::` beside a non-static and another static overload of its name (the first declared), a free function beside an overload, for a base, a member of a class and a member of a function pointer type, in parentheses and in braces, and in a class template's constructor (`true true true true true true true 1 true`)
+// found by thread UE (2026-12-02): Unreal's uLangCore, `CArenaAllocator::CArenaAllocator(uint32_t ArenaSize) : CAllocatorInstance(Allocate, Reallocate, Deallocate)` beside a member `void * Allocate(uint32_t NumBytes)`: the walk took the name's first function, "no constructor of CAllocatorInstance takes (void*(uint32), ...)"
+class Base
+{
+public:
+  using Allocate = void* (*)(const Base*, usize);
+
+  Base(Allocate allocate) : allocate(allocate) {}
+
+  Allocate allocate;
+};
+
+void* pick(i32) { return nullptr; }
+void* pick(const Base* base, usize n) { return n == 3 ? (void*)base : nullptr; }
+
+class Arena : public Base
+{
+public:
+  Arena() : Base(This::allocateFor), held(pick), heldBraced{pick}, fallback(pick), braced{pick} {}
+
+  void* allocateFor(u32 n) { return n == 7 ? &this : nullptr; }
+  static void* allocateFor(i32) { return nullptr; }
+  static void* allocateFor(const Base* base, usize n) { return n == 5 ? (void*)base : nullptr; }
+
+  Base held;
+  Base heldBraced;
+  Base::Allocate fallback;
+  Base::Allocate braced;
+};
+
+template<typename T>
+class Pool : public Base
+{
+public:
+  Pool() : Base{This::grow} {}
+
+  static T grow(i32 count) { return T(count); }
+  static void* grow(const Base* base, usize n) { return n == usize(sizeof(T)) ? (void*)base : nullptr; }
+};
+
+i32 main()
+{
+  Arena arena;
+  Pool<u8> pool;
+  std::println(arena.allocate(&arena, 5) == &arena, " ", arena.held.allocate(&arena.held, 3) == &arena.held, " ",
+               arena.heldBraced.allocate(&arena.heldBraced, 3) == &arena.heldBraced, " ",
+               arena.fallback(&arena, 3) == &arena, " ", arena.braced(&arena, 3) == &arena, " ",
+               arena.allocateFor(u32(7)) == &arena, " ", pool.allocate(&pool, 1) == &pool, " ",
+               Pool<u8>::grow(1), " ", Arena::allocateFor(4) == nullptr);
+  return 0;
+}

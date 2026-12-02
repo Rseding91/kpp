@@ -1,0 +1,513 @@
+// kpp standard library: HashMultiMap<K, V> and HashMultiSet<T> (what std::unordered_multimap and
+// std::unordered_multiset convert to): unordered containers whose keys may repeat. Specified in
+// docs/stdlib/hashmap.md.
+//
+// A HashMap from each key to a List of its entries, in the order they were inserted: the entries of a
+// key stay together, as std's, an iteration visits a key's list before the next key's, and a key's
+// entries are a range (equal_range) of the iteration. No list is empty: the last entry of a key
+// erased, its key goes too. Each entry has a node of its own, so entries never move.
+
+// A position in a HashMultiMap or HashMultiSet: its key's group (an entry of the table of groups,
+// Pair<key, List<entry>>) and the entry in the group's list; at the end, the table's end and no entry.
+// HashMultiIterator<const E, const G> is the const_iterator: the same position, its entry const. An
+// iterator converts to it implicitly, and back only explicitly (erase(const_iterator)).
+template<typename E, typename G>
+class HashMultiIterator
+{
+public:
+  using value_type = RemoveConst<E>;
+  using difference_type = i64;
+  using pointer = E*;
+  using reference = E&;
+  using iterator_category = ForwardIteratorTag;
+
+  HashMultiIterator() {}
+  HashMultiIterator(HashIterator<G, true> group, ListIterator<E> entry) : group(group), entry(entry) {}
+
+  // The first entry of group, or the end when group is the table's end.
+  HashMultiIterator(HashIterator<G, true> group) : group(group)
+  {
+    if (!this.atEnd())
+      this.entry = this.group->second.begin();
+  }
+
+  template<typename F, typename H> requires (isSame<F, RemoveConst<E>> && !isSame<F, E>)
+  implicit HashMultiIterator(const HashMultiIterator<F, H>& other) : group(other.group), entry(other.entry) {}
+  template<typename F, typename H> requires (isSame<E, RemoveConst<F>> && !isSame<F, E>)
+  HashMultiIterator(const HashMultiIterator<F, H>& other) : group(other.group), entry(other.entry) {}
+
+  E& operator*() const { return *this.entry; }
+  E* operator->() const { return &*this.entry; }
+
+  // The same entry, or both at the end (where no entry is set).
+  bool operator==(const HashMultiIterator<E, G>& other) const
+  {
+    return this.group == other.group && (this.atEnd() || this.entry == other.entry);
+  }
+
+  template<typename F, typename H> requires (isSame<RemoveConst<F>, RemoveConst<E>> && !isSame<F, E>)
+  bool operator==(const HashMultiIterator<F, H>& other) const
+  {
+    return this.group == other.group && (this.atEnd() || this.entry == other.entry);
+  }
+
+  // The next entry of the key, else the first of the next key.
+  HashMultiIterator<E, G>& operator++()
+  {
+    ++this.entry;
+    if (this.entry != this.group->second.end())
+      return this;
+    ++this.group;
+    this.entry = this.atEnd() ? ListIterator<E>() : this.group->second.begin();
+    return this;
+  }
+
+  HashMultiIterator<E, G> operator++(i32)
+  {
+    HashMultiIterator<E, G> before = this;
+    ++this;
+    return before;
+  }
+
+private:
+  template<typename F, typename H> friend class HashMultiIterator;
+  template<typename K, typename V, typename Hasher, typename KeyEqual> friend class HashMultiMap;
+  template<typename T, typename Hasher, typename KeyEqual> friend class HashMultiSet;
+
+  bool atEnd() const { return this.group.index >= this.group.capacity; }
+
+  HashIterator<G, true> group;
+  ListIterator<E> entry; // not set at the end
+};
+
+// An unordered map whose keys may repeat; entries are Pair<K, V>.
+template<typename K, typename V, typename Hasher = Hash<K>, typename KeyEqual = EqualTo<K>>
+class HashMultiMap
+{
+public:
+  using iterator = HashMultiIterator<Pair<K, V>, Pair<K, List<Pair<K, V>>>>;
+  using const_iterator = HashMultiIterator<const Pair<K, V>, const Pair<K, List<Pair<K, V>>>>;
+  using value_type = Pair<K, V>;
+  using size_type = ContainerSize;
+  using difference_type = i64;
+  using reference = Pair<K, V>&;
+  using const_reference = const Pair<K, V>&;
+  using pointer = Pair<K, V>*;
+  using const_pointer = const Pair<K, V>*;
+  using key_type = K;
+  using mapped_type = V;
+  using hasher = Hasher;
+  using key_equal = KeyEqual;
+
+  HashMultiMap() {}
+  // An empty map with room for n keys before it grows.
+  HashMultiMap(ContainerSize n, const Hasher& hasher = Hasher(), const KeyEqual& equal = KeyEqual()) : groups(n, hasher, equal) {}
+  implicit HashMultiMap(InitializerList<Pair<K, V>> items) { this.insert(items.begin(), items.end()); }
+
+  // The entries of [first, last), as insert(entry) one by one.
+  template<typename It>
+  HashMultiMap(It first, It last) { this.insert(first, last); }
+
+  HashMultiMap(const HashMultiMap<K, V, Hasher, KeyEqual>& other) = default;
+  // The moved-from map is empty.
+  HashMultiMap(HashMultiMap<K, V, Hasher, KeyEqual>&& other) noexcept(isNothrowCopyConstructible<Hasher> && isNothrowCopyConstructible<KeyEqual>)
+    : groups(move(other.groups)), length(other.length) { other.length = 0; }
+  HashMultiMap<K, V, Hasher, KeyEqual>& operator=(const HashMultiMap<K, V, Hasher, KeyEqual>& other) = default;
+
+  HashMultiMap<K, V, Hasher, KeyEqual>& operator=(HashMultiMap<K, V, Hasher, KeyEqual>&& other) noexcept(isNothrowCopyAssignable<Hasher> && isNothrowCopyAssignable<KeyEqual>)
+  {
+    if (&this != &other)
+    {
+      this.groups = move(other.groups);
+      this.length = other.length;
+      other.length = 0;
+    }
+    return this;
+  }
+
+  // `= {...}`: the listed entries, replacing the contents.
+  HashMultiMap<K, V, Hasher, KeyEqual>& operator=(InitializerList<Pair<K, V>> items)
+  {
+    this.clear();
+    this.insert(items.begin(), items.end());
+    return this;
+  }
+
+  ContainerSize size() const { return this.length; }
+  bool empty() const { return this.length == 0; }
+  iterator begin() { return iterator(this.groups.begin()); }
+  const_iterator begin() const { return const_iterator(this.groups.begin()); }
+  iterator end() { return iterator(this.groups.end()); }
+  const_iterator end() const { return const_iterator(this.groups.end()); }
+  const_iterator cbegin() const { return this.begin(); }
+  const_iterator cend() const { return this.end(); }
+
+  // The first entry of key, or end().
+  iterator find(const K& key) { return iterator(this.groups.find(key)); }
+  const_iterator find(const K& key) const { return const_iterator(this.groups.find(key)); }
+  bool contains(const K& key) const { return this.groups.contains(key); }
+
+  ContainerSize count(const K& key) const
+  {
+    HashIterator<const Pair<K, List<Pair<K, V>>>, true> group = this.groups.find(key);
+    return group == this.groups.end() ? 0 : group->second.size();
+  }
+
+  // The entries of key: (end(), end()) when there are none.
+  Pair<iterator, iterator> equal_range(const K& key)
+  {
+    HashIterator<Pair<K, List<Pair<K, V>>>, true> group = this.groups.find(key);
+    if (group == this.groups.end())
+      return Pair<iterator, iterator>(this.end(), this.end());
+    HashIterator<Pair<K, List<Pair<K, V>>>, true> next = group;
+    ++next;
+    return Pair<iterator, iterator>(iterator(group), iterator(next));
+  }
+
+  Pair<const_iterator, const_iterator> equal_range(const K& key) const
+  {
+    HashIterator<const Pair<K, List<Pair<K, V>>>, true> group = this.groups.find(key);
+    if (group == this.groups.end())
+      return Pair<const_iterator, const_iterator>(this.end(), this.end());
+    HashIterator<const Pair<K, List<Pair<K, V>>>, true> next = group;
+    ++next;
+    return Pair<const_iterator, const_iterator>(const_iterator(group), const_iterator(next));
+  }
+
+  // Inserts the entry after the others of its key; returns its position.
+  iterator insert(const Pair<K, V>& entry) { return this.emplace(entry); }
+  iterator insert(Pair<K, V>&& entry) { return this.emplace(move(entry)); }
+
+  // The entry built from the arguments in its node, then placed after the others of its key, as
+  // std's emplace builds its node first: neither copied nor moved.
+  template<typename... Args>
+  iterator emplace(Args&&... args)
+  {
+    List<Pair<K, V>> built; // (destroys the entry when placing it throws: nothing else changed)
+    built.emplace_back(forward<Args>(args)...);
+    Pair<HashIterator<Pair<K, List<Pair<K, V>>>, true>, bool> group = this.groups.try_emplace(built.front().first);
+    List<Pair<K, V>>& entries = group.first->second;
+    entries.splice(entries.end(), built);
+    ++this.length;
+    return iterator(group.first, --entries.end());
+  }
+
+  // Inserts as insert(entry) does; the hint is accepted for compatibility and not needed.
+  iterator insert([[maybe_unused]] const_iterator hint, const Pair<K, V>& entry) { return this.emplace(entry); }
+  iterator insert([[maybe_unused]] const_iterator hint, Pair<K, V>&& entry) { return this.emplace(move(entry)); }
+  template<typename... Args>
+  iterator emplace_hint([[maybe_unused]] const_iterator hint, Args&&... args) { return this.emplace(forward<Args>(args)...); }
+
+  // Inserts copies of the entries of [first, last).
+  template<typename It>
+  void insert(It first, It last)
+  {
+    for (; first != last; ++first)
+      this.emplace(*first);
+  }
+
+  void insert(InitializerList<Pair<K, V>> items) { this.insert(items.begin(), items.end()); }
+
+  // The number of entries removed: every one of key.
+  ContainerSize erase(const K& key)
+  {
+    HashIterator<Pair<K, List<Pair<K, V>>>, true> group = this.groups.find(key);
+    if (group == this.groups.end())
+      return 0;
+    ContainerSize removed = group->second.size();
+    this.groups.erase(group);
+    this.length -= removed;
+    return removed;
+  }
+
+  // Removes the entry at position; returns the position of the next one.
+  iterator erase(const_iterator position)
+  {
+    HashIterator<Pair<K, List<Pair<K, V>>>, true> group(position.group);
+    List<Pair<K, V>>& entries = group->second;
+    ListIterator<Pair<K, V>> next = entries.erase(position.entry);
+    --this.length;
+    if (next != entries.end())
+      return iterator(group, next);
+    if (entries.empty())
+      return iterator(this.groups.erase(group));
+    ++group;
+    return iterator(group);
+  }
+
+  // Removes the entries of [first, last); returns last.
+  iterator erase(const_iterator first, const_iterator last)
+  {
+    while (first != last)
+      first = this.erase(first);
+    return iterator(last);
+  }
+
+  // Moves every entry of other into this map, node and all (pointers and references to them stay
+  // valid and now refer into this map); other ends up empty.
+  void merge(HashMultiMap<K, V, Hasher, KeyEqual>& other)
+  {
+    if (&this == &other)
+      return;
+    HashIterator<Pair<K, List<Pair<K, V>>>, true> from = other.groups.begin();
+    while (from != other.groups.end())
+    {
+      List<Pair<K, V>>& entries = this.groups.try_emplace(from->first).first->second;
+      ContainerSize moved = from->second.size();
+      entries.splice(entries.end(), from->second);
+      this.length += moved;
+      other.length -= moved;
+      from = other.groups.erase(from);
+    }
+  }
+
+  void swap(HashMultiMap<K, V, Hasher, KeyEqual>& other) noexcept(isNothrowCopyConstructible<Hasher> && isNothrowCopyConstructible<KeyEqual> && isNothrowCopyAssignable<Hasher> && isNothrowCopyAssignable<KeyEqual>)
+  {
+    this.groups.swap(other.groups);
+    ContainerSize held = this.length;
+    this.length = other.length;
+    other.length = held;
+  }
+
+  void clear()
+  {
+    this.groups.clear();
+    this.length = 0;
+  }
+
+  // Room for n keys without growing.
+  void reserve(ContainerSize n) { this.groups.reserve(n); }
+  // std's rehash(n): at least n slots and room for the keys; it may shrink the table.
+  void rehash(ContainerSize n) { this.groups.rehash(n); }
+  Hasher hash_function() const { return this.groups.hash_function(); }
+  KeyEqual key_eq() const { return this.groups.key_eq(); }
+
+private:
+  HashMap<K, List<Pair<K, V>>, Hasher, KeyEqual> groups; // never an empty list
+  ContainerSize length = 0;                              // the entries of every group
+};
+
+// Equal with the same keys, each with the same entries in any order (common.md). A function template, as
+// std's is: only a comparison that is written instantiates it.
+template<typename K, typename V, typename Hasher, typename KeyEqual>
+bool operator==(const HashMultiMap<K, V, Hasher, KeyEqual>& a, const HashMultiMap<K, V, Hasher, KeyEqual>& b)
+{
+  if (a.size() != b.size())
+    return false;
+  for (auto at = a.begin(); at != a.end();)
+  {
+    auto mine = a.equal_range(at->first);
+    auto theirs = b.equal_range(at->first);
+    if (!isPermutation(mine.first, mine.second, theirs.first, theirs.second))
+      return false;
+    at = mine.second;
+  }
+  return true;
+}
+
+// An unordered set whose values may repeat.
+template<typename T, typename Hasher = Hash<T>, typename KeyEqual = EqualTo<T>>
+class HashMultiSet
+{
+public:
+  using iterator = HashMultiIterator<const T, const Pair<T, List<T>>>; // a set's elements are its keys: const through every position
+  using const_iterator = HashMultiIterator<const T, const Pair<T, List<T>>>;
+  using value_type = T;
+  using size_type = ContainerSize;
+  using difference_type = i64;
+  using reference = T&;
+  using const_reference = const T&;
+  using pointer = T*;
+  using const_pointer = const T*;
+  using key_type = T;
+  using hasher = Hasher;
+  using key_equal = KeyEqual;
+
+  HashMultiSet() {}
+  // An empty set with room for n distinct values before it grows.
+  HashMultiSet(ContainerSize n, const Hasher& hasher = Hasher(), const KeyEqual& equal = KeyEqual()) : groups(n, hasher, equal) {}
+  implicit HashMultiSet(InitializerList<T> items) { this.insert(items.begin(), items.end()); }
+
+  // The values of [first, last), as insert(value) one by one.
+  template<typename It>
+  HashMultiSet(It first, It last) { this.insert(first, last); }
+
+  HashMultiSet(const HashMultiSet<T, Hasher, KeyEqual>& other) = default;
+  // The moved-from set is empty.
+  HashMultiSet(HashMultiSet<T, Hasher, KeyEqual>&& other) noexcept(isNothrowCopyConstructible<Hasher> && isNothrowCopyConstructible<KeyEqual>)
+    : groups(move(other.groups)), length(other.length) { other.length = 0; }
+  HashMultiSet<T, Hasher, KeyEqual>& operator=(const HashMultiSet<T, Hasher, KeyEqual>& other) = default;
+
+  HashMultiSet<T, Hasher, KeyEqual>& operator=(HashMultiSet<T, Hasher, KeyEqual>&& other) noexcept(isNothrowCopyAssignable<Hasher> && isNothrowCopyAssignable<KeyEqual>)
+  {
+    if (&this != &other)
+    {
+      this.groups = move(other.groups);
+      this.length = other.length;
+      other.length = 0;
+    }
+    return this;
+  }
+
+  // `= {...}`: the listed values, replacing the contents.
+  HashMultiSet<T, Hasher, KeyEqual>& operator=(InitializerList<T> items)
+  {
+    this.clear();
+    this.insert(items.begin(), items.end());
+    return this;
+  }
+
+  ContainerSize size() const { return this.length; }
+  bool empty() const { return this.length == 0; }
+  const_iterator begin() const { return const_iterator(this.groups.begin()); }
+  const_iterator end() const { return const_iterator(this.groups.end()); }
+  const_iterator cbegin() const { return this.begin(); }
+  const_iterator cend() const { return this.end(); }
+
+  // The first of the values equal to value, or end().
+  const_iterator find(const T& value) const { return const_iterator(this.groups.find(value)); }
+  bool contains(const T& value) const { return this.groups.contains(value); }
+
+  ContainerSize count(const T& value) const
+  {
+    HashIterator<const Pair<T, List<T>>, true> group = this.groups.find(value);
+    return group == this.groups.end() ? 0 : group->second.size();
+  }
+
+  // The values equal to value: (end(), end()) when there are none.
+  Pair<const_iterator, const_iterator> equal_range(const T& value) const
+  {
+    HashIterator<const Pair<T, List<T>>, true> group = this.groups.find(value);
+    if (group == this.groups.end())
+      return Pair<const_iterator, const_iterator>(this.end(), this.end());
+    HashIterator<const Pair<T, List<T>>, true> next = group;
+    ++next;
+    return Pair<const_iterator, const_iterator>(const_iterator(group), const_iterator(next));
+  }
+
+  // Inserts the value after those equal to it; returns its position.
+  iterator insert(const T& value) { return this.emplace(value); }
+  iterator insert(T&& value) { return this.emplace(move(value)); }
+
+  // The value built from the arguments in its node, then placed after those equal to it.
+  template<typename... Args>
+  iterator emplace(Args&&... args)
+  {
+    List<T> built; // (destroys the value when placing it throws: nothing else changed)
+    built.emplace_back(forward<Args>(args)...);
+    Pair<HashIterator<Pair<T, List<T>>, true>, bool> group = this.groups.try_emplace(built.front());
+    List<T>& values = group.first->second;
+    values.splice(values.end(), built);
+    ++this.length;
+    return iterator(HashIterator<const Pair<T, List<T>>, true>(group.first), --values.cend());
+  }
+
+  iterator insert([[maybe_unused]] const_iterator hint, const T& value) { return this.emplace(value); }
+  iterator insert([[maybe_unused]] const_iterator hint, T&& value) { return this.emplace(move(value)); }
+  template<typename... Args>
+  iterator emplace_hint([[maybe_unused]] const_iterator hint, Args&&... args) { return this.emplace(forward<Args>(args)...); }
+
+  template<typename It>
+  void insert(It first, It last)
+  {
+    for (; first != last; ++first)
+      this.emplace(*first);
+  }
+
+  void insert(InitializerList<T> items) { this.insert(items.begin(), items.end()); }
+
+  // The number of values removed: every one equal to value.
+  ContainerSize erase(const T& value)
+  {
+    HashIterator<Pair<T, List<T>>, true> group = this.groups.find(value);
+    if (group == this.groups.end())
+      return 0;
+    ContainerSize removed = group->second.size();
+    this.groups.erase(group);
+    this.length -= removed;
+    return removed;
+  }
+
+  // Removes the value at position; returns the position of the next one.
+  iterator erase(const_iterator position)
+  {
+    HashIterator<Pair<T, List<T>>, true> group(position.group);
+    List<T>& values = group->second;
+    ListIterator<T> next = values.erase(position.entry);
+    --this.length;
+    if (next != values.end())
+      return iterator(HashIterator<const Pair<T, List<T>>, true>(group), ListIterator<const T>(next));
+    if (values.empty())
+      return iterator(HashIterator<const Pair<T, List<T>>, true>(this.groups.erase(group)));
+    ++group;
+    return iterator(HashIterator<const Pair<T, List<T>>, true>(group));
+  }
+
+  // Removes the values of [first, last); returns last.
+  iterator erase(const_iterator first, const_iterator last)
+  {
+    while (first != last)
+      first = this.erase(first);
+    return last;
+  }
+
+  // Moves every value of other into this set, node and all; other ends up empty.
+  void merge(HashMultiSet<T, Hasher, KeyEqual>& other)
+  {
+    if (&this == &other)
+      return;
+    HashIterator<Pair<T, List<T>>, true> from = other.groups.begin();
+    while (from != other.groups.end())
+    {
+      List<T>& values = this.groups.try_emplace(from->first).first->second;
+      ContainerSize moved = from->second.size();
+      values.splice(values.end(), from->second);
+      this.length += moved;
+      other.length -= moved;
+      from = other.groups.erase(from);
+    }
+  }
+
+  void swap(HashMultiSet<T, Hasher, KeyEqual>& other) noexcept(isNothrowCopyConstructible<Hasher> && isNothrowCopyConstructible<KeyEqual> && isNothrowCopyAssignable<Hasher> && isNothrowCopyAssignable<KeyEqual>)
+  {
+    this.groups.swap(other.groups);
+    ContainerSize held = this.length;
+    this.length = other.length;
+    other.length = held;
+  }
+
+  void clear()
+  {
+    this.groups.clear();
+    this.length = 0;
+  }
+
+  // Room for n distinct values without growing.
+  void reserve(ContainerSize n) { this.groups.reserve(n); }
+  // std's rehash(n): at least n slots and room for the distinct values; it may shrink the table.
+  void rehash(ContainerSize n) { this.groups.rehash(n); }
+  Hasher hash_function() const { return this.groups.hash_function(); }
+  KeyEqual key_eq() const { return this.groups.key_eq(); }
+
+private:
+  HashMap<T, List<T>, Hasher, KeyEqual> groups; // never an empty list
+  ContainerSize length = 0;                     // the values of every group
+};
+
+// Equal with the same values, each as often, in any order (common.md). A function template, as std's
+// is: only a comparison that is written instantiates it.
+template<typename T, typename Hasher, typename KeyEqual>
+bool operator==(const HashMultiSet<T, Hasher, KeyEqual>& a, const HashMultiSet<T, Hasher, KeyEqual>& b)
+{
+  if (a.size() != b.size())
+    return false;
+  for (auto at = a.begin(); at != a.end();)
+  {
+    auto mine = a.equal_range(*at);
+    auto theirs = b.equal_range(*at);
+    if (!isPermutation(mine.first, mine.second, theirs.first, theirs.second))
+      return false;
+    at = mine.second;
+  }
+  return true;
+}

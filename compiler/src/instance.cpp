@@ -140,7 +140,11 @@ Type* InstanceCopier::type(const Type* t)
     case NodeKind::PackType:
     {
       auto* c = raw(static_cast<const PackType*>(t));
-      c->pattern = type(c->pattern);
+      // (a type, or an expression in a template's arguments: `IndexSequence<(I * 2)...>`)
+      if (c->pattern && uint8_t(c->pattern->kind) > uint8_t(NodeKind::PackType))
+        c->pattern = static_cast<Type*>(static_cast<Node*>(expr(static_cast<const Expr*>(static_cast<const Node*>(c->pattern)))));
+      else
+        c->pattern = type(c->pattern);
       return c;
     }
     default: return const_cast<Type*>(t);

@@ -3108,8 +3108,8 @@ auto GlobalScope::Impl::Walker::resolveTypeName(NamedType* t) -> void
     return;
   Lookup l = impl.lookupTypeName(t, scope, &locals, 0, activeSubst, elementPacks, elementIndex);
   reportAmbiguity(l, t->name, t->token);
-  noteImplicitMember(t, t->name, l); // (a constant the parser read as a type: `Box<limit>`, `sizeof(limit)`)
-  bareMemberRule(t, t->name, l); // (the lookup gave the global already: what is left is the error)
+  noteImplicitMember(t, t->name, l, false); // (a constant the parser read as a type: `Box<limit>`, `sizeof(limit)`)
+  bareMemberRule(t, t->name, l, false); // (the lookup gave the global already: what is left is the error)
   if (l.found == Found::Local && l.decl && l.decl->when && t->name.parts.size() == 1)
   {
     // A local alias, class or enumeration a `when` declares (design.md 19): the one of the name
@@ -3166,15 +3166,17 @@ auto GlobalScope::Impl::Walker::resolveTypeName(NamedType* t) -> void
     ++stats.typesDependent;
   else
     ++stats.typesResolved;
+  // (before the checks, which convert them: `std::Array<i16, std::size(spans)>` picks among Array's specializations by
+  // the call, whose names its walk resolves, onlyCallReading)
+  for (const NamePart& part : t->name.parts)
+    for (Node* arg : part.templateArgs)
+      walkNode(arg);
   checkTemplateArgumentCount(t, l);
   checkClassConstraints(t, l);
   checkSpecializationTie(t, l);
   if (!inGenericTemplate())
     checkQualifierTies(t->name, t->token); // `S<const long, long*>::Inner x;`
   checkUndecidedMember(t, l);
-  for (const NamePart& part : t->name.parts)
-    for (Node* arg : part.templateArgs)
-      walkNode(arg);
 }
 
 auto GlobalScope::Impl::Walker::checkSpecializationTie(NamedType* t, const Lookup& l) -> void
@@ -3372,10 +3374,19 @@ auto GlobalScope::Impl::Walker::checkClassConstraints(NamedType* t, const Lookup
                                                 : named + ": the requires clause of " + impl.debugName(klass->name.last().symbol) + " cannot be evaluated");
 }
 
-auto GlobalScope::Impl::Walker::checkTemplateArgumentCount(NamedType* t, const Lookup& l) -> void
+auto GlobalScope::Impl::Walker::checkTemplateArgumentCount(NamedType* t, const Lookup& found) -> void
 {
   const NamePart& last = t->name.last();
-  if (!last.hasTemplateArgs || !l.decl || !file)
+  if (!last.hasTemplateArgs || !found.decl || !file)
+    return;
+  // An alias's own name in its type, and an elaborated name, are what is around the alias, as convertType has them:
+  // `using Option = Option<DataType>;` names the base's member template Option (the game's LuaEventFiltersInstance).
+  Lookup l = found;
+  bool alias = l.decl->kind == NodeKind::UsingAliasDecl || (l.decl->kind == NodeKind::VariableDecl && (l.decl->flags & DF_Typedef));
+  if (alias && t->name.parts.size() == 1 &&
+      (t->elaborated || (l.decl->kind == NodeKind::UsingAliasDecl ? static_cast<UsingAliasDecl*>(l.decl)->type : static_cast<VariableDecl*>(l.decl)->type) == t))
+    l = impl.lookupPastAlias(l.decl, t->name.parts[0].symbol, 0);
+  if (!l.decl)
     return;
   Decl* def = l.decl->kind == NodeKind::ClassDecl && l.scope && l.scope->owner && l.scope->kind == ScopeKind::Class ? l.scope->owner : l.decl;
   if (def->kind == NodeKind::ClassDecl && l.overloads)
@@ -3385,7 +3396,16 @@ auto GlobalScope::Impl::Walker::checkTemplateArgumentCount(NamedType* t, const L
     return;
   Span<Decl*> params = def->kind == NodeKind::ClassDecl ? impl.effectiveParams(def) : def->templateParams;
   if (params.empty())
-    return; // not a template: other errors say so
+  {
+    // `Plain<int>`, `std::StringView<char, CaseInsensitiveCharTraits>`: arguments for a class or an alias that is no
+    // template, as in C++ (g++'s "'Plain' is not a template"). Until 2026-12-02 no error said so: the name was a type of
+    // its own with the class's members, whose member functions' calls named functions nothing defines (clang's "use of
+    // undefined value" in the IR, for OpenTTD's `std::basic_string_view<char, CaseInsensitiveCharTraits>`).
+    size_t given = last.templateArgs.size();
+    impl.reportCheckerError(file, t->token, impl.debugName(last.symbol) + " is not a template: it takes no template arguments, " + std::to_string(given) +
+                                                " given");
+    return;
+  }
   size_t enclosing = def->kind == NodeKind::ClassDecl ? impl.enclosingParamCount(def) : 0; // (an enclosing class template's, first)
   bool pack = static_cast<TemplateParamDecl*>(params[params.size() - 1])->isPack;
   size_t given = 0;
@@ -3685,8 +3705,8 @@ auto GlobalScope::Impl::Walker::resolveName(NameExpr* e) -> const Ty*
   }
   if (!whenLookup(l, e))
     return types.unknown(); // (design.md 19: reported, or the instances' to tell)
-  noteImplicitMember(e, e->name, l);
-  if (Lookup outside = bareMemberRule(e, e->name, l); outside.decl != l.decl)
+  noteImplicitMember(e, e->name, l, false);
+  if (Lookup outside = bareMemberRule(e, e->name, l, false); outside.decl != l.decl)
   {
     l = outside; // (required `this.`: a bare name that is a member and a global, the global)
     e->resolved = l.decl;
@@ -3817,7 +3837,7 @@ auto GlobalScope::Impl::bareNameOutside(const QualifiedName& name, const Lookup&
   return l;
 }
 
-auto GlobalScope::Impl::Walker::bareMemberRule(const Node* n, const QualifiedName& qualified, const Lookup& l) -> Lookup
+auto GlobalScope::Impl::Walker::bareMemberRule(const Node* n, const QualifiedName& qualified, const Lookup& l, bool called) -> Lookup
 {
   Decl* d = nullptr;
   Lookup outside = impl.bareNameOutside(qualified, l, scope, &d);
@@ -3831,7 +3851,7 @@ auto GlobalScope::Impl::Walker::bareMemberRule(const Node* n, const QualifiedNam
     std::string old = !part.special ? name
                                     : Impl::spelledTokens(where, n->token, n->token + (P(part.opToken) == P::LParen || P(part.opToken) == P::LBracket ? 2 : 1));
     bool isStatic = false;
-    std::string qualifier = bareMemberQualifier(d, l, isStatic);
+    std::string qualifier = bareMemberQualifier(d, l, isStatic, called);
     if (name != "__tag") // (what the parser wrote for a union enum)
       impl.reportCheckerError(where, n->token, name + " is a " + (isStatic ? "static member" : d->kind == NodeKind::FunctionDecl ? "member function" : "data member") +
                                                   ": write `" + qualifier + old + "`, not `" + old + "` (design.md 23c)");
@@ -3869,24 +3889,34 @@ auto GlobalScope::Impl::Walker::memberThroughBaseInstances(uint32_t symbol) -> s
 
 // What a bare member's fix writes before it (design.md 23c): `this.`; for a static, `This::`, or the name of the
 // class around that has it where that is not the innermost one (a nested class's `This` is the nested class). A
-// function named in a static function is the static one, whichever overload the name found first.
-auto GlobalScope::Impl::Walker::bareMemberQualifier(const Decl* d, const Lookup& l, bool& isStatic) -> std::string
+// function named in a static function is the static one, whichever overload the name found first. called: the name is
+// a call's (`Append(...)`), not a value (`&Append`, an argument, an initializer).
+auto GlobalScope::Impl::Walker::bareMemberQualifier(const Decl* d, const Lookup& l, bool& isStatic, bool called) -> std::string
 {
   // An overload set with a non-static function among static ones (Unreal's StringBuilder Append): `this.`, which calls either
   // (it said `This::` or `this.` by the first of the set, and by the walk, two fixes for one name). And a member of the
   // class the code is in, through its bases, wants its object wherever no `this` is typed yet (a trailing return type,
   // `-> decltype(Append(...))`, as C++ allows `this` there); a member of an outer class is that class's.
   bool anyNonStatic = d->kind == NodeKind::FunctionDecl && !(d->flags & DF_Static);
+  bool anyStatic = d->kind == NodeKind::FunctionDecl && (d->flags & DF_Static);
   if (d->kind == NodeKind::FunctionDecl && l.overloads)
     for (const Entry& e : *l.overloads)
+    {
       anyNonStatic = anyNonStatic || (e.decl && e.decl->kind == NodeKind::FunctionDecl && !(e.decl->flags & DF_Static));
+      anyStatic = anyStatic || (e.decl && e.decl->kind == NodeKind::FunctionDecl && (e.decl->flags & DF_Static));
+    }
+  // Such a set named as a value, not called, is its static functions' (C++ makes no value of a bare non-static member
+  // function's name: [over.over] chooses among the static ones): `This::`, as `this.f` of a set must be called. Unreal's
+  // uLangCore, `: CAllocatorInstance(Allocate, Reallocate, Deallocate)` beside a member `void * Allocate(uint32_t)`: the
+  // --this-warnings pass wrote `this.Allocate`, "an overload set ... must be called".
+  bool valueOfStatic = !called && anyStatic;
   Scope* inner = nullptr;
   for (Scope* s = scope; s && !inner; s = s->parent)
     if (s->kind == ScopeKind::Class)
       inner = s;
   bool ownClass = inner && reachThroughBases(inner, l.foundIn, 0);
   bool staticBody = bodyOf && (bodyOf->flags & DF_Static); // (a static function's body has no object: its static overload)
-  isStatic = ((d->flags & DF_Static) != 0 && !anyNonStatic) ||
+  isStatic = valueOfStatic || ((d->flags & DF_Static) != 0 && !anyNonStatic) ||
              (d->kind == NodeKind::FunctionDecl && !thisType && !(anyNonStatic && ownClass && !staticBody));
   // A data member named in a static or a friend function's body, which has no object: C++ names one there in an
   // unevaluated operand alone (`sizeof Id`, Unreal's FIoChunkId's friend GetTypeHash), and its fix is its class's, as a
@@ -3912,7 +3942,7 @@ auto GlobalScope::Impl::Walker::bareMemberQualifier(const Decl* d, const Lookup&
   return "This::";
 }
 
-auto GlobalScope::Impl::Walker::noteImplicitMember(const Node* n, const QualifiedName& qualified, const Lookup& l) -> void
+auto GlobalScope::Impl::Walker::noteImplicitMember(const Node* n, const QualifiedName& qualified, const Lookup& l, bool called) -> void
 {
   const ParsedFile* where = file ? file : probedFile; // (a requires-expression's probe too: what the rule will take)
   if (!thisWarningsOn() || l.found != Found::Member || qualified.parts.size() != 1 || qualified.global || qualified.typeQualifier || !where ||
@@ -3935,7 +3965,7 @@ auto GlobalScope::Impl::Walker::noteImplicitMember(const Node* n, const Qualifie
   if (old.empty())
     return;
   bool isStatic = false;
-  std::string qualifier = bareMemberQualifier(d, l, isStatic);
+  std::string qualifier = bareMemberQualifier(d, l, isStatic, called);
   if (name == "__tag") // (what the parser wrote for a union enum)
     return;
   std::string message = Impl::locationOf(where, n->token) + ": warning: " + name + " is a " +
@@ -8970,6 +9000,56 @@ auto GlobalScope::Impl::Walker::subscriptsThroughOperator(Type* t) -> Expr*
   return nullptr;
 }
 
+// The parser read a template argument `f(a, b)` as a function type and as a call (FunctionType::asCall), not knowing what
+// its names are, and templateArgument takes the call for a constant parameter. A name of the type reading that is no type (a
+// function, a variable, an enumerator, a constant parameter: `Holder<std::size(values)>`, `At<Point(x)>`) leaves the call
+// the one reading C++ has ([temp.arg] 2 prefers the type only where both are valid), so the walk takes it as the expression
+// it is: its names resolved and typed, as the interpreter needs them to bind a reference parameter to a local array no
+// constant expression reads. Until 2026-12-02 no walk took it: `std::Array<Height, std::size(curve_maps)>` of a function's
+// local array was "a constant the compiler could not evaluate" (OpenTTD's tgp.cpp). A name this walk cannot say yet (one
+// that depends on a parameter, one not declared) keeps the type's walk, as before.
+auto GlobalScope::Impl::Walker::onlyCallReading(FunctionType* f) -> bool
+{
+  auto namesNoType = [&](Type* t)
+  {
+    for (;;)
+      if (t && t->kind == NodeKind::PointerType)
+        t = static_cast<PointerType*>(t)->pointee;
+      else if (t && t->kind == NodeKind::LRefType)
+        t = static_cast<LRefType*>(t)->referenced;
+      else if (t && t->kind == NodeKind::RRefType)
+        t = static_cast<RRefType*>(t)->referenced;
+      else if (t && t->kind == NodeKind::ConstType)
+        t = static_cast<ConstType*>(t)->inner;
+      else if (t && t->kind == NodeKind::ArrayType)
+        t = static_cast<ArrayType*>(t)->element;
+      else
+        break;
+    auto* named = t && t->kind == NodeKind::NamedType ? static_cast<NamedType*>(t) : nullptr;
+    if (!named || named->name.empty())
+      return false;
+    Lookup l = impl.lookupTypeName(named, scope, &locals, 0, activeSubst, elementPacks, elementIndex);
+    Decl* d = l.ambiguousWith ? nullptr : l.decl;
+    if (!d)
+      return false;
+    switch (d->kind)
+    {
+      case NodeKind::FunctionDecl:
+      case NodeKind::ParamDecl:
+      case NodeKind::EnumeratorDecl: return true;
+      case NodeKind::VariableDecl: return !(d->flags & DF_Typedef);
+      case NodeKind::TemplateParamDecl: return !static_cast<TemplateParamDecl*>(d)->isType;
+      default: return false;
+    }
+  };
+  if (namesNoType(f->result))
+    return true;
+  for (Decl* p : f->params)
+    if (p && p->kind == NodeKind::ParamDecl && namesNoType(static_cast<ParamDecl*>(p)->type))
+      return true;
+  return false;
+}
+
 auto GlobalScope::Impl::Walker::markTextCapture(LambdaExpr* l, size_t mark) -> void
 {
   if (!impl.textDecl() || !l->closure)
@@ -10284,8 +10364,8 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
       record(n, types.unknown());
       return types.unknown(); // (design.md 19: reported, or the instances' to tell)
     }
-    noteImplicitMember(n, n->name, l);
-    if (Lookup outside = bareMemberRule(n, n->name, l); outside.decl != l.decl)
+    noteImplicitMember(n, n->name, l, true);
+    if (Lookup outside = bareMemberRule(n, n->name, l, true); outside.decl != l.decl)
       l = outside; // (required `this.`: a bare call of a name that is a member and a global, the global's)
     Subst friendArgs; // the class arguments of the friend functions argument-dependent lookup finds
     InstanceArgs callInstances; // where two instances of one class template bring candidates: theirs (InstanceArgs)
@@ -13891,7 +13971,7 @@ auto GlobalScope::Impl::Walker::walkType(Type* t) -> void
     case NodeKind::PackType:
     {
       PatternScope pattern(*this, true);
-      walkType(static_cast<PackType*>(t)->pattern);
+      walkNode(static_cast<PackType*>(t)->pattern); // (a type's, or an expression's: `IndexSequence<(I * 2)...>`)
       break;
     }
     case NodeKind::ArrayType:
@@ -13913,6 +13993,11 @@ auto GlobalScope::Impl::Walker::walkType(Type* t) -> void
     case NodeKind::FunctionType:
     {
       auto* f = static_cast<FunctionType*>(t);
+      if (f->asCall && onlyCallReading(f))
+      {
+        walkExpr(f->asCall);
+        break;
+      }
       walkType(f->result);
       size_t mark = locals.mark();
       for (Decl* p : f->params)
@@ -14509,6 +14594,10 @@ auto GlobalScope::Impl::Walker::walkDecl(Decl* d) -> void
           Span<Expr*>& elements = init.designated ? static_cast<BraceInitExpr*>(init.args[0])->args : init.args;
           if (target && !packed)
           {
+            // (`: Base{pick}`: a name of several functions among the elements is the one of the type the chosen
+            // constructor's parameter takes, as in parentheses below)
+            if (!init.designated && target->kind == TyKind::Class && !types.isDependent(target))
+              bindOverloadSetsOfConstruction(target, elements);
             packListText(elements, target, f->token); // `problem{4, "bad ", point}` for a member (or base)
             checkListNarrowing(elements, target);
             if (!init.designated && !init.isPack)
@@ -14523,6 +14612,11 @@ auto GlobalScope::Impl::Walker::walkDecl(Decl* d) -> void
         // could not rewrite, and in its --zero-null-warnings mode made the null pointer without a word)
         if (!init.isPack && init.args.size() == 1 && l.decl && l.decl->kind == NodeKind::VariableDecl)
           noteZeroNull(init.args[0], impl.declaredTypeOf(l.decl, activeSubst, 0));
+        // `: fallback(pick)` for a member of a function pointer type: of the name's functions, the one of the member's type
+        // ([over.over]), as `Allocate fallback = pick;` chooses (bindTemplateAddresses), never the first declared
+        if (!init.isPack && init.args.size() == 1 && l.decl && l.decl->kind == NodeKind::VariableDecl)
+          if (const Ty* member = impl.declaredTypeOf(l.decl, activeSubst, 0); member && member->kind != TyKind::Class && !types.isDependent(member))
+            bindTemplateAddresses(init.args[0], member);
         // `problem("bad ", point)` for a member (or base) constructed with a Text (design.md 14).
         if (!init.braced && !init.isPack && l.decl)
         {
@@ -14531,6 +14625,11 @@ auto GlobalScope::Impl::Walker::walkDecl(Decl* d) -> void
                                                                        : nullptr;
           if (initialized && initialized->kind == TyKind::Class && !types.isDependent(initialized))
           {
+            // (a name of several functions among the arguments: the one of the type the chosen constructor's parameter
+            // takes, [over.over], as for a construction elsewhere. Unreal's uLangCore, `: CAllocatorInstance(Allocate,
+            // Reallocate, Deallocate)` beside a member `void * Allocate(uint32_t)`: until 2026-12-02 the name's first
+            // function, "no constructor of CAllocatorInstance takes (void*(uint32), ...)")
+            bindOverloadSetsOfConstruction(initialized, init.args);
             arrangeConstructionByType(initialized, init.args, f->token); // `: build(position, BuildMode::Forced)` (design.md 32)
             packText(init.args, textConstructor(initialized, init.args), f->token);
             // `: targetData(input)` that no constructor takes (until 2026-11-20 codegen's "does not support a
@@ -15755,6 +15854,17 @@ auto GlobalScope::Impl::Walker::walkStmt(Stmt* s) -> void
         {
           if (asWritten)
             objectThisWherePointer(value, result); // `return this;` from a function returning C*
+          // `return pick;` from a function returning a function pointer, beside a pick(u32): the function of the result's
+          // type, as for an initializer, which the value is ([over.over]; bindTemplateAddresses). Until 2026-12-02 the
+          // name's first function: "a pointer (void*(uint32)*) does not convert to void*(uint64)* without a cast".
+          if (const Ty* target = types.unqualified(types.stripRef(result));
+              !probesSharedNodes() && !types.isDependent(target) &&
+              (target->kind == TyKind::Function ||
+               ((target->kind == TyKind::Pointer || target->kind == TyKind::MemberPointer) && target->inner && target->inner->kind == TyKind::Function)))
+          {
+            bindTemplateAddresses(value, result);
+            t = value->ty ? value->ty : t;
+          }
           checkExplicitCopy(t, result, value->token, value);
           checkClosureConversion(value, result, value->token); // `return l2;` from a function returning `const decltype(l1)&`
           // `int& get() const { return this->v; }`: the result, a non-const reference, given a const object.

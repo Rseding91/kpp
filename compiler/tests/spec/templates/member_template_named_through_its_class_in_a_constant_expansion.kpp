@@ -1,0 +1,45 @@
+// spec: in a pack expansion's pattern evaluated as a constant, a member template named through the class's own name, `Lookup::With<Ts>` and `Lookup::Node<Ts>`, takes the element for its written argument and the class's packs whole in its own type, as named alone (templates/member_alias_in_an_expansion_has_the_packs_whole): With<bool> is Variant<bool, bool, i64, i16>, 104, and Node<bool>'s count reads sizeof...(Ts), 3; clang and g++ print the same (until 2026-12-02 the qualifier's arguments, which come first, bound the Ts written in With<Ts> too: Variant<bool, i64, i16, bool, i64, i16>, 106 for 104, silently, and Node<bool, i64, i16, bool, i64, i16>, whose count was "a use of the global Lookup::Node::count, whose definition failed")
+template <typename... Ts>
+struct Variant
+{
+  static constexpr i32 count = i32(sizeof...(Ts));
+};
+
+template <typename T, typename V>
+struct Caller
+{
+  static i32 load() { return i32(sizeof(T)) * 100 + V::count; }
+};
+
+template <typename... Ts>
+struct Lookup
+{
+  template <typename U>
+  using With = Variant<U, Ts...>;
+
+  template <typename U>
+  struct Node
+  {
+    static constexpr i32 count = i32(sizeof(U)) * 10 + i32(sizeof...(Ts));
+  };
+
+  static i32 alias(usize index)
+  {
+    static constexpr i32 (*loaders[])() = { &Caller<Ts, Lookup::With<Ts>>::load... };
+    return loaders[index]();
+  }
+
+  static i32 nested(usize index)
+  {
+    static constexpr i32 (*loaders[])() = { &Caller<Ts, Lookup::Node<Ts>>::load... };
+    return loaders[index]();
+  }
+};
+
+i32 main()
+{
+  using L = Lookup<bool, i64, i16>;
+  std::println(L::alias(0), " ", L::alias(1), " ", L::alias(2));
+  std::println(L::nested(0), " ", L::nested(1), " ", L::nested(2));
+  return 0;
+}

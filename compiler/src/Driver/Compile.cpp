@@ -462,15 +462,22 @@ int compile(int argc, char** argv)
   {
     std::error_code ec;
     std::filesystem::path file = std::filesystem::absolute(excluded, ec).lexically_normal();
+    // (a file before the one left out stays where it is: libstdc++ and libc++ empty a std::string moved onto itself,
+    // which left every such file without its name, so that its lambdas and private entities were named by its
+    // position and --packages printed it in no package, on Linux, macOS and FreeBSD)
     size_t kept = 0;
     for (size_t i = 0; i < paths.size(); ++i)
       if (std::filesystem::absolute(paths[i], ec).lexically_normal() != file)
       {
-        paths[kept] = std::move(paths[i]);
-        pathLibrary[kept] = pathLibrary[i];
-        pathNames[kept] = std::move(pathNames[i]);
-        pathPackages[kept] = std::move(pathPackages[i]);
-        stamps[kept++] = stamps[i];
+        if (kept != i)
+        {
+          paths[kept] = std::move(paths[i]);
+          pathLibrary[kept] = pathLibrary[i];
+          pathNames[kept] = std::move(pathNames[i]);
+          pathPackages[kept] = std::move(pathPackages[i]);
+          stamps[kept] = stamps[i];
+        }
+        ++kept;
       }
     if (kept == paths.size())
     {

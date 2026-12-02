@@ -523,7 +523,7 @@
     // `UniquePtr<Thing, CountingDeleter>` with a one-parameter UniquePtr: more template arguments
     // than the class (or alias) template has parameters, and no pack to take the rest, is a
     // compile error, as in C++ (the extra argument was dropped silently).
-    void checkTemplateArgumentCount(NamedType* t, const Lookup& l);
+    void checkTemplateArgumentCount(NamedType* t, const Lookup& found);
 
     // `InfiniteRectangle<double>` with `template<ConvertibleToBool T> class InfiniteRectangle`: a
     // class template's constrained parameter checked for the arguments written, as C++ checks it
@@ -584,8 +584,9 @@
     // --this-warnings (design.md 23c): an unqualified name that finds a data member or a member function
     // of a class, which required `this.` writes `this.x` (a static one `This::x`). One beside a name of its
     // spelling around the class says so: a bare name will be that one.
-    void noteImplicitMember(const Node* n, const QualifiedName& qualified, const Lookup& l);
-    std::string bareMemberQualifier(const Decl* d, const Lookup& l, bool& isStatic);
+    // called: the name is a call's, not a value (a value of a set with a static function is the static's: `This::f`).
+    void noteImplicitMember(const Node* n, const QualifiedName& qualified, const Lookup& l, bool called);
+    std::string bareMemberQualifier(const Decl* d, const Lookup& l, bool& isStatic, bool called = true);
     // A bare name no scope around reaches that is a member of a base a class template's instance derives from through its
     // parameters: the bare member rule's message, with its fix; empty for none.
     std::string memberThroughBaseInstances(uint32_t symbol);
@@ -594,7 +595,7 @@
     // class around the code is looked up again outside every class around it: what that finds is the name (Q10, no
     // error), and nothing is the error "x is a data member: write `this.x`, not `x`" (a static's `This::x`). Types,
     // enumerators and nested classes stay bare. l as it was when the rule does not apply.
-    Lookup bareMemberRule(const Node* n, const QualifiedName& qualified, const Lookup& l);
+    Lookup bareMemberRule(const Node* n, const QualifiedName& qualified, const Lookup& l, bool called);
     // --this-reference-warnings (design.md 23d): what e does with `this` that changes once it is a reference,
     // noted before e's operands are walked; a `this` no parent claimed is its address (noteThisAddress).
     void noteThisUse(Expr* e);
@@ -1144,6 +1145,10 @@
     // `sizeof(view[0])` of a variable whose element through the subscripts a class's operator[] gives: the parser's
     // reading of them as an expression (ArrayType::asIndex), to take in place of the array type, or none.
     Expr* subscriptsThroughOperator(Type* t);
+
+    // A template argument the parser read as a function type and as a call (FunctionType::asCall) whose type reading names
+    // what is no type (`Holder<std::size(values)>`): the call is all it can be, and the walk takes it.
+    bool onlyCallReading(FunctionType* f);
 
     // A lambda whose body names a Text (or a closure capturing one) of the function around it: its
     // closure holds the Text, so it is valid during the call only (holdsText).

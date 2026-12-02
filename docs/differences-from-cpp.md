@@ -1367,6 +1367,9 @@ struct S1 : B16 { int y; };   // 32 bytes; 16 with MSVC's layout
   UTF-8 is not given back as the same bytes.
 - **HashMap and HashSet iterators survive growth** for dereferencing, which `unordered_map`'s need not
   (`library/hash_map_iterator_after_growth`).
+- **HashMultiMap and HashMultiSet keep a key's entries in the order they were inserted**, which
+  `unordered_multimap` and `unordered_multiset` leave unspecified (libstdc++ visits the newest first)
+  (`library/hash_multimap_keeps_every_entry_of_a_key`).
 - **A container holds at most `std::maxContainerSize`**, for every element type, where `max_size()` depends
   on it.
 - **A debug build checks the containers** (kovarex, 2026-11-11): `operator[]` past the end of a Vector, Array,
@@ -1374,7 +1377,8 @@ struct S1 : B16 { int y; };   // 32 bytes; 16 with MSVC's layout
   Optional are assertion failures where C++ leaves them undefined; a release build checks none of it
   (`library/container_index_out_of_range_asserts_in_debug`).
 - **Not in the library:** `<regex>`, and `<chrono>`'s calendars and time zones (`std::CivilTime` is the
-  calendar). A duration is `std::Milliseconds(10)`, with no literals.
+  calendar). A duration is `std::Milliseconds(10)`, with no literals. No owning_view: a view of a temporary
+  container is an error (`library/view_of_a_temporary_container_is_error`).
 - **See:** [stdlib-conformance.md](stdlib-conformance.md); [stdlib/common.md](stdlib/common.md).
 
 ## Tests

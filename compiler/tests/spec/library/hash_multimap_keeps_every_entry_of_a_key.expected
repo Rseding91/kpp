@@ -1,0 +1,11 @@
+6 3 2 0 2f a true false true
+1:[a,c,e] 2:[b,f] 3:[d] 4:[] / 6 in 3 runs
+true true false 1:[e,c,a]
+1e 1:[a,e] 5
+false 0 4 / 4 in 2 runs
+2 0 2 1:[a,e]
+1:[g] 2:[b,f] 5:[h] 5 / 5 in 4 runs
+0 true true 5
+0 11 1:[e,c,a,g] 5:[h] true / 11 in 4 runs
+1000 28 27 27 499500 36
+0 true 0
