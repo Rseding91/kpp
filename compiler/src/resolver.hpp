@@ -914,9 +914,12 @@ public:
   // % & | ^ << >>): each class operand converted to the candidate's parameter by chooseConversion,
   // the best candidate by the conversion sequences ([over.match.best], [over.ics.rank]). l, r: a
   // class object as T& for an lvalue, T&& for an rvalue (chooseConversion), a scalar as it is. lc,
-  // rc: the parameter types of the candidate chosen, which each operand converts to. False when no
-  // candidate takes them, when two are equally good (ambiguousOut), and where a class converts to
-  // a pointer or an enumeration, whose candidates are not here.
+  // rc: the parameter types of the candidate chosen, which each operand converts to. A comparison of
+  // a class with a pointer, an array or (== and !=) nullptr ranks those of pointer types instead,
+  // `bool operator==(T*, T*)`, which alone take a pointer ([over.built] 16, 19): the class converted
+  // by its operators to pointers, beside an `operator bool()` too. False when no candidate takes them,
+  // when two are equally good (ambiguousOut), and where a class converts to a pointer or an
+  // enumeration otherwise, whose candidates are not here.
   bool builtinOperands(uint32_t op, const Ty* l, const Ty* r, const Ty** lc, const Ty** rc, bool* ambiguousOut = nullptr);
   // The class instances the explicit instantiations of a file name (`template struct
   // Registry<int>;`, ParsedFile::explicitInstantiations), in order, each with the token it is

@@ -1,0 +1,94 @@
+// spec: a comparison of a class with a pointer takes the class's conversion to a pointer when it also converts to bool ([over.match.oper] 3.3, [over.built] 16, 19): only the built-in candidates `bool operator==(T*, T*)` take a pointer operand (it converts to no promoted arithmetic type, which bool's candidates take), so `p == raw` of a class with `operator Node*() const` beside `operator bool()` and `operator bool() const` compares the pointer it gives, with the pointer on either side, `<` and `<=` too, nullptr, a conversion to void*, and a Derived* compared as the Base* it converts to (`1` each, `void 0` where the handle holds the other node). clang's and g++'s output (the C++ with no `implicit`)
+// unreal: uLang's TSPtrG (SharedPointer.h), whose `operator ObjectType*() const` sits beside `operator bool()` and `operator bool() const`, and whose `operator==(OtherObjectType*)` template deduces no OtherAllowNull: VerseCompiler's `Expression == ExpressionPtr` was "no operator== between const TSPtrG<CExpressionBase, true, CHeapRawAllocator> and const CExpressionBase*" (6 errors)
+extern "C" i32 printf(const char* format, ...);
+struct Node
+{
+  i32 value = 0;
+};
+struct First
+{
+  i32 first = 3;
+};
+struct Base
+{
+  i32 id = 1;
+};
+struct Derived : First, Base
+{
+  i32 more = 2;
+};
+template<class T>
+class Ref
+{
+public:
+  static Ref of(T* p)
+  {
+    Ref r;
+    r.object = p;
+    return r;
+  }
+
+  implicit operator T*() const
+  {
+    printf("ptr ");
+    return this.object;
+  }
+
+  implicit operator bool()
+  {
+    printf("bool ");
+    return this.object != nullptr;
+  }
+
+  implicit operator bool() const
+  {
+    printf("cbool ");
+    return this.object != nullptr;
+  }
+
+  template<class Other, bool OtherAllowNull>
+  bool operator==(Other* other) const { return this.object == other; }
+
+  T* object = nullptr;
+};
+class Handle
+{
+public:
+  implicit operator void*() const
+  {
+    printf("void ");
+    return this.address;
+  }
+
+  operator bool() const { return this.address != nullptr; }
+
+  void* address = nullptr;
+};
+void show(bool v) { printf("%d\n", i32(v)); }
+i32 main()
+{
+  Node nodes[2];
+  Ref<Node> p = Ref<Node>::of(&nodes[0]);
+  const Ref<Node>& q = p;
+  const Node* raw = &nodes[0];
+  Node* second = &nodes[1];
+  show(p == raw);
+  show(q == raw);
+  show(second == p);
+  show(p != second);
+  show(p < second);
+  show(second <= q);
+  Ref<Node> empty;
+  show(empty == nullptr);
+  show(nullptr != q);
+  Handle h;
+  h.address = &nodes[1];
+  show(h == second);
+  show(raw == h);
+  Derived d;
+  Ref<Derived> r = Ref<Derived>::of(&d);
+  Base* base = &d;
+  printf("%d ", i32(reinterpret_cast<char*>(base) != reinterpret_cast<char*>(&d)));
+  show(r == base);
+  return 0;
+}
