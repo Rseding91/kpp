@@ -1,0 +1,53 @@
+// spec: a lambda in a function template captures a parameter or a local by name (`[&offset]`, `[offset]`) that its body names only inside an `if constexpr` branch an instance discards: the capture is written, so that instance's closure holds it all the same (C++ captures what the list names), by reference or by copy, of the type the instance gives it (`SkipOffset` in one instance, `Counter` in another): `2 7 3 9 4 11` (clang++ 19 the same)
+// found converting Unreal Engine's GeometryCore: MeshTransforms.cpp's TransformSculptLayers with `ESkipOffset`, `[&Mesh, SculptLayers, &TransformPosition, &TransformOffset](int VID) { ... if constexpr (!std::is_same<TransformVecF, ESkipOffset>()) { ... TransformOffset(Offset) ... } }`: "the closure ... could not be laid out (... a capture of a parameter whose type the code generator could not work out yet)"
+enum class SkipOffset { Skip };
+
+struct Counter
+{
+  i32 value = 0;
+  i32 get() const { return this.value; }
+};
+
+template<typename Offset>
+i32 byReference(Offset offset)
+{
+  auto each = [&offset](i32 x)
+  {
+    if constexpr (!std::isSame<Offset, SkipOffset>)
+      return x + offset.get();
+    return x;
+  };
+  return each(2);
+}
+
+template<typename Offset>
+i32 byCopy(Offset offset)
+{
+  auto each = [offset](i32 x)
+  {
+    if constexpr (!std::isSame<Offset, SkipOffset>)
+      return x + offset.get();
+    return x;
+  };
+  return each(3);
+}
+
+template<typename Offset>
+i32 ofALocal(Offset given)
+{
+  Offset offset = given;
+  auto each = [&offset](i32 x)
+  {
+    if constexpr (!std::isSame<Offset, SkipOffset>)
+      return x + offset.get();
+    return x;
+  };
+  return each(4);
+}
+
+i32 main()
+{
+  std::println(byReference(SkipOffset::Skip), " ", byReference(Counter(5)), " ", byCopy(SkipOffset::Skip), " ", byCopy(Counter(6)), " ",
+               ofALocal(SkipOffset::Skip), " ", ofALocal(Counter(7)));
+  return 0;
+}

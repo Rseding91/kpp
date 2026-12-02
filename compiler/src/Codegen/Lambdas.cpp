@@ -293,6 +293,11 @@ auto codegen::Emitter::captureType(Decl* d, Expr* init, const std::unordered_map
     return types.decay(types.stripRef(init->ty)); // `[x = expr]`: as auto deduces it
   if (auto it = useTypes.find(d); it != useTypes.end() && it->second && it->second->isKnown() && !types.isDependent(it->second))
     return types.stripRef(it->second);
+  // A parameter of a template's instance that the body names only in an `if constexpr` branch the
+  // instance discards (`[&second]` with `if constexpr (!std::isSame<G, Skip>) return x + second;`):
+  // its declared type under the arguments of the copy that declares the closure.
+  if (const Ty* inInstance = l->closure ? global.typeInInstanceOf(d, l->closure) : nullptr; exact(inInstance))
+    return types.stripRef(inInstance);
   unsupported(l, "a capture of " + (d->kind == NodeKind::VariableDecl ? sym(static_cast<VariableDecl*>(d)->name.last().symbol) : std::string("a parameter")) +
                      " whose type the code generator could not work out");
 }
