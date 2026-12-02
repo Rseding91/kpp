@@ -1,0 +1,54 @@
+// spec: argument-dependent lookup through a namespace does not find the functions of an unnamed namespace in it ([basic.lookup.argdep] 4: the using-directive that makes them the namespace's names is not followed; [namespace.unnamed] 1), unless an argument's class is of that unnamed namespace: from namespace outer::utils, `check(t)` of a Thing* calls utils::check(const Thing*), not the unnamed namespace's better check(Thing*), and `t < 1` utils' operator<(const Thing&, i64); from namespace other, `f(t)` finds outer's f(const Thing*) beside the unnamed namespace's f(Thing*); ordinary lookup in outer finds the unnamed namespace's check, and an argument of its class Hidden (or a Box<Hidden>) its probe and open (`2 false 1 7 10 12`). clang's and g++'s output
+// unreal: VerseCompiler's SemanticTypeUtils::Join, whose `IsSubtype(CommonClass, CommonInterface, UploadedAtFnVersion)` C++ resolves to SemanticTypeUtils::IsSubtype: "the call of IsSubtype ... is ambiguous" with uLang's unnamed namespace's IsSubtype of the same parameters (4 errors), and a better one would have been called, silently
+namespace outer
+{
+  struct Thing
+  {
+    i32 v = 0;
+  };
+  template<class T>
+  struct Box
+  {
+    T value;
+  };
+  i32 f(const Thing*) { return 10; }
+  namespace
+  {
+    i32 check(Thing* a) { return a ? 1 : 0; }
+    bool operator<(const Thing&, i32) { return true; }
+    i32 f(Thing*) { return 11; }
+
+    struct Hidden
+    {
+      i32 h = 0;
+    };
+
+    i32 probe(Hidden) { return 7; }
+    i32 open(Box<Hidden>&) { return 12; }
+  }
+  namespace utils
+  {
+    i32 check(const Thing* a) { return a ? 2 : 0; }
+    bool operator<(const Thing&, i64) { return false; }
+    i32 probe(i64) { return 8; }
+    i32 run(Thing* t) { return check(t); }
+    bool less(const Thing& t) { return t < 1; }
+    i32 viaHidden() { return probe(Hidden{}); }
+  }
+  i32 runHere(Thing* t) { return check(t); }
+}
+namespace other
+{
+  i32 f(i32) { return 0; }
+  i32 open(i64) { return 0; }
+  i32 mixed(outer::Thing* t) { return f(t); }
+  i32 boxed(outer::Box<outer::Hidden>& b) { return open(b); }
+}
+i32 main()
+{
+  outer::Thing t;
+  outer::Box<outer::Hidden> b;
+  std::println(outer::utils::run(&t), " ", outer::utils::less(t), " ", outer::runHere(&t), " ", outer::utils::viaHidden(), " ", other::mixed(&t), " ",
+               other::boxed(b));
+  return 0;
+}

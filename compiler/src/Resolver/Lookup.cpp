@@ -1116,7 +1116,52 @@ auto GlobalScope::Impl::lookupPastAlias(Decl* alias, uint32_t symbol, int depth)
   return lookupUnqualified(symbol, s->parent, nullptr, depth + 1);
 }
 
-auto GlobalScope::Impl::associatedNamespaces(const Ty* t, std::vector<Scope*>& out, int depth, std::vector<const Ty*>* visited) -> void
+namespace
+{
+  // The unnamed namespace (not inline) d is a member of, or null: past inline namespaces, whose names argument-dependent
+  // lookup finds through the namespace around them ([basic.lookup.argdep] 3), and past classes.
+  const NamespaceDecl* unnamedNamespaceOf(const Decl* d)
+  {
+    for (const Decl* p = d ? d->parent : nullptr; p; p = p->parent)
+      if (p->kind == NodeKind::NamespaceDecl && !static_cast<const NamespaceDecl*>(p)->isInline)
+        return static_cast<const NamespaceDecl*>(p)->name == UINT32_MAX ? static_cast<const NamespaceDecl*>(p) : nullptr;
+    return nullptr;
+  }
+}
+
+auto GlobalScope::Impl::keepArgumentDependent(Lookup& l, const std::vector<const NamespaceDecl*>& unnamed) -> bool
+{
+  // (two unnamed namespaces of one file in one namespace are one namespace, [namespace.unnamed] 1)
+  auto found = [&](const Decl* d) {
+    const NamespaceDecl* u = d && d->kind == NodeKind::FunctionDecl ? unnamedNamespaceOf(d) : nullptr;
+    return !u || std::any_of(unnamed.begin(), unnamed.end(), [&](const NamespaceDecl* a) { return a == u || (a->file == u->file && a->ownScope == u->ownScope); });
+  };
+  if (!l.overloads)
+    return found(l.decl);
+  size_t kept = size_t(std::count_if(l.overloads->begin(), l.overloads->end(), [&](const Entry& e) { return found(e.decl); }));
+  if (kept == l.overloads->size())
+    return true;
+  if (!kept)
+    return false;
+  std::vector<const void*> key(unnamed.begin(), unnamed.end());
+  std::sort(key.begin(), key.end());
+  std::lock_guard lock(adlOverloadsMutex);
+  std::unique_ptr<std::vector<Entry>>& set = adlOverloads[{l.overloads, std::move(key)}];
+  if (!set)
+  {
+    set = std::make_unique<std::vector<Entry>>();
+    for (const Entry& e : *l.overloads)
+      if (found(e.decl))
+        set->push_back(e);
+  }
+  l.overloads = set.get();
+  if (!found(l.decl))
+    l.decl = set->front().decl;
+  return true;
+}
+
+auto GlobalScope::Impl::associatedNamespaces(const Ty* t, std::vector<Scope*>& out, int depth, std::vector<const Ty*>* visited,
+                                             std::vector<const NamespaceDecl*>* unnamed) -> void
 {
   if (!t || depth > maxNestedLevels)
     return;
@@ -1133,15 +1178,15 @@ auto GlobalScope::Impl::associatedNamespaces(const Ty* t, std::vector<Scope*>& o
   if (t && t->kind == TyKind::Function)
   {
     for (const Ty* p : t->args)
-      associatedNamespaces(p, out, depth + 1, visited);
-    associatedNamespaces(t->inner, out, depth + 1, visited);
+      associatedNamespaces(p, out, depth + 1, visited, unnamed);
+    associatedNamespaces(t->inner, out, depth + 1, visited, unnamed);
     return;
   }
   if (t && t->kind == TyKind::MemberPointer)
   {
     if (!t->args.empty())
-      associatedNamespaces(t->args[0], out, depth + 1, visited);
-    associatedNamespaces(t->inner, out, depth + 1, visited);
+      associatedNamespaces(t->args[0], out, depth + 1, visited, unnamed);
+    associatedNamespaces(t->inner, out, depth + 1, visited, unnamed);
     return;
   }
   if (!t || !t->decl || (t->kind != TyKind::Class && t->kind != TyKind::Enum))
@@ -1157,17 +1202,19 @@ auto GlobalScope::Impl::associatedNamespaces(const Ty* t, std::vector<Scope*>& o
   // a namespace with a hashOf of its own, or from std.)
   if (s && std::find(out.begin(), out.end(), s) == out.end())
     out.push_back(s);
+  if (const NamespaceDecl* u = unnamed ? unnamedNamespaceOf(t->decl) : nullptr; u && std::find(unnamed->begin(), unnamed->end(), u) == unnamed->end())
+    unnamed->push_back(u);
   if (t->kind == TyKind::Class)
   {
     for (const Ty* a : t->args)
-      associatedNamespaces(a, out, depth + 1, visited);
+      associatedNamespaces(a, out, depth + 1, visited, unnamed);
     // A base class's namespace is associated as the class's own is ([basic.lookup.argdep] 2.2).
     if (ClassDecl* def = types.isDependent(t) ? nullptr : classDefinition(t))
     {
       std::vector<const Ty*> bases;
       directBases(t, def, bases);
       for (const Ty* b : bases)
-        associatedNamespaces(b, out, depth + 1, visited);
+        associatedNamespaces(b, out, depth + 1, visited, unnamed);
     }
   }
 }
@@ -1405,6 +1452,12 @@ auto GlobalScope::Impl::forgetMergedOverloads() -> void
     for (ClassDecl* c : hiddenFriendsDecided)
       c->hiddenFriendState.store(0, std::memory_order_relaxed); // (an edit may have added or removed one)
     hiddenFriendsDecided.clear();
+  }
+  {
+    std::lock_guard lock(adlOverloadsMutex);
+    for (auto& [key, set] : adlOverloads)
+      retiredOverloads.push_back(std::move(set));
+    adlOverloads.clear();
   }
   std::lock_guard lock(usingOverloadsMutex);
   for (auto& [key, set] : usingOverloads)

@@ -3280,12 +3280,14 @@ auto GlobalScope::Impl::constFreeFunction(uint32_t symbol, const std::vector<con
     return friends.decl == f;
   };
   std::vector<Scope*> places;
+  std::vector<const NamespaceDecl*> unnamed;
   for (const Ty* a : argTypes)
     if (const Ty* t = a ? types.stripRef(a) : nullptr; t && (t->kind == TyKind::Class || t->kind == TyKind::Enum) && t->decl)
     {
       places.push_back(operandScopeOf(t->decl));
-      associatedNamespaces(t, places); // (its bases' and its arguments' too, [basic.lookup.argdep] 2)
+      associatedNamespaces(t, places, 0, nullptr, &unnamed); // (its bases' and its arguments' too, [basic.lookup.argdep] 2)
     }
+  size_t argumentDependent = places.size(); // (the places before it argument-dependent lookup's: keepArgumentDependent)
   places.push_back(scope);
   // The private operators of the file the code is written in (design.md 15), as the walk has them: that of the
   // private scope, class or enum around scope (not the file a walk on this thread reads, which may call this
@@ -3315,15 +3317,18 @@ auto GlobalScope::Impl::constFreeFunction(uint32_t symbol, const std::vector<con
     else if (look.decl && look.decl->kind == NodeKind::FunctionDecl && seen.insert(look.decl).second)
       all.push_back(Entry{look.decl, nullptr});
   };
-  for (Scope* place : places)
-    for (Scope* s = place; s; s = s->parent)
+  for (size_t i = 0; i < places.size(); ++i)
+    for (Scope* s = places[i]; s; s = s->parent)
     {
       if (s->kind == ScopeKind::Class)
         continue; // members are no free functions, and do not hide them
       Lookup look;
       if (!lookupInScope(s, symbol, look, 0))
         continue;
-      add(withNamespaceUsings(look, 0)); // (a namespace's `using ::operator==;`: the functions it names)
+      look = withNamespaceUsings(look, 0); // (a namespace's `using ::operator==;`: the functions it names)
+      if (i < argumentDependent && !keepArgumentDependent(look, unnamed))
+        continue; // (an unnamed namespace's functions alone, which argument-dependent lookup does not see)
+      add(look);
       break;
     }
   hideGlobalsRedeclared(all, own);
