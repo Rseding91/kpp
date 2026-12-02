@@ -608,9 +608,13 @@ replacements, in the order of how much code they remove:
    only, not a conversion's C++), so the checker, codegen, the evaluator and the language server's
    inactive code treat it as any discarded branch. Its objects are destroyed at the block's end,
    as before. A label among those statements is an error (a goto from before the if could not
-   enter them): write the else. C++ instantiates the rest; code that compiles as C++ means the
-   same in kpp, which only accepts more. Specs kpp/if_constexpr_early_exit_discards_the_rest,
-   if_constexpr_early_exit_label_in_the_rest_is_error.
+   enter them): write the else. A `fallthrough;` that ends the case stays the case's last
+   statement, after the implicit else (2026-12-02, met in converted code): the instances that take
+   the open branch run on into the next case, as C++'s do, and those that take the leaving branch
+   leave; with nothing else after the if there is no implicit else. C++ instantiates the rest; code
+   that compiles as C++ means the same in kpp, which only accepts more. Specs
+   kpp/if_constexpr_early_exit_discards_the_rest, if_constexpr_early_exit_label_in_the_rest_is_error,
+   if_constexpr_early_exit_before_a_fallthrough.
 5. Typed unions (`union enum`, section 6).
 6. Real enums with `str()`, `fromStr()`, `count` and iteration (section 6). Done 2026-10-24
    except `fromStr()`, see 8.4.

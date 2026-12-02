@@ -6717,14 +6717,23 @@ namespace
         }
         if (!allConstexpr || notLeaving != 1)
           continue;
+        // A `fallthrough;` ending the statements before a case label stays the group's last statement, which the open
+        // branch's instances reach and run on into the next case, as C++'s run on without it: the converter writes it
+        // after VerseGrammar's `case '\\': if constexpr (...) { ... return S34(); }` (until 2026-12-02 it was the
+        // implicit else's, "fallthrough; is the last statement of a case ...: not inside another statement").
+        size_t restLast = segmentLast;
+        if (restLast < stmts.size() && stmts[restLast - 1]->kind == NodeKind::FallthroughStmt)
+          --restLast;
+        if (i + 1 >= restLast)
+          continue;
         BlockStmt* rest = node<BlockStmt>(*open ? (*open)->token : stmts[i + 1]->token);
         rest->implicitElse = true;
-        rest->endToken = segmentEnd;
+        rest->endToken = restLast < segmentLast ? stmts[restLast]->token : segmentEnd;
         std::vector<Stmt*> body;
         if (*open)
           body.push_back(*open);
-        body.insert(body.end(), stmts.begin() + i + 1, stmts.begin() + segmentLast);
-        for (size_t k = i + 1; k < segmentLast; ++k)
+        body.insert(body.end(), stmts.begin() + i + 1, stmts.begin() + restLast);
+        for (size_t k = i + 1; k < restLast; ++k)
           forEachNode(stmts[k], [&](Node* n)
           {
             if (n->kind == NodeKind::LabelStmt)
@@ -6733,8 +6742,8 @@ namespace
           });
         rest->stmts = makeSpanOf(body);
         *open = rest;
-        stmts.erase(stmts.begin() + i + 1, stmts.begin() + segmentLast);
-        segmentLast = i + 1;
+        stmts.erase(stmts.begin() + i + 1, stmts.begin() + restLast);
+        segmentLast = i + 1 + (segmentLast - restLast);
         changed = true;
       }
       if (!changed)
