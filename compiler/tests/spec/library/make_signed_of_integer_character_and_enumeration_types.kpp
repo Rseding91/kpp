@@ -1,0 +1,35 @@
+// spec: std::MakeSigned (C++'s std::make_signed_t, [meta.trans.sign]) of an unsigned integer type is the signed one of its size, of a signed one itself, of a character type (char, char8_t, char16_t, char32_t, wchar_t) or an enumeration the signed integer type of its size, and of a const or volatile type that type so qualified: OpenTTD's ClampTo clamps a signed value into an unsigned type's range in the signed type of the wider one's size
+// openttd: core/math_func.hpp's ClampTo, `using BiggerSignedType = typename std::make_signed<BiggerType>::type;`: "'make_signed' is not declared" (5 of its code generation's errors)
+enum class Small : u8
+{
+  A = 1
+};
+
+enum class Wide : u64
+{
+  Far = 2
+};
+
+template<typename To, typename From>
+To clampTo(From value)
+{
+  using Bigger = std::Conditional<(sizeof(From) > sizeof(To)), From, To>;
+  using BiggerSigned = std::MakeSigned<Bigger>;
+  return static_cast<To>(std::clamp<BiggerSigned>(value, std::Limits<To>::lowest(), std::Limits<To>::max()));
+}
+
+i32 main()
+{
+  std::println(std::isSame<std::MakeSigned<u8>, i8>, " ", std::isSame<std::MakeSigned<u16>, i16>, " ",
+               std::isSame<std::MakeSigned<u32>, i32>, " ", std::isSame<std::MakeSigned<u64>, i64>, " ",
+               std::isSame<std::MakeSigned<i32>, i32>, " ", std::isSame<std::MakeSigned<i8>, i8>);
+  std::println(std::isSame<std::MakeSigned<char>, i8>, " ", std::isSame<std::MakeSigned<char8_t>, i8>, " ",
+               std::isSame<std::MakeSigned<char16_t>, i16>, " ", std::isSame<std::MakeSigned<char32_t>, i32>, " ",
+               sizeof(std::MakeSigned<wchar_t>) == sizeof(wchar_t), " ", std::isSigned<std::MakeSigned<wchar_t>>);
+  std::println(std::isSame<std::MakeSigned<Small>, i8>, " ", std::isSame<std::MakeSigned<Wide>, i64>, " ",
+               std::isSame<std::MakeSigned<const u32>, const i32>, " ", std::isSame<std::MakeSigned<volatile u16>, volatile i16>, " ",
+               std::isSame<std::MakeSigned<const volatile char>, const volatile i8>);
+  std::println(clampTo<u8>(i64(-5)), " ", clampTo<u8>(i64(300)), " ", clampTo<u16>(i32(1000)), " ", clampTo<u32>(i64(-1)), " ",
+               clampTo<u32>(i64(5000000000)));
+  return 0;
+}
