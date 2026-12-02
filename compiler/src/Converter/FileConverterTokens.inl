@@ -3629,12 +3629,20 @@
         if (t.is(Kw::using_) && i + 4 < toks.size() && spelling(i + 1) == "std" && toks[i + 2].is(P::ColonColon) &&
             toks[i + 3].getKind() == TokenKind::Identifier && toks[i + 4].is(P::Semi))
         {
-          // `using std::ostream;`: the declaration goes and the file's later uses of the name are
-          // written as the library's (std::OutStream).
+          // `using std::ostream;`: the declaration goes and the name's later uses, to the end of the block it is in
+          // (the file's end at file scope), are written as the library's (std::OutStream).
           std::string name(spelling(i + 3));
           if (auto known = stdNames.find(name); known != stdNames.end())
           {
-            stdUsingNames[name] = known->second;
+            uint32_t end = i + 5;
+            for (int depth = 0; end < toks.size(); ++end)
+              if (toks[end].is(P::LBrace))
+                ++depth;
+              else if (toks[end].is(P::RBrace) && depth-- == 0)
+                break;
+            StdUsingName& used = stdUsingNames[name];
+            used.kppName = known->second;
+            used.end = std::max(used.end, end);
             removeWholeLine(t.offset, endOffset(i + 4));
             counts.add("using-declarations of std names removed");
             i += 4;
@@ -3663,9 +3671,12 @@
           }
         if (t.getKind() == TokenKind::Identifier && !stdUsingNames.empty() &&
             !(i > 0 && (toks[i - 1].is(P::Dot) || toks[i - 1].is(P::Arrow) || toks[i - 1].is(P::ColonColon))))
-          if (auto used = stdUsingNames.find(std::string(spelling(i))); used != stdUsingNames.end())
+          if (auto used = stdUsingNames.find(std::string(spelling(i)));
+              used != stdUsingNames.end() && i < used->second.end && !declaredNameAt(i))
           {
-            replace(t.offset, t.length, used->second);
+            // (A declaration of the name is its own, as atomic_queue's `friend void swap(AtomicQueueB& a, AtomicQueueB& b)`
+            // after the member swap whose body says `using std::swap;`.)
+            replace(t.offset, t.length, used->second.kppName);
             counts.add("std names of using-declarations renamed");
             continue;
           }

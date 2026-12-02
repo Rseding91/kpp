@@ -1739,8 +1739,14 @@
     const std::set<std::string>* scopedHeaders = nullptr; // their interface headers' names (zlib.h), included as "zlib.h" too
     const std::map<std::string, std::vector<std::string>>* scopedHeaderImports = nullptr; // what an include of one still imports
     // The std names this file brought in with a using-declaration (XmlTestReporter.cpp's `using
-    // std::ostream;`), by their kpp names: its later unqualified uses are the library's.
-    std::map<std::string, std::string> stdUsingNames;
+    // std::ostream;`), by their kpp names, and the `}` that ends the block it is in (the file's end at file scope; the
+    // farthest, when there are several): the name's unqualified uses before it are the library's, but a declaration of it.
+    struct StdUsingName
+    {
+      std::string kppName;
+      uint32_t end = 0;
+    };
+    std::map<std::string, StdUsingName> stdUsingNames;
     // The token after the block that has a `using namespace std::chrono;` (0: none), where std::chrono's names are
     // found bare, and the names of chrono's that block declares itself (a local `hours`), which are not chrono's.
     uint32_t chronoUsingEnd = 0;
