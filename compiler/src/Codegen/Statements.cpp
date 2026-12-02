@@ -1217,11 +1217,11 @@ auto codegen::Emitter::statement(Stmt* s) -> void
         }
         else if (returnedLocalObject(r->value))
           moveConstruct(sretAddr, lvalue(r->value), currentReturn, s); // `return result;`: the local is moved, as in C++
-        else if (const Ty* local = localObjectOfOtherClass(r->value); local && findConstructor(currentReturn, {types.rref(local)}, s))
+        else if (const Ty* local = localObjectOfOtherClass(r->value); local && returnTakesRvalue(local, s))
         {
           // `return obj;` with obj a local of another class (UniquePtr<Derived> returned as
           // UniquePtr<Base>): C++ takes the local as an rvalue first, for the converting
-          // constructor that takes one.
+          // constructor that takes one, or the implicit move or copy constructor (of a base).
           NamedCastExpr moved{};
           moved.kind = NodeKind::NamedCastExpr;
           moved.token = r->value->token;
@@ -1693,10 +1693,11 @@ auto codegen::Emitter::iteratorLoop(RangeForStmt* f, Value begin, Value end) -> 
       slot = sretAddr; // built in the caller's result, each iteration (builtInResult)
     else
       allocas += "  " + slot + " = alloca " + llType(vt, v) + "\n";
-    if (elementMadeInto(element.ty, vt) || elementConstructsInto(element.ty, vt, v))
+    if (elementMadeInto(element.ty, vt) || elementConstructsInto(element.ty, vt, v) || templateTakesObjectOf(vt, element.ty, v, true))
     {
       // `for (String name : names)` over a Vector<const char*>: made from the element (`for (Span<i32> shard : vectors)`
-      // over Vectors: by Span's constructor).
+      // over Vectors: by Span's constructor; `for (W w : ws)` by a constructor template that takes the element, an lvalue,
+      // better than the copy constructor, templateTakesObject).
       std::string addr = resultAddress(element, v);
       makeFromElement(slot, vt, addr, element.ty, v);
     }

@@ -414,6 +414,11 @@
     // The class of that local when it is not the function's result class (whose own `return obj;`
     // is a move: returnedLocalObject); null otherwise.
     const Ty* localObjectOfOtherClass(Expr* e);
+    // Whether `return obj;` with obj such a local, of class local, makes the result from it as an
+    // rvalue: the first overload resolution, the rvalue's ([class.copy.elision] 3), finds a
+    // constructor of the result's class, or the implicit copy or move constructor of a result class
+    // that local derives from and that declares no copy or move constructor (a slice).
+    bool returnTakesRvalue(const Ty* local, Node* at);
 
     Decl* returnedLocalObject(Expr* e);
 
@@ -524,12 +529,30 @@
 
     // Move-constructs the object at src into dst: through the move constructor where the class has
     // one, as a copy otherwise.
-    // Whether class c (of type t) has an implicit copy or move constructor taking a parameter of
-    // type pt (T&& or const T&) as well as a constructor template given the same argument does:
-    // the tie goes to the implicit one, no template ([over.match.best]). The implicit move
-    // constructor is declared when c declares no copy constructor, copy or move assignment and no
-    // destructor; the implicit copy constructor when c declares none ([class.copy.ctor] 6 and 8).
-    bool implicitCopyOrMoveTakes(ClassDecl* c, const Ty* t, const Ty* pt, Node* at);
+    // Whether class c (of type t) has an implicit copy or move constructor taking the argument of
+    // type given (an object of t; an lvalue's a reference) as well as a constructor template whose
+    // parameter is pt (a reference to t) or better: the tie goes to the implicit one, no template
+    // ([over.match.best]). The implicit move constructor is declared when c declares no copy
+    // constructor, copy or move assignment and no destructor; the implicit copy constructor when c
+    // declares none ([class.copy.ctor] 6 and 8).
+    bool implicitCopyOrMoveTakes(ClassDecl* c, const Ty* t, const Ty* pt, const Ty* given, Node* at);
+
+    // Whether source, an object of class t or of a class derived from t (`W c = a;`, `take(a)`, `return this.held;`, `[a]`,
+    // `for (W w : ws)`), initializes a t by a constructor template, which overload resolution among the constructors takes
+    // over the copy and move constructors in every initialization from such an object ([dcl.init] 17.6.2): a non-const
+    // lvalue of t that the template takes as t& (a forwarding `template<typename T> W(T&&)`), bound better than by the copy
+    // constructor's const t& ([over.ics.rank] 3.2.6); an xvalue of t that it takes as t&& where t has no move constructor,
+    // or a const one, which it takes as const t&& and no move constructor takes; an object of a derived class, which
+    // chooseConstructor gives it where it binds the object better than the copy and move constructors (as itself: T&& as
+    // D&), not where it takes a reference to t as they do. constructInto then runs the template, as it does for `W c(a)`.
+    // copyInit: only a constructor that converts (one marked implicit) is a candidate.
+    bool templateTakesObject(const Ty* t, Expr* source, Node* at, bool copyInit);
+    // The same for an object that presents itself as given (an element of a loop, a variable a lambda captures).
+    bool templateTakesObjectOf(const Ty* t, const Ty* given, Node* at, bool copyInit);
+
+    // Builds an object of class cls at dst from the object of type objectTy at addr, an lvalue, as `T x(object);` would
+    // (copyInit: `T x = object;`), by the constructor that takes it (a constructor template templateTakesObject chooses).
+    void constructFromPlace(const std::string& dst, const Ty* cls, const std::string& addr, const Ty* objectTy, Node* at, bool copyInit);
 
     void moveConstruct(const std::string& dst, const std::string& src, const Ty* t, Node* at);
 

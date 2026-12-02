@@ -1,0 +1,127 @@
+// spec: a forwarding constructor template (`template<typename T> implicit W(T&&)`) takes a non-const lvalue of its class as W(W&), which binds it better than the implicit copy constructor's const W& ([over.ics.rank] 3.2.6), in every initialization from one, at compile time as at run time: a direct-initialization (`W direct(a)`, `W list{a}`, a member's in a constructor, a lambda's capture) and a copy-initialization, where [dcl.init] 17.6.2 considers the constructors for an object of the class itself (`W copied = a;`, `auto deduced = a;`, a conditional of two lvalues, an argument of a W parameter or a function template's by-value one, a returned member, an array's element and an aggregate's member from braces, a loop variable from an array's or a Vector's element); a const lvalue is copied and an xvalue moved, where the implicit constructors tie with the template and win as no template ([over.match.best] 2.4), and so is a returned local or parameter (moved); clang and g++ print the same
+// found by the OpenTTD thread (2026-12-02) beside classes/constructor_template_never_takes_its_class_by_value (MultiMapIterator's by-value template)
+struct W
+{
+  W() {}
+  template<typename T>
+  implicit W(T&&) : marker(2) {}
+
+  i32 marker = 1;
+};
+
+struct Digits
+{
+  Digits& operator<<(i32 digit)
+  {
+    this.value = this.value * 10 + digit;
+    return this;
+  }
+
+  i64 value = 0;
+};
+
+i32 take(W w) { return w.marker; }
+W returnParameter(W p) { return p; }
+
+W returnLocal()
+{
+  W local;
+  return local;
+}
+
+template<typename X>
+i32 takeAny(X x)
+{
+  return x.marker;
+}
+
+struct Owner
+{
+  W get() { return this.held; }
+
+  W held;
+};
+
+struct Holder
+{
+  W w;
+};
+
+struct Member
+{
+  Member(W& w) : w(w) {}
+
+  W w;
+};
+
+struct BracedMember
+{
+  BracedMember(W& w) : w{w} {}
+
+  W w;
+};
+
+i64 variables()
+{
+  W a;
+  const W d;
+  W direct(a);
+  W list{a};
+  W copied = a;
+  auto deduced = a;
+  bool flag = true;
+  W chosen = flag ? a : copied;
+  W& ref = a;
+  W fromRef = ref;
+  W* pointer = &a;
+  W fromPointer = *pointer;
+  W fromConst = d;
+  W moved = std::move(a);
+  Digits out;
+  out << direct.marker << list.marker << copied.marker << deduced.marker << chosen.marker << fromRef.marker << fromPointer.marker;
+  out << fromConst.marker << moved.marker;
+  return out.value;
+}
+
+i64 callsAndMembers()
+{
+  W a;
+  Owner owner;
+  W array[1] = {a};
+  Holder holder{a};
+  Member member(a);
+  BracedMember braced(a);
+  Digits out;
+  out << take(a) << takeAny(a) << owner.get().marker << returnParameter(a).marker << returnLocal().marker;
+  out << array[0].marker << holder.w.marker << member.w.marker << braced.w.marker;
+  return out.value;
+}
+
+i64 loopsAndCaptures()
+{
+  W a;
+  Digits out;
+  W elements[2];
+  for (W w : elements)
+    out << w.marker;
+  std::Vector<W> vector(2);
+  for (W w : vector)
+    out << w.marker;
+  auto captured = [a] { return a.marker; };
+  auto initCapture = [c = a] { return c.marker; };
+  auto defaultCapture = [=] { return a.marker; };
+  out << captured() << initCapture() << defaultCapture();
+  return out.value;
+}
+
+constexpr i64 VARIABLES = variables();
+constexpr i64 CALLS_AND_MEMBERS = callsAndMembers();
+constexpr i64 LOOPS_AND_CAPTURES = loopsAndCaptures();
+
+i32 main()
+{
+  std::println(variables(), " ", VARIABLES);
+  std::println(callsAndMembers(), " ", CALLS_AND_MEMBERS);
+  std::println(loopsAndCaptures(), " ", LOOPS_AND_CAPTURES);
+  return 0;
+}

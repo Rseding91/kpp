@@ -335,17 +335,54 @@ auto GlobalScope::Impl::chooseConstructor(const Ty* classType, const std::vector
   // `View copied(owned)`, an Owned derived from View, ran View(const Field&) (99 where C++ prints 2, silently; Unreal's
   // private FCbObjectView(const FCbFieldView&) for FCbWriter::AddObject's `FCbObjectView(Value)` of an FCbObject), and
   // with D deriving from P and Other `P p(d)` ran P(const Other&). The class's own type is constructInto's copy already.
+  // A template is weighed by its parameter as the value deduces it. One that is a reference to the class itself binds the
+  // value by the derived-to-base conversion the implicit copy constructor's const P& and move constructor's P&& bind it by:
+  // a const lvalue reference ties with the copy's (and with an rvalue the move's binds better, [over.ics.rank] 3.2.3), and
+  // the implicit constructor wins as no template ([over.match.best] 2.4); a reference that is not const binds a non-const
+  // lvalue better than the copy's const P& (3.2.6); an rvalue reference binds an rvalue better than the copy's const P&,
+  // and as well as the implicit move's P&& or worse (a const P&&, 3.2.6) where the class has one and the value is not
+  // const. Until 2026-12-02 a template was always kept: `template<class K, u32 N> F(const F<K, N>& other)`, a conversion
+  // from another specialization, ran for an object of a class derived from F<K, N> itself where C++ copies, silently (the
+  // game's FixedPointNumberTemplate given a UtilityConstants Const<Weight>, `return UtilityConstants::instance().
+  // defaultItemWeight;`).
   if ((chosen || ambiguous) && argTypes.size() == 1 && argTypes[0])
     if (const Ty* a = types.unqualified(types.stripRef(argTypes[0]));
         a != p && a->kind == TyKind::Class && !types.isDependent(a) && isBaseClass(p, a))
     {
       SpecialMembers declared = specialMembersOf(def, p);
+      // (the implicit move constructor beside the implicit copy one: none where the class declares a copy or move
+      // assignment or a destructor, [class.copy.ctor] 8)
+      bool implicitMove = !declared.copyAssign && !declared.copyAssignNonConst && !declared.moveAssign && !declared.destructor;
+      bool movable = argTypes[0]->kind != TyKind::LRef && !types.stripRef(argTypes[0])->isConst; // (a non-const rvalue)
       // How f takes the value beside the implicit copy or move: 1 worse, 0 as well, -1 better or not known here.
       auto besideImplicit = [&](FunctionDecl* f)
       {
-        if (!f->templateParams.empty() || f->params.empty())
+        if (f->params.empty())
           return -1;
-        const Ty* param = declaredTypeOf(f->params[0], all.empty() ? nullptr : &all, 0);
+        const Ty* param = nullptr;
+        if (f->templateParams.empty())
+          param = declaredTypeOf(f->params[0], all.empty() ? nullptr : &all, 0);
+        else
+        {
+          Subst deduced = all;
+          const Ty* ft = declaredTypeOf(f, deduced.empty() ? nullptr : &deduced, 0);
+          if (!ft || ft->kind != TyKind::Function)
+            return -1;
+          deduceCall(f, ft, argTypes, deduced);
+          if (!fillDefaultTemplateArgs(f, deduced))
+            return -1;
+          param = declaredTypeOf(f->params[0], &deduced, 0);
+          if (param && param->kind == TyKind::Pack)
+            param = param->args.size() == 1 ? param->args[0] : nullptr;
+          if (param && param->isKnown() && !types.isDependent(param) && types.unqualified(types.stripRef(param)) == p)
+          {
+            if (!param->isReference())
+              return 1; // (`template<class K, u32 N> F(F<K, N> other)`: never instantiated to take the class by value, as above)
+            if (param->kind == TyKind::LRef)
+              return types.stripRef(param)->isConst ? 1 : -1;
+            return movable && implicitMove ? 1 : -1;
+          }
+        }
         if (!param || !param->isKnown() || types.isDependent(param))
           return -1;
         int rank = conversionRank(argTypes[0], param);

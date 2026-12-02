@@ -1255,6 +1255,14 @@ kpp/typed_union_plain_alternatives_compare_as_one_integer). `VariantAlternative<
 compiler's, as std::variant_alternative_t). Spec snippets: kpp/typed_union_comparisons,
 kpp/typed_union_variant_alternative.
 
+The converter's union for a std::variant has std::variant's API for the code it does not rewrite: `get<T>()`,
+`holds<T>()`, `getIf<T>()`, `emplace<T>(args...)`, `index()`, and since 2026-12-02 `size` (its number of alternatives)
+and `get<I>()` (`&`, `const&` and `&&`), what the stdlib's visit, variantSize and get<I> read: a std::visit whose
+variant the converter cannot tell (it writes the others as a switch over the alternatives) visits the union as
+std::visit does. Until then the stdlib's visit, chosen by the union's index(), was "the constexpr variable count is no
+constant" (OpenTTD: 4 calls; cppinput variant_visit_the_converter_cannot_tell_visits_the_union). A union written in
+kpp has none of them, and visit or get of it is an error (kpp/typed_union_variant_api_is_error).
+
 `u[Name] = x` and `u = x` are std::variant's assignment ([variant.assign]):
 - x is evaluated first, a temporary `T(...)` included: it may read what the union holds, directly or
   through a reference, and if that throws the union keeps its alternative.
@@ -2895,6 +2903,12 @@ As converted (thread C, 2026-11-02; the C libraries' harnesses byte-identical):
 - Not yet: declarations the converter's parse does not read (zstd_compress.c's
   ZSTD_encodeSequences family, after a parse error at `FSE_CTable const*`), which keep their
   `static`.
+- A source file's own declaration of a function that the program defines nowhere with its parameters, and that the
+  file never names again, goes (2026-12-02): C++ sees it in that translation unit only, where nothing calls it (a call
+  would not link), and in kpp every file would see it beside the program's function of its name. OpenTTD's
+  dedicated_v.cpp declares `extern bool SafeLoad(..., struct LoadFilter *lf = nullptr);`, which openttd.cpp defines
+  with a std::shared_ptr<LoadFilter>: openttd.cpp's two calls were ambiguous between the two. One the file names
+  stays, as before.
 
 ### 16. Library scopes: qualified by default, a library may be unscoped (decided 2026-11-01)
 

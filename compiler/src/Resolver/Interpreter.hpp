@@ -581,6 +581,30 @@
   // Whether copying an object of class t (or an array of them) runs code: a copy or move constructor
   // that is not trivial (a user-provided one, a member's or a base's). Otherwise a copy is the value.
   bool constCopyRunsCode(const Ty* t);
+  // The constructor template that makes a t from an object of class t or of a class derived from t, given as given (its type
+  // and category: t& a non-const lvalue, const t&& a const xvalue, D a prvalue of a derived class), as codegen's
+  // templateTakesObjectOf chooses it: one that overload resolution among the constructors takes over the copy and move
+  // constructors (a forwarding `template<typename T> W(T&&)` given a non-const lvalue of t, an xvalue of a t that has no move
+  // constructor, a const xvalue, an object of a derived class it binds as itself). implicitOnly: one that converts (a
+  // copy-initialization's).
+  // Its arguments as deduced in deduced, when given. Null where the copy or move constructor is chosen (or a slice).
+  FunctionDecl* constTemplateTakes(const Ty* t, const Ty* given, bool implicitOnly, Subst* deduced);
+  // Whether class t declares a constructor template (the cheap test before constTemplateTakes).
+  bool constHasConstructorTemplate(const Ty* t);
+  // Whether a constructor template makes a copy or a move of an object of class t (constTemplateTakes for t&, t&& or const t&&).
+  bool constCopyRunsTemplate(const Ty* t);
+  // The constructor template that makes a t from an object of class object (t or one derived from it) of category (0 a
+  // prvalue, 1 an lvalue, 2 an xvalue) at place at, where one is chosen (constTemplateTakes); copyInit: whether the
+  // initialization is a copy-initialization (only a constructor marked implicit converts), nullopt where not known. Refused
+  // (*refuse, no constant) where the choice depends on what the evaluation does not know: whether the object is const (its
+  // place not known), whether a template not marked implicit is a candidate.
+  FunctionDecl* constObjectTemplate(const Ty* t, const Ty* object, uint8_t category, const std::optional<ConstPlace>& at, std::optional<bool> copyInit,
+                                    Subst& deduced, bool& refuse);
+  // A t made from v, an object of a class derived from t (of category, at place at), by the constructor template that takes
+  // the object itself over the copy and move constructors, which take it only converted to t (constObjectTemplate); nullopt
+  // where none does (a slice), and where the choice is not known or the constructor gives no constant (*refused).
+  std::optional<ConstValue> constFromDerived(const Ty* t, const ConstValue& v, uint8_t category, const std::optional<ConstPlace>& at,
+                                             std::optional<bool> copyInit, int depth, bool& refused);
 
   // An expression's value category for the copy of a class object it initialises: 0 a prvalue (the
   // object itself), 1 an lvalue (copied), 2 an xvalue (moved). source: what `move(x)`, a
@@ -1162,6 +1186,11 @@
   // Whether e names, alone, an object of the running function itself: a local or a by-value
   // parameter, not a reference (what `return e;` moves).
   bool constOwnLocal(Expr* e, const TypeContext& ctx);
+  // `return e;` of such an object (not const) of another class than t, the result's: made from it as an rvalue, first
+  // ([class.copy.elision] 3), as codegen makes it, by the constructor of t that takes the rvalue, or by t's implicit copy or
+  // move constructor where its class derives from t (a slice); nullopt where neither takes it (the return takes it as an
+  // lvalue then) or it is no such object.
+  std::optional<std::optional<ConstValue>> constReturnOtherLocal(Expr* e, const Ty* t, const TypeContext& ctx, int depth);
   // The type of the rvalue reference local or parameter e names (`C&& r`, possibly parenthesized),
   // null for anything else: `return r;` moves from it unless it refers to a const object.
   const Ty* constRvalueReferenceLocal(Expr* e, const TypeContext& ctx);

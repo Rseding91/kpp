@@ -1397,6 +1397,18 @@
                                 indent + "  template<typename T, typename... Args>\n" + indent + "  T& emplace(Args&&... args) { " + loop +
                                 "{ this->~" + u + "(); new (this) " + u + "(a.tag, T(std::forward<Args>(args)...)); return (*this)[a]; } }\n" + indent +
                                 "  size_t index() const { return size_t(this->tag()); }\n";
+          // std::variant_size_v and get<I>, the alternative at an index only an instantiation knows, beside index(): what
+          // the stdlib's visit, variantSize and get<I> ask of a variant, so that a std::visit the converter could not
+          // tell the variant of visits the union as std::visit does ([variant.visit]) and a std::variant_size_v of it
+          // is its alternatives' number. (Until 2026-12-02 neither was there, and the stdlib's visit of the union,
+          // chosen by its index(), was "the constexpr variable count is no constant": OpenTTD's `std::visit(v,
+          // param.data)` over a range-for's `const auto &param`, and three more.)
+          std::string byIndex = "for constexpr (auto a : alternatives(" + u + ")) if constexpr (i32(a.tag) == I) ";
+          std::string alternative = "std::VariantAlternative<I, " + u + ">";
+          generic += indent + "  static constexpr i32 size = " + std::to_string(v.info->alternatives.size()) + ";\n" + indent +
+                     "  template<i32 I>\n" + indent + "  " + alternative + "& get() & { " + byIndex + "return (*this)[a]; }\n" + indent +
+                     "  template<i32 I>\n" + indent + "  const " + alternative + "& get() const& { " + byIndex + "return (*this)[a]; }\n" + indent +
+                     "  template<i32 I>\n" + indent + "  " + alternative + "&& get() && { " + byIndex + "return std::move((*this)[a]); }\n";
           std::string declaration = indent + "union enum " + u + "\n" + indent + "{\n" + indent + "  { " + list + " }\n" + equality + generic + indent + "};";
           if (v.anonymous)
           {
