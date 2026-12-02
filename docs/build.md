@@ -629,6 +629,12 @@ void build(Project& project)
   generated solution's folder *Solution Items* (a solution folder: it builds nothing, and Go To File
   finds it). A file that is not there makes `--generate-visual-studio-files` an error. VS Code's
   files need nothing: it shows the whole directory. Tested by `tests/project.ps1` (matrix).
+  2026-12-02 (kovarex: the mods' locale and Lua files): a path may be a pattern, `*` and `?` within a
+  name and `**` for any number of directories (none too): `project.solutionFile("data/base/**/*.lua")`
+  lists every Lua file below data/base, sorted; one that matches no file is an error too. build.kpp itself
+  is listed without being named. Each file is in a folder of *Solution Items* per directory below the
+  project's (data, base in it, prototypes in that), as the files are on disk, and once however many
+  patterns name it; a file outside the project's directory is in *Solution Items* itself.
 - **`kpp --test [names] [-- runner arguments]`** builds and runs the tests (design.md, "Native
   tests") of the executables and libraries named, all when none is: each one's roots, a
   library's test roots too, through `kpp --test` with its build's options. `kpp --test -- --filter
@@ -1172,7 +1178,7 @@ kpp --generate-visual-studio-files --generate-vs-code-files <build options> --ex
   source file is listed, in folders by source root and directory, the standard library as
   *Standard Library*, each used kpp library as *Libraries\NAME* (its roots' names below that when it
   has several; 2026-11-05: by its root's name alone, gorating's src and every library's src were one
-  folder), and build.kpp's `solutionFile()`s in the solution folder *Solution Items*. Each configuration's Build, Rebuild and Clean: a project's `kpp NAME CONFIGURATION
+  folder), and build.kpp with its `solutionFile()`s in the solution folder *Solution Items* (a folder in it per directory). Each configuration's Build, Rebuild and Clean: a project's `kpp NAME CONFIGURATION
   --msvc-diagnostics`, the same with `--rebuild`, and with `--clean`; a build of sources (no build.kpp)
   has Clean stop its compile server (`kpp --stop-server` with the build's arguments) and delete the
   files `--clean` deletes, and Rebuild do that, then build. Project files written before 2026-11-08

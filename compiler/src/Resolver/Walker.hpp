@@ -523,7 +523,7 @@
     // `UniquePtr<Thing, CountingDeleter>` with a one-parameter UniquePtr: more template arguments
     // than the class (or alias) template has parameters, and no pack to take the rest, is a
     // compile error, as in C++ (the extra argument was dropped silently).
-    void checkTemplateArgumentCount(NamedType* t, const Lookup& l);
+    void checkTemplateArgumentCount(NamedType* t, const Lookup& found);
 
     // `InfiniteRectangle<double>` with `template<ConvertibleToBool T> class InfiniteRectangle`: a
     // class template's constrained parameter checked for the arguments written, as C++ checks it
@@ -1145,6 +1145,10 @@
     // `sizeof(view[0])` of a variable whose element through the subscripts a class's operator[] gives: the parser's
     // reading of them as an expression (ArrayType::asIndex), to take in place of the array type, or none.
     Expr* subscriptsThroughOperator(Type* t);
+
+    // A template argument the parser read as a function type and as a call (FunctionType::asCall) whose type reading names
+    // what is no type (`Holder<std::size(values)>`): the call is all it can be, and the walk takes it.
+    bool onlyCallReading(FunctionType* f);
 
     // A lambda whose body names a Text (or a closure capturing one) of the function around it: its
     // closure holds the Text, so it is valid during the call only (holdsText).
