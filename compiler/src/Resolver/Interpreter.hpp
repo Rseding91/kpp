@@ -1009,6 +1009,9 @@
   // `&r` and `&this` are its address (`addr(FIRST) == &FIRST`), as in C++; they held a copy of its value, whose address
   // was the evaluation's (no constant). Nullopt for anything else (a bit field, a thread_local, a reference variable).
   std::optional<ConstPlace> constStaticPlace(Expr* x, const TypeContext& ctx, int depth);
+  // The place among the statics of an Address of a variable of static storage duration, or of a part of one, whose type
+  // is type (an element an iterator into a static array points at, constRangeFor); nullopt for anything else.
+  std::optional<ConstPlace> constStaticTargetPlace(const ConstTarget& target, const Ty* type, int depth);
 
   // An Address of the object at place (a binding of a running frame, a part of it): the serial
   // its binding is named by from now on; of a static's (constStatics), the variable's address.

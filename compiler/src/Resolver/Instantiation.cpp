@@ -1514,6 +1514,7 @@ auto GlobalScope::Impl::deduceFromGuides(ClassDecl* cls, const std::vector<const
     return nullptr;
   const Ty* best = nullptr;
   FunctionDecl* bestGuide = nullptr;
+  const Ty* bestParams = nullptr; // (bestGuide's type under its deduced arguments)
   for (FunctionDecl* g : it->second)
   {
     if ((copyInit && (g->flags & DF_Explicit)) || !takesArgumentCount(g, argTypes.size()))
@@ -1565,10 +1566,32 @@ auto GlobalScope::Impl::deduceFromGuides(ClassDecl* cls, const std::vector<const
         return true;
       return !moreSpecialized(b, a, argTypes.size(), nullptr) && constraintsSubsume(a, b) && !constraintsSubsume(b, a);
     };
-    if (best && !strictlyBetter(r, ranks) && (strictlyBetter(ranks, r) || !beats(g, bestGuide)))
+    // Their conversions of the arguments first ([over.match.best] 2.1), as a call's candidates' (chooseAmong): the ranks,
+    // and of two of one rank to related types C++'s tie-breakers (relatedTargetsOrder). An object of a class derived from
+    // Array binds `Span(Array<T, N>&)` and `Span(const Array<T, N>&)` alike as a conversion to its base, and the first
+    // takes it, adding no const ([over.ics.rank] 3.2.6), where until 2026-12-02 the second, the more specialized, did:
+    // OpenTTD's `std::span span{collection}` of a TypedIndexContainer was a span of const elements, silently. -1: g's
+    // the better, 1: best's.
+    auto conversions = [&]() -> int
+    {
+      bool gBetter = false, bestBetter = false;
+      for (size_t i = 0; i < r.size() && i < ranks.size(); ++i)
+      {
+        int order = r[i] < ranks[i] ? -1 : r[i] > ranks[i] ? 1 : 0;
+        const Ty* argument = argTypes[i] ? types.unqualified(types.stripRef(argTypes[i])) : nullptr;
+        if (order == 0 && r[i] >= 1 && r[i] <= 3 && argument && argument->kind != TyKind::Nullptr && i < inst->args.size() &&
+            i < bestParams->args.size())
+          order = relatedTargetsOrder(argument, inst->args[i], bestParams->args[i]);
+        gBetter = gBetter || order < 0;
+        bestBetter = bestBetter || order > 0;
+      }
+      return gBetter && !bestBetter ? -1 : bestBetter && !gBetter ? 1 : 0;
+    };
+    if (int order = best ? conversions() : -1; order > 0 || (order == 0 && !beats(g, bestGuide)))
       continue;
     best = result;
     bestGuide = g;
+    bestParams = inst;
     ranks = std::move(r);
   }
   return best;
@@ -3313,6 +3336,25 @@ auto GlobalScope::Impl::computeDeclaredType(Decl* d, const Subst* subst, int dep
       // const elements; one whose type is deduced stays as deduced.
       if ((v->flags & DF_Constexpr) && t && t->isKnown() && !t->isReference() && !containsAuto(t))
         t = t->kind == TyKind::Array ? types.array(types.qualified(t->inner, true, false), t->count) : types.qualified(t, true, false);
+      // `static constexpr auto parts = { Part(A), Part(B) };`, `constexpr auto numbers = { 5, 6, 7 };`: an InitializerList of the
+      // elements' type ([dcl.type.auto.deduct] 4), from the copy of the initializer that a walk of its own types under the
+      // class's arguments (constInitializerOf, the copy constant evaluation reads): a class template's instance has its own
+      // elements' types, and a use before its file's walk reaches the declaration the type that a use after it has. Until
+      // 2026-12-02 an instance's member stayed `auto` (codegen's "the type const auto of NameExpr": OpenTTD's goal_gui widgets).
+      if (containsAuto(t) && !t->isReference() && v->init && v->init->kind == NodeKind::BraceInitExpr && !v->bracedInit && v->templateParams.empty() &&
+          !(v->parent && v->parent->kind == NodeKind::FunctionDecl))
+      {
+        Span<Decl*> classParams = v->parent && v->parent->kind == NodeKind::ClassDecl ? effectiveParams(v->parent) : Span<Decl*>{};
+        Subst ofClass; // (the class's arguments alone, the record's key, as constValueOfDecl has them)
+        for (Decl* p : classParams)
+          if (const Ty* a = subst ? subst->find(p) : nullptr)
+            ofClass.pairs.push_back({p, a});
+        if (ofClass.pairs.size() == classParams.size()) // (none for the template itself: the walk deduces its own)
+          if (Expr* walked = constInitializerOf(v, ofClass.empty() ? nullptr : &ofClass); walked && walked != v->init && walked->kind == NodeKind::BraceInitExpr)
+            if (const Ty* list = initializerListOfElements(static_cast<BraceInitExpr*>(walked)))
+              if (const Ty* deduced = deduceVariable(v, t, list, walked); deduced && deduced->isKnown() && !containsAuto(deduced))
+                return (v->flags & DF_Constexpr) && !deduced->isReference() ? types.qualified(deduced, true, false) : deduced;
+      }
       if (containsAuto(t) && v->init && subst && !subst->empty() && v->parent && v->parent->kind == NodeKind::ClassDecl &&
           (v->flags & DF_Static))
       {

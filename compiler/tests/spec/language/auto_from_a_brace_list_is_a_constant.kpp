@@ -1,0 +1,67 @@
+// spec: a variable whose type `auto` deduces from a brace list, an InitializerList of its elements' type ([dcl.type.auto.deduct] 4), has that type wherever it is used, above its declaration too, and is a constant as one written with that type: at namespace scope, as a class's static member and as a class template's (`static constexpr auto parts = { Part(A), Part(B) };`, each instance's of its own elements), a copy of one (`constexpr auto first = Widgets<1, 2>::parts;`), and a local of a constexpr function's run, in a function template's instance too
+// found by the OpenTTD thread (2026-12-02): goal_gui's `constexpr auto _nested_goal_question_widgets_question = NestedGoalWidgets<...>::widgetparts;`, a class template's `static constexpr auto widgetparts = { NWidget(...), ... };`, was codegen's "the type const auto of NameExpr" at each use of the window descriptions it fills; a copy of a non-template one was "the constexpr variable ... is no constant", a constexpr function with such a local "a condition the compiler cannot evaluate", and a use above the declaration codegen's "the type <unknown> of NameExpr"
+usize countAbove() { return later.size(); }
+
+struct Part
+{
+  i32 v = 0;
+};
+
+template<i32 A, i32 B> struct Widgets
+{
+  static constexpr auto parts = { Part(A), Part(B) };
+};
+
+struct Plain
+{
+  static constexpr auto parts = { Part(5), Part(6), Part(7) };
+};
+
+const auto later = { 1, 2, 3, 4 };
+constexpr auto numbers = { 5, 6, 7 };
+constexpr auto copied = numbers;
+private constexpr auto first = Widgets<1, 2>::parts;
+private constexpr auto plain = Plain::parts;
+private const auto second = Widgets<3, 4>::parts;
+
+constexpr i32 sum()
+{
+  auto values = { 1, 2, 3 };
+  i32 s = 0;
+  for (i32 v : values)
+    s += v;
+  return s;
+}
+
+template<typename T> constexpr T sumOf(T a, T b)
+{
+  auto values = { a, b, T(1) };
+  T s = 0;
+  for (T v : values)
+    s += v;
+  return s;
+}
+
+i32 total(std::Span<const Part> parts)
+{
+  i32 sum = 0;
+  for (const Part& p : parts)
+    sum += p.v;
+  return sum;
+}
+
+static_assert(sum() == 6);
+static_assert(sumOf(2, 3) == 6);
+static_assert(sumOf<i64>(4, 5) == 10);
+static_assert(copied.size() == 3);
+static_assert(Widgets<1, 2>::parts.size() == 2);
+
+i32 main()
+{
+  std::println(total(first), " ", total(plain), " ", total(Widgets<3, 4>::parts), " ", total(second));
+  i32 n = 0;
+  for (i32 x : copied)
+    n += x;
+  std::println(n, " ", first.size(), " ", sum(), " ", sumOf(2, 3), " ", countAbove());
+  return 0;
+}

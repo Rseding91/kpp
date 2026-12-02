@@ -1,0 +1,16 @@
+// Box's members, out of its class: what an instance finds wrong in them is this file's
+//
+//
+//
+//
+template <typename T>
+i32 Box<T>::count()
+{
+  return nothere::count_if(T::values());
+}
+
+template <typename T>
+i32 Box<T>::size(std::StringView name)
+{
+  return i32(name.size()) + T::take({"abc", 2});
+}

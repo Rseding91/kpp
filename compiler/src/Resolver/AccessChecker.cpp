@@ -714,8 +714,9 @@ auto GlobalScope::Impl::convertsOnlyAccessibly(Node* node, FunctionDecl* fn, con
   }
 }
 
-auto GlobalScope::Impl::checkAccessIn(Decl* d, const Ty* self) -> void
+auto GlobalScope::Impl::checkAccessIn(Decl* d, const Ty* self, Node* root) -> void
 {
+  Node* top = root ? root : d;
   FunctionDecl* fn = d->kind == NodeKind::FunctionDecl ? static_cast<FunctionDecl*>(d) : nullptr;
   std::vector<Scope*> context;
   accessContext(d, context);
@@ -727,9 +728,9 @@ auto GlobalScope::Impl::checkAccessIn(Decl* d, const Ty* self) -> void
   std::unordered_set<const Node*> discarded;
   auto skipped = [&](Node* n)
   {
-    return discarded.count(n) || (n != d && n->kind == NodeKind::ClassDecl && !static_cast<ClassDecl*>(n)->isClosure);
+    return discarded.count(n) || (n != top && n->kind == NodeKind::ClassDecl && !static_cast<ClassDecl*>(n)->isClosure);
   };
-  forEachNodeExcept(d, [&](Node* n)
+  forEachNodeExcept(top, [&](Node* n)
   {
     if (skipped(n))
       return;
@@ -1004,6 +1005,20 @@ auto GlobalScope::Impl::checkConstexprVariable(VariableDecl* v, const Ty* t, con
   layoutNeeded = false;
   constWhy().clear();
   std::optional<ConstValue> value = constInitialize(t, v->init, ctx, 0);
+  // A reference bound to a variable of static storage or a part of one (`constexpr const Tile& first = tiles[0];`): an
+  // address constant ([expr.const] 13), whether or not a constant expression may read the value it refers to (a const
+  // array of no constexpr): the code generator binds it to the variable. Until 2026-12-02 its value was read: no constant.
+  if (!value && t->isReference() && v->init)
+    value = constOutermost(
+        [&]() -> std::optional<ConstValue>
+        {
+          std::optional<ConstDesignated> a = constDesignated(v->init, ctx, 1);
+          if (!a || a->target.storage || !a->target.decl || a->target.decl->kind != NodeKind::VariableDecl || (a->target.decl->flags & DF_ThreadLocal) ||
+              !a->type || a->type->isReference())
+            return std::nullopt;
+          return ConstValue::address(types.pointer(a->type), a->target);
+        },
+        0);
   std::string why = value ? std::string() : constWhy();
   bool needed = layoutNeeded;
   exactLayoutOnly = outerExact;
@@ -1030,10 +1045,20 @@ auto GlobalScope::Impl::constOfDecl(Decl* d, const TypeContext& ctx, int depth, 
   return v->i;
 }
 
-auto GlobalScope::Impl::constDeducedType(VariableDecl* v, const Ty* written) -> const Ty*
+auto GlobalScope::Impl::constDeducedType(VariableDecl* v, const Ty* written, Expr* walked) -> const Ty*
 {
   const Ty* cached = v->cachedType.load(std::memory_order_acquire);
   auto concrete = [&](const Ty* t) { return t && t->isKnown() && !types.isDependent(t) && !mentionsUnknown(t); };
+  // `constexpr auto numbers = { 5, 6, 7 };`: an InitializerList of the elements' type ([dcl.type.auto.deduct] 4), from the
+  // initializer as walked: the copy evaluated (a class template's instance's, of its own elements' types), else the
+  // variable's own (a local of the function run). Until 2026-12-02 its type was `auto`, as which no list is made: a copy of
+  // such a constant was "no constant", and a constexpr function with such a local one that "the compiler cannot evaluate".
+  if (written && containsAuto(written) && !written->isReference() && v->init && v->init->kind == NodeKind::BraceInitExpr && !v->bracedInit)
+  {
+    Expr* list = walked && walked->kind == NodeKind::BraceInitExpr ? walked : v->init;
+    if (const Ty* elements = initializerListOfElements(static_cast<BraceInitExpr*>(list)); concrete(elements))
+      return types.qualified(elements, written->isConst || (v->flags & DF_Constexpr), written->isVolatile);
+  }
   // `auto b = a;` of a class: the class the walk deduced (else the initializer's), so that b is made
   // as `T b = a;` makes it, by T's copy constructor; as `auto` it was a copy of a's value with the
   // constructor skipped (a counting copy constructor counted 0 at compile time, 1 at run time, D
@@ -1157,8 +1182,8 @@ auto GlobalScope::Impl::constValueOfDecl(Decl* d, const TypeContext& ctx, int de
     if (evaluating)
       if (auto known = constGlobalValues().find(key); known != constGlobalValues().end())
         return known->second;
-    std::optional<ConstValue> value = constInitialize(constDeducedType(v, convertType(v->type, ictx, depth + 1)),
-                                                      constInitializerOf(def, ofClass.empty() ? nullptr : &ofClass), ictx, depth + 1);
+    Expr* init = constInitializerOf(def, ofClass.empty() ? nullptr : &ofClass);
+    std::optional<ConstValue> value = constInitialize(constDeducedType(v, convertType(v->type, ictx, depth + 1), init), init, ictx, depth + 1);
     if (evaluating && value)
       constGlobalValues().emplace(std::move(key), *value);
     return value;

@@ -903,7 +903,8 @@
     // the rule codegen and the interpreter follow (chooseConstructor; design.md 24). In a template's instance too, as
     // its instance's error; not from a class with a conversion operator (which may make the T the copy constructor
     // takes): codegen still reports those.
-    void checkConstruction(const Ty* t, Span<Expr*> args, uint32_t token);
+    // initialized: what a member initializer making it names (checkBracedConstruction).
+    void checkConstruction(const Ty* t, Span<Expr*> args, uint32_t token, Decl* initialized = nullptr);
     // The constructor of a class template's instance that a construction chose: checked in that instance (demandMember); a
     // constructor template's instance for the arguments' types (instantiateFunction).
     void demandConstructor(const Ty* c, FunctionDecl* chosen, const std::vector<const Ty*>& argTypes);
@@ -1047,12 +1048,17 @@
     // "write `Color{1, 0, 0}`, not `{1, 0, 0}`", whatever they reach (a constructor, an aggregate, a container,
     // `{}`); not for an InitializerList parameter, nor one a template parameter would be deduced from (no C++
     // either). refused: set at the arguments reported.
-    void checkBracedArguments(FunctionDecl* f, const Ty* fnTy, const Span<Expr*>& args, std::vector<bool>* refused = nullptr);
-    // A construction's arguments of class t, as checkBracedArguments, by the constructor they choose.
-    void checkBracedConstruction(const Ty* t, const Span<Expr*>& args);
+    // delegated: f is a constructor that the walked one delegates to (`: Range({}, last)`), whose parameters' types a fix may
+    // write as its class template does (spelledInItsTemplate).
+    void checkBracedArguments(FunctionDecl* f, const Ty* fnTy, const Span<Expr*>& args, std::vector<bool>* refused = nullptr, bool delegated = false);
+    // A construction's arguments of class t, as checkBracedArguments, by the constructor they choose. initialized: what
+    // the member initializer constructing it names, if one does: a data member (`: list({})`), a base, or the class
+    // itself when the constructor delegates.
+    void checkBracedConstruction(const Ty* t, const Span<Expr*>& args, Decl* initialized = nullptr);
     // The error of braced list b given for a parameter of type to (p: as declared, or null for an implicit
-    // constructor's), naming the fix: `T{...}`, `nullptr` or the value for a pointer.
-    void refuseBracedArgument(BraceInitExpr* b, const Ty* to, ParamDecl* p);
+    // constructor's), naming the fix: `T{...}`, `nullptr` or the value for a pointer. own: the parameter or data member
+    // that the walked constructor gives b to in its own instance, whose type a fix may write as the class template does.
+    void refuseBracedArgument(BraceInitExpr* b, const Ty* to, ParamDecl* p, Decl* own = nullptr);
     // Whether braced list b, a function argument for a parameter of type to, must name its type: any but an
     // InitializerList parameter's (rule 1), and not the checker's own text lists.
     bool bracedArgumentNamesNoType(BraceInitExpr* b, const Ty* to);
@@ -1061,6 +1067,13 @@
     // no template arguments by its namespaces and classes; else empty (a printed type is not always kpp:
     // `int32`).
     std::string spelledParameterType(ParamDecl* p, const Ty* to);
+    // In an instance of a class template, walking a constructor written in the class, the type of d (a parameter of
+    // another of its constructors, or a data member, written in the class) as the template writes it, when that is a
+    // dependent type that names to here (`Tenum`, `std::Span<SortFunction * const>`): a fix that every instance agrees on,
+    // where the type's own spelling differs by instance. Only for d of the same instance (refuseBracedArgument's own): the
+    // same words in another instance's call (`Range<Weekday>({}, x)` inside Range<Tenum>) name Weekday in one instance
+    // only. Else empty.
+    std::string spelledInItsTemplate(Decl* d, const Ty* to);
     // A type as kpp code writes it (`Pair<BlueprintRecordID, f32>`, `geo::Point*`, `Timer<Calendar>::Trigger`), or
     // empty where it cannot (a partial specialization's own arguments, a function type); and the namespaces and
     // classes before a name declared in d (`CircuitNetworkHelper::`), none where they cannot be written.

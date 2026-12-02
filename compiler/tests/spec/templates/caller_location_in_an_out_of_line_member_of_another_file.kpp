@@ -1,0 +1,14 @@
+// spec: a class template's member defined out of the class in another file has its own file's places in a constant it evaluates: a CallerLocation default argument of a consteval call is the line of the call in that file, in a constant as at run time
+// found by the OpenTTD thread (2026-12-02), with templates/instance_error_in_an_out_of_line_member_of_another_file_is_error: an instance of such a member was walked with its class's file's tokens, where the call had no place when that file was the shorter, "the call of consteval lineOf is no constant"
+template <typename T>
+class Box
+{
+public:
+  static void report();
+};
+
+i32 main()
+{
+  Box<i32>::report();
+  return 0;
+}

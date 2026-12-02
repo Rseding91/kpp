@@ -2668,6 +2668,17 @@ Expr* GlobalScope::instanceInitializer(VariableDecl* v, const TemplateArgs& args
         w.bindTemplateAddresses(copy, declared);
         w.checkInitialization(v, copy, initTy, declared);
       }
+      // And what it names against their access, in v's class under this instance's arguments, as walkDecl checks a plain
+      // class's static member's initializer after it walks it ([class.access] 8: the initializer is in its member's scope).
+      // Until 2026-12-02 no one checked an instance's copy: Counted<V>'s `static i32 total = T::secret() + 1;` called V's
+      // private secret, which C++ refuses.
+      if (impl.accessWarnings || impl.accessErrors)
+      {
+        const Ty* self = nullptr;
+        if (Decl* cls = Impl::enclosingClassDecl(w.scope); cls && cls->kind == NodeKind::ClassDecl)
+          self = impl.substitute(impl.selfType(cls), subst);
+        impl.checkAccessIn(v, self, copy);
+      }
     }
     checked->state.store(2, std::memory_order_release);
     checked->state.notify_all();

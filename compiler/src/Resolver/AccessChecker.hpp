@@ -130,8 +130,10 @@
 
   // After the walk of d, a function or a variable: every name, member and type name in it (in a
   // function also its signature, member initializers and the lambdas and local classes of its
-  // body) checked against the access of what it names.
-  void checkAccessIn(Decl* d, const Ty* self = nullptr);
+  // body) checked against the access of what it names. root: the walked copy of a part of d to check
+  // in its place, as d's code (a class template instance's copy of a static member's initializer,
+  // GlobalScope::instanceInitializer).
+  void checkAccessIn(Decl* d, const Ty* self = nullptr, Node* root = nullptr);
 
   // The struct rule, counted over the program's class definitions: a struct is a public value type,
   // so a private or protected member, a base that is not public or a virtual function makes it one
@@ -176,8 +178,9 @@
 
   // A variable's type as written, or, for a class template written without its arguments
   // (`constexpr Array names = {...}`, CTAD), the type the walk deduced for it, unless that depends
-  // on an instance's arguments.
-  const Ty* constDeducedType(VariableDecl* v, const Ty* written);
+  // on an instance's arguments; `auto` from a brace list, the InitializerList of its elements' type
+  // as walked, the copy of the initializer evaluated (constInitializerOf's, an instance's) where given.
+  const Ty* constDeducedType(VariableDecl* v, const Ty* written, Expr* walked = nullptr);
 
   // The enumerators' values found so far by the enum evaluations running on this thread
   // (constValueOfDecl), innermost first.

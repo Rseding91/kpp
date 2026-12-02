@@ -1,0 +1,66 @@
+// spec: a lambda written in a function template whose parameters expand the template's pack (`[](i32 base, F&& g, Args&&... a)`) has one parameter per element in each instance, before a parameter after the pack too (`[](Args... a, i32 last)`), by value or by reference, and none for an empty pack: called directly, through std::invoke and as a thread's function, as C++'s instance has them
+// found by the OpenTTD thread (2026-12-02): OpenTTD's StartNewThread<TFn, TArgs...> starts each thread with `std::Thread t([](std::String name, TFn&& F, TArgs&&... A) { ... F(A...); }, ...)`, and each of its 8 instances was "codegen does not support the type LinkGraphJob*&& (a parameter pack) of CallExpr" in std::invoke: the lambda's type took the pack as one parameter of the pack's type. A C++ transliteration built with clang++ 19 and g++ prints the expected output.
+template<typename F, typename... Args>
+i32 start(F&& f, Args&&... args)
+{
+  auto l = [](i32 base, F&& g, Args&&... a) { return base + g(a...); };
+  return l(1, std::forward<F>(f), std::forward<Args>(args)...);
+}
+
+i32 difference(i32 x, i32 y) { return x - y; }
+
+template<typename F, typename... Args>
+i32 startInvoke(F&& f, Args&&... args)
+{
+  return std::invoke([](i32 base, F&& g, Args&&... a) { return base + g(a...); }, 10, std::forward<F>(f), std::forward<Args>(args)...);
+}
+
+i32 counted = 0;
+
+template<typename F, typename... Args>
+void startThread(F&& f, Args&&... args)
+{
+  std::Thread t([](std::String name, F&& g, Args&&... a) { counted = g(a...) + i32(name.size()); }, std::String("worker"), std::forward<F>(f),
+                std::forward<Args>(args)...);
+  t.join();
+}
+
+template<typename... Args>
+usize countOf(Args... args)
+{
+  auto l = [](Args... a) { return sizeof...(a); };
+  return l(args...);
+}
+
+template<typename... Args>
+i32 lastOf(Args... args)
+{
+  auto l = [](Args... a, i32 last) { return i32(sizeof...(a)) * 100 + last; };
+  return l(args..., 7);
+}
+
+template<typename... Args>
+i32 sumRefs(Args&... args)
+{
+  auto l = [](Args&... a)
+  {
+    ((a += 1), ...);
+    return (a + ... + 0);
+  };
+  return l(args...);
+}
+
+i32 main()
+{
+  std::println(start([](i32 x, i32 y) { return x * y; }, 3, 4));
+  std::println(startInvoke(difference, 3, 4));
+  startThread([](i32 x, i32 y, i32 z) { return x + y + z; }, 1, 2, 3);
+  std::println(counted);
+  std::println(countOf(), " ", countOf(1, 'a', 2.5));
+  std::println(lastOf(1, 2), " ", lastOf());
+  i32 x = 1;
+  i32 y = 2;
+  i32 sum = sumRefs(x, y);
+  std::println(sum, " ", x, " ", y);
+  return 0;
+}

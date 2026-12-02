@@ -118,6 +118,14 @@
   // Optional's converting constructor, whose requires clause asked isConstructible<MapPosition, X>
   // again, a recursion only the stack's end stopped, its error different at each run).
   int conversionRank(const Ty* arg, const Ty* param, int depth = 0, bool userDefined = true);
+  // Of two standard conversions of one rank (1 to 3) of an argument (its type unqualified, no null pointer constant, which
+  // converts to every pointer alike) to pointers, or to references of one kind, of related types: C++'s tie-breakers
+  // ([over.ics.rank] 3.2.5, 3.2.6, 4.4). The less qualified target of one type (`pick(spider)` with a Spider* takes
+  // pick(Entity*) over pick(const Entity*), an object of a derived class binds `Base&` over `const Base&`), the nearer
+  // base of two classes (pick(Unit*) over pick(Entity*) for Unit deriving from Entity), a class's pointer over void*.
+  // -1: paramA's conversion is the better, 1: paramB's, 0: neither. Calls (chooseAmong) and deduction guides
+  // (deduceFromGuides) both rank by it.
+  int relatedTargetsOrder(const Ty* argument, const Ty* paramA, const Ty* paramB);
 
   // Whether an object of type t is const: t's own const, an array's its elements' ([basic.type.qualifier]
   // 3: `const int (&)[3]` is a reference to const, a brace list or a temporary binds it).

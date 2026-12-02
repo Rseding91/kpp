@@ -1018,6 +1018,38 @@ auto GlobalScope::Impl::sameFunctionSignature(const Ty* closure, const Ty* fn) -
   return true;
 }
 
+auto GlobalScope::Impl::relatedTargetsOrder(const Ty* argument, const Ty* paramA, const Ty* paramB) -> int
+{
+  const Ty* pa = types.unqualified(types.stripRef(paramA));
+  const Ty* pb = types.unqualified(types.stripRef(paramB));
+  const Ty* ta = nullptr;
+  const Ty* tb = nullptr;
+  if (pa->kind == TyKind::Pointer && pb->kind == TyKind::Pointer)
+    ta = pa->inner, tb = pb->inner;
+  else if (paramA->isReference() && paramB->isReference() && paramA->kind == paramB->kind)
+    ta = types.stripRef(paramA), tb = types.stripRef(paramB);
+  else if (argument && argument->kind == TyKind::Class && pa->kind == TyKind::Class && pb->kind == TyKind::Class && pa != pb)
+    ta = pa, tb = pb; // a class by value beside another by value or by reference: the nearer base (m(D&) over m(B) given a DD)
+  if (!ta || !tb || ta == tb)
+    return 0;
+  bool aWeaker = (!ta->isConst || tb->isConst) && (!ta->isVolatile || tb->isVolatile); // a's target no more qualified
+  bool bWeaker = (!tb->isConst || ta->isConst) && (!tb->isVolatile || ta->isVolatile);
+  const Ty* ua = types.unqualified(ta);
+  const Ty* ub = types.unqualified(tb);
+  if (ua == ub)
+    return aWeaker && !bWeaker ? -1 : bWeaker && !aWeaker ? 1 : 0;
+  // (whatever the qualifiers: `pick(const D&)` over `pick(B&)` and `pick(D*)` over `pick(const B* const&)` given a DD, as
+  // clang and g++ have it; they were ambiguous)
+  if (ua->kind == TyKind::Class && ub->kind == TyKind::Class)
+    return isBaseClass(ub, ua) ? -1 : isBaseClass(ua, ub) ? 1 : 0;
+  // A pointer to a class converted to its base's pointer is better than to void* ([over.ics.rank] 4.4.2):
+  // getPrototypeInfoStatic(const PrototypeBase*, ...) over getPrototypeInfoStatic(const void*, ...) given a const
+  // ItemPrototype*.
+  if (ua->kind != ub->kind && (ua->kind == TyKind::Void || ub->kind == TyKind::Void))
+    return ub->kind == TyKind::Void && ua->kind == TyKind::Class ? -1 : ua->kind == TyKind::Void && ub->kind == TyKind::Class ? 1 : 0;
+  return 0;
+}
+
 auto GlobalScope::Impl::conversionRank(const Ty* arg, const Ty* param, int depth, bool userDefined) -> int
 {
   if (!arg || !param || !arg->isKnown() || !param->isKnown() || types.isDependent(arg) || types.isDependent(param))
@@ -4421,56 +4453,16 @@ auto GlobalScope::Impl::chooseAmong(const std::vector<FunctionDecl*>& candidates
           continue;
         }
       }
-      // Two standard conversions of one rank to pointers (or to references) of related types, C++'s
-      // tie-breakers: `pick(spider)` with a Spider* takes pick(Entity*) over pick(const Entity*)
-      // (the same conversion and a qualification more), and pick(Unit*) over pick(Entity*) for
-      // Unit deriving from Entity (the conversion to the nearer base).
+      // Two standard conversions of one rank to pointers (or to references) of related types: C++'s tie-breakers
+      // (relatedTargetsOrder).
       if (a.ranks[i] == b.ranks[i] && a.ranks[i] >= 1 && a.ranks[i] <= 3 && i < a.params.size() && i < b.params.size() &&
           a.params[i] && b.params[i] && !nullArgument)
       {
-        const Ty* pa = types.unqualified(types.stripRef(a.params[i]));
-        const Ty* pb = types.unqualified(types.stripRef(b.params[i]));
-        const Ty* ta = nullptr;
-        const Ty* tb = nullptr;
-        if (pa->kind == TyKind::Pointer && pb->kind == TyKind::Pointer)
-          ta = pa->inner, tb = pb->inner;
-        else if (a.params[i]->isReference() && b.params[i]->isReference() && a.params[i]->kind == b.params[i]->kind)
-          ta = types.stripRef(a.params[i]), tb = types.stripRef(b.params[i]);
-        else if (argument && argument->kind == TyKind::Class && pa->kind == TyKind::Class && pb->kind == TyKind::Class && pa != pb)
-          ta = pa, tb = pb; // a class by value beside another by value or by reference: the nearer base (m(D&) over m(B) given a DD)
-        if (ta && tb && ta != tb)
-        {
-          bool aWeaker = (!ta->isConst || tb->isConst) && (!ta->isVolatile || tb->isVolatile); // a's target no more qualified
-          bool bWeaker = (!tb->isConst || ta->isConst) && (!tb->isVolatile || ta->isVolatile);
-          const Ty* ua = types.unqualified(ta);
-          const Ty* ub = types.unqualified(tb);
-          if (ua == ub)
-          {
-            if (aWeaker && !bWeaker)
-              someBetter = true;
-            else if (bWeaker && !aWeaker)
-              return false;
-          }
-          else if (ua->kind == TyKind::Class && ub->kind == TyKind::Class)
-          {
-            // (whatever the qualifiers: `pick(const D&)` over `pick(B&)` and `pick(D*)` over
-            // `pick(const B* const&)` given a DD, as clang and g++ have it; they were ambiguous)
-            if (isBaseClass(ub, ua))
-              someBetter = true;
-            else if (isBaseClass(ua, ub))
-              return false;
-          }
-          else if (ua->kind != ub->kind && (ua->kind == TyKind::Void || ub->kind == TyKind::Void))
-          {
-            // A pointer to a class converted to its base's pointer is better than to void*
-            // ([over.ics.rank] 4.4.2): getPrototypeInfoStatic(const PrototypeBase*, ...) over
-            // getPrototypeInfoStatic(const void*, ...) given a const ItemPrototype*.
-            if (ub->kind == TyKind::Void && ua->kind == TyKind::Class)
-              someBetter = true;
-            else if (ua->kind == TyKind::Void && ub->kind == TyKind::Class)
-              return false;
-          }
-        }
+        int order = relatedTargetsOrder(argument, a.params[i], b.params[i]);
+        if (order > 0)
+          return false;
+        if (order < 0)
+          someBetter = true;
       }
       // An rvalue reference beside an lvalue one of the same rank: the `T&&` binds an rvalue,
       // the argument or the temporary it converts to (it takes no lvalue), which C++ prefers
