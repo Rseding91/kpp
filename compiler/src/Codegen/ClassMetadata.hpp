@@ -330,6 +330,12 @@
     // The constructor of class t that takes an InitializerList (the rest defaulted), or null.
     FunctionDecl* initializerListConstructor(ClassDecl* c, const Ty* t, Node* at);
 
+    // [over.match.list] 1.1: builds the object of class t at addr by the InitializerList constructor brace list `list` (the
+    // one of args) chooses, the list its one argument (GlobalScope::chooseListConstructor: `Vector<int> v = {1, 2, 3}`,
+    // `Array<i32> a{5}` of a class with a pack of its own after its list, `Pair d{5, 6}` by a `template<class O>
+    // Pair(InitializerList<O>)`, one inherited by `using Base::Base;`); false when none takes the list.
+    bool listConstructorInto(const std::string& addr, const Ty* t, BraceInitExpr* list, Span<Expr*> args, Node* at);
+
     // Constructs an object of class type t at addr from constructor arguments.
     // (class, argument) of the one-argument constructions under way: a constructor whose parameter
     // needs the same conversion again would otherwise recurse until the stack runs out.

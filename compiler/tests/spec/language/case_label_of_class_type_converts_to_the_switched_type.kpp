@@ -1,0 +1,77 @@
+// spec: a case label of class type is converted to the switched type by its class's conversion function, a converted constant expression ([stmt.switch] 2, [expr.const] 12), in a switch on that class and on an integer alike (`case Token(u8"+"):`, `case plus:`), and an explicit conversion of a class object at compile time (`u8(token)`, `(u8)token`, `static_cast<i32>(plus)`, `i32(Id(7))` by its unmarked one) runs its conversion function (`11 13 10 -1`, `12 13 -1`, `7 3`, as clang and g++ print)
+// unreal: uLang's VerseGrammar SToken, `switch (Token8(TokenStr)) { case SToken(u8""): ... }` in ParserPass (5 errors): code generation said "a case label that is not a constant", and the interpreter gave no constant for any explicit conversion of a class object to a scalar (`static_assert(u8(plus) == 3)` "cannot evaluate yet")
+struct Info
+{
+  const char8_t* symbol;
+  i32 precedence;
+};
+
+constexpr Info infos[] = {{u8"", 0}, {u8"(", 1}, {u8")", 2}, {u8"+", 3}};
+
+template<typename E, u64 N>
+constexpr u64 arraySize(E (&)[N]) { return N; }
+
+struct Token
+{
+  u8 index;
+  constexpr Token(u8 i) : index(i) {}
+  implicit constexpr Token(const char8_t* op) : index(u8(arraySize(infos) - 1))
+  {
+    for (; this.index >= 1; this.index--)
+      for (u64 j = 0;; j++)
+        if (infos[this.index].symbol[j] != op[j])
+          break;
+        else if (!op[j])
+          return;
+    this.index = 0;
+  }
+  implicit constexpr operator u8() const { return this.index; }
+};
+
+struct Id
+{
+  i32 value;
+  constexpr Id(i32 value) : value(value) {}
+  constexpr operator i32() const { return this.value; }
+};
+
+constexpr Token plus{u8"+"};
+static_assert(u8(Token(u8"(")) == 1 && static_cast<i32>(plus) == 3 && (u8)plus == 3 && i32(Id(7)) == 7);
+
+i32 classify(Token token)
+{
+  switch (token)
+  {
+    case Token(u8""):
+      return 10;
+    case Token(u8"("):
+      return 11;
+    case Token(u8"+"):
+      return 13;
+    default:
+      return -1;
+  }
+}
+
+i32 classifyIndex(u8 index)
+{
+  switch (index)
+  {
+    case Token(u8")"):
+      return 12;
+    case plus:
+      return 13;
+    default:
+      return -1;
+  }
+}
+
+i32 main()
+{
+  std::println(classify(Token(u8"(")), " ", classify(Token(u8"+")), " ", classify(Token(u8"")), " ", classify(Token(u8")")));
+  std::println(classifyIndex(2), " ", classifyIndex(3), " ", classifyIndex(0));
+  constexpr i32 seven = i32(Id(7));
+  constexpr u8 three = (u8)plus;
+  std::println(seven, " ", three);
+  return 0;
+}

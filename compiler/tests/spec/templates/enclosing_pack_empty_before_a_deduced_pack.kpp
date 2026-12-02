@@ -1,0 +1,40 @@
+// spec: a function parameter of the enclosing class template's pack before the function's own deduced pack takes as many arguments as the class's pack has elements, none for an empty one, and the function's pack is deduced from the arguments after them ([temp.deduct.call] 1, [temp.variadic] 5): `Ptr<Node>::make(3, 4)` of `template<typename... CtorArgs> static Ptr make(AllocatorArgs&&... allocatorArgs, CtorArgs&&... ctorArgs)` deduces CtorArgs as i32, i32, as do `Ptr<Node, i32>::make(7, 3, 4)` and `Ptr<Node, i32, i64>::make(7, 8, 3, 4)`, and a call in a function template forwarding its own pack (`3 4 0, 3 4 1, 3 4 2, 5 6 0`). clang's and g++'s output
+// unreal: uLang's TSPtrG (SharedPointer.h), `template<typename... CtorArgsType> static TSPtrG New(AllocatorArgsType&&... AllocatorArgs, CtorArgsType&&... CtorArgs)`, whose TSRef<T> = TSPtrG<T, false, CHeapRawAllocator> has no allocator arguments: each `TSRef<T>::New(...)` of VerseCompiler (IRGenerator's NewIrNode, 101 instances) was "a call that did not resolve yet": the empty expansion gave no pattern, and the next parameter's was taken for it
+struct Node
+{
+  i32 a = 0;
+  i32 b = 0;
+};
+template<typename T, typename... AllocatorArgs>
+class Ptr
+{
+public:
+  template<typename... CtorArgs>
+  static Ptr make(AllocatorArgs&&... allocatorArgs, CtorArgs&&... ctorArgs)
+  {
+    Ptr p;
+    p.object = new T(std::forward<CtorArgs>(ctorArgs)...);
+    p.count = sizeof...(AllocatorArgs);
+    return p;
+  }
+
+  void appendTo(std::String& out) const
+  {
+    out << this.object->a << " " << this.object->b << " " << this.count;
+    delete this.object;
+  }
+
+  T* object = nullptr;
+  usize count = 0;
+};
+template<typename T, typename... Parameters>
+Ptr<T> create(Parameters&&... args)
+{
+  return Ptr<T>::make(std::forward<Parameters>(args)...);
+}
+i32 main()
+{
+  std::println(Ptr<Node>::make(3, 4), ", ", Ptr<Node, i32>::make(7, 3, 4), ", ", Ptr<Node, i32, i64>::make(7, 8, 3, 4), ", ",
+               create<Node>(5, 6));
+  return 0;
+}

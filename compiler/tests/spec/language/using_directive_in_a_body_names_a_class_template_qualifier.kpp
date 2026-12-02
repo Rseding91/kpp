@@ -1,0 +1,79 @@
+// spec: a `using namespace` in a function's body makes its namespace's names usable after it in that body as qualifiers too, where they name a static member of a class template's instance: `Vst::Ptr<i32, true>::made += 3;` after `using namespace Verse;` is that instance's own object, as are a call of its static member function (`Vst::Ref<Vst::Identifier>::New(5)` through an alias template), one through an alias declared after the directive and one in a lambda of the body, and at compile time (`3 3 40`, `5 7 11 4`, `16`: clang's and g++'s output)
+// unreal: VerseCompiler's DigestGenerator, `using namespace Verse;` in GenerateVarianceVersion, then `Vst::TNodeRef<Vst::Identifier>::New(...)`: code generation, which typed the qualifier without the body's using-directives, said "emitting Verse::Vst::TNodePtrG::New of the class template Verse::Vst::TNodePtrG without its argument NodeType", a static data member so named was one object shared by every instance, silently (bump's line was `43 0 0`), and the interpreter evaluated no call so named (`static_assert(compute() == 16)` "cannot evaluate yet")
+namespace Verse
+{
+  namespace Vst
+  {
+    struct Identifier
+    {
+      i32 n = 0;
+    };
+
+    template<class NodeType, bool AllowNull>
+    class Ptr
+    {
+    public:
+      template<typename... Args>
+      static Ptr New(Args&&... args)
+      {
+        Ptr p;
+        p.object = new NodeType(std::forward<Args>(args)...);
+        return p;
+      }
+
+      static i32 made = 0;
+
+      NodeType* object = nullptr;
+    };
+
+    template<typename NodeType>
+    using Ref = Ptr<NodeType, false>;
+
+    template<class T, i32 N>
+    struct Box
+    {
+      static constexpr i32 twice() { return N * 2; }
+
+      static constexpr i32 size = sizeof(T) * N;
+    };
+  }
+}
+
+i32 bump()
+{
+  using namespace Verse;
+
+  Vst::Ptr<i32, true>::made += 3;
+  Vst::Ptr<i64, true>::made += 40;
+  return Vst::Ptr<i32, true>::made;
+}
+
+void make()
+{
+  using namespace Verse;
+
+  Vst::Ref<Vst::Identifier> identifier = Vst::Ref<Vst::Identifier>::New(5);
+  using Nullable = Vst::Ptr<Vst::Identifier, true>;
+  Nullable other = Nullable::New(7);
+  auto later = [] { return Vst::Ref<Vst::Identifier>::New(11).object->n; };
+  std::println(identifier.object->n, " ", other.object->n, " ", later(), " ", sizeof(Vst::Identifier));
+}
+
+constexpr i32 compute()
+{
+  using namespace Verse;
+
+  return Vst::Box<i64, 3>::twice() + Vst::Box<i16, 5>::size;
+}
+
+static_assert(compute() == 16);
+
+i32 main()
+{
+  i32 seen = bump();
+  std::println(seen, " ", Verse::Vst::Ptr<i32, true>::made, " ", Verse::Vst::Ptr<i64, true>::made);
+  make();
+  constexpr i32 computed = compute();
+  std::println(computed);
+  return 0;
+}

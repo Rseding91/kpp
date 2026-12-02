@@ -746,6 +746,22 @@ auto codegen::Emitter::switchStatement(SwitchStmt* sw) -> void
       auto addValue = [&](Expr* value)
       {
         auto v = evalConst(value);
+        // A label of class type, `case SToken(u8"+"):` (uLang's VerseGrammar): converted to the switched type by its class's
+        // conversion function, a converted constant expression ([stmt.switch] 2, [expr.const] 12), as a copy-initialization
+        // converts it (until 2026-12-02 "a case label that is not a constant").
+        if (const Ty* given = value && value->ty ? withCurrentArgs(types.unqualified(types.stripRef(value->ty))) : nullptr;
+            !v && given && isClass(given) && !types.isDependent(given))
+        {
+          bool layoutFailed = false;
+          TemplateArgs none;
+          Decl* context = constContext ? constContext : typingContext();
+          std::optional<ConstValue> converted = global.evaluateInitializer(types.unqualified(switchedTy), value, currentFile, context,
+                                                                           currentArgs ? *currentArgs : none, foldHooks(value, layoutFailed));
+          if (!converted && layoutFailed)
+            throw Unsupported{};
+          if (converted && converted->kind == ConstValue::Kind::Int)
+            v = converted->i;
+        }
         if (!v)
           unsupported(value, "a case label that is not a constant");
         if (!covered.insert(*v).second)

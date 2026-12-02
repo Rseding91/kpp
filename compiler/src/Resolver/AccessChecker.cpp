@@ -1769,7 +1769,7 @@ auto GlobalScope::Impl::constCastValue(Type* type, Expr* operand, const TypeCont
     if (same || (want->kind == TyKind::Class && have->kind == TyKind::Class && constBasePath(have, want, 0)))
       return v;
   }
-  return constConverted(v, t);
+  return form == CastForm::Reinterpret ? constConverted(v, t) : constCastTo(v, t, depth); // (`(u8)token`: its conversion function)
 }
 
 auto GlobalScope::Impl::stackRoomLeft() -> bool

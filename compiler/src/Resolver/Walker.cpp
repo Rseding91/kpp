@@ -6099,23 +6099,8 @@ auto GlobalScope::Impl::Walker::returnTypeOfCall(FunctionDecl* f, const Subst* c
     return unknown(Why::AutoReturn);
   }
   Subst subst = classSubst ? *classSubst : Subst{};
-  // The callee's type for deduction: the enclosing instantiation's arguments apply, but never
-  // to the callee's own parameters (a template calling itself, `sum(rest...)` inside
-  // `sum<int, int, int>`, deduces them afresh from the arguments).
   Subst outer;
-  const Subst* forType = classSubst ? classSubst : activeSubst;
-  if (!classSubst && activeSubst && !f->templateParams.empty())
-  {
-    for (const Subst::Pair& p : activeSubst->pairs)
-    {
-      bool own = false;
-      for (Decl* tp : f->templateParams)
-        own = own || tp == p.param;
-      if (!own)
-        outer.pairs.push_back(p);
-    }
-    forType = outer.pairs.empty() ? nullptr : &outer;
-  }
+  const Subst* forType = argumentsToDeduceFrom(f, classSubst, outer);
   const Ty* fnTy = impl.declaredTypeOf(f, forType, 0);
   if (!f->templateParams.empty())
   {
@@ -6346,6 +6331,26 @@ auto GlobalScope::Impl::Walker::setHasFunctionOf(const OverloadSetArgument& set,
           t == target || impl.losesNoexcept(t, target))
         return true;
   return false;
+}
+
+auto GlobalScope::Impl::Walker::argumentsToDeduceFrom(FunctionDecl* f, const Subst* classSubst, Subst& outer) -> const Subst*
+{
+  // The enclosing instantiation's arguments apply, but never to the callee's own parameters (a template calling itself,
+  // `sum(rest...)` inside `sum<int, int, int>`, deduces them afresh from the arguments).
+  const Subst* forType = classSubst ? classSubst : activeSubst;
+  if (!classSubst && activeSubst && !f->templateParams.empty())
+  {
+    for (const Subst::Pair& p : activeSubst->pairs)
+    {
+      bool own = false;
+      for (Decl* tp : f->templateParams)
+        own = own || tp == p.param;
+      if (!own)
+        outer.pairs.push_back(p);
+    }
+    forType = outer.pairs.empty() ? nullptr : &outer;
+  }
+  return forType;
 }
 
 auto GlobalScope::Impl::Walker::takesCallSets(FunctionDecl* f, Subst& s) -> bool
@@ -6700,6 +6705,32 @@ auto GlobalScope::Impl::Walker::bindOverloadSets(const std::vector<OverloadSetAr
   for (const OverloadSetArgument& s : sets)
     if (s.index < fnTy->args.size())
       bindOverloadSet(s, fnTy->args[s.index]);
+}
+
+auto GlobalScope::Impl::Walker::bindCallOverloadSets(const std::vector<OverloadSetArgument>& sets, FunctionDecl* f, const Subst* classSubst,
+                                                     const NamePart& namePart, const std::vector<const Ty*>& argTypes, const Ty* fnTy) -> void
+{
+  if (sets.empty())
+    return;
+  if (f->templateParams.empty())
+  {
+    bindOverloadSets(sets, fnTy);
+    return;
+  }
+  // A template's parameter takes the function of its type under the template's arguments: those written (`call<int,
+  // C>(&C::get, k)`) and those the call deduces, from the other arguments where the set leaves the parameter to them
+  // ([temp.deduct.call] 6: `write(project, &toJson)` for `write(const T&, bool (*)(const T&, Doc*))` beside several
+  // toJson that would deduce T) or from the set's one function that deduces it ([over.over] 1). Until 2026-12-02 only the
+  // written ones did: the generic parameter took nothing, and the name's first function was passed, codegen's "does not
+  // convert" (VerseCompiler's WriteJSONFile). Spec templates/overloaded_function_name_for_a_parameter_the_other_arguments_deduce.
+  Subst written = classSubst ? *classSubst : Subst{};
+  bindExplicitArgs(f, namePart, Span<Expr*>{}, written, false);
+  Subst deduced = written;
+  Subst outer;
+  takesCallSets(f, deduced);
+  impl.deduceCall(f, impl.declaredTypeOf(f, argumentsToDeduceFrom(f, classSubst, outer), 0), argTypes, deduced);
+  impl.fillDefaultTemplateArgs(f, deduced);
+  bindOverloadSets(sets, impl.declaredTypeOf(f, deduced.failed ? &written : &deduced, 0));
 }
 
 auto GlobalScope::Impl::Walker::checkClassToScalar(const Ty* from, const Ty* to, uint32_t token, bool ambiguousOnly, const Expr* source) -> void
@@ -7296,25 +7327,26 @@ auto GlobalScope::Impl::Walker::checkListConstruction(const Ty* c, Span<Expr*> e
     if (const Ty* u = types.unqualified(types.stripRef(argTypes[0]));
         u == c || (u->kind == TyKind::Class && !u->isBraceList() && (impl.isBaseClass(c, u) || impl.hasConversionOperator(u))))
       return;
-  Subst s = impl.substFor(c);
-  // (an InitializerList constructor the elements convert to, `std::Vector<i32> v{5};`, as checkExplicitListCopy finds it)
-  for (Decl* m : membersRead(def))
+  // (the InitializerList constructor the list chooses, `std::Vector<i32> v{5};`, as code generation and the interpreter
+  // choose it: each element copy-initialises an element of the list)
+  const Ty* list = nullptr;
+  const Ty* element = nullptr;
+  const Ty* inheritedFrom = nullptr;
+  bool ambiguousList = false;
+  if (FunctionDecl* f = listConstructorFor(c, elements, token, &list, &element, &inheritedFrom, &ambiguousList))
   {
-    auto* f = m->kind == NodeKind::FunctionDecl && (m->flags & DF_Constructor) ? static_cast<FunctionDecl*>(m) : nullptr;
-    const Ty* first = f && !f->params.empty() ? impl.declaredTypeOf(f->params[0], s.empty() ? nullptr : &s, 0) : nullptr;
-    const Ty* list = first ? types.unqualified(types.stripRef(first)) : nullptr;
-    if (!list || !impl.isInitializerList(list) || list->args.empty() || !impl.takesArgumentCount(f, 1))
-      continue;
-    bool converts = true;
-    for (const Ty* a : argTypes)
-      converts = converts && impl.conversionRank(a, list->args[0], 0) < NotViable;
-    if (!converts)
-      continue;
-    for (size_t i = 0; i < elements.size(); ++i)
-      if (elements[i]->kind != NodeKind::BraceInitExpr)
-        checkCopyAmbiguity(argTypes[i], list->args[0], elements[i]->token, elements[i]); // each element is copy-initialised
-    if (f->templateParams.empty())
-      demandConstructor(c, f, {});
+    if (element)
+      for (size_t i = 0; i < elements.size(); ++i)
+        if (elements[i]->kind != NodeKind::BraceInitExpr)
+          checkCopyAmbiguity(argTypes[i], element, elements[i]->token, elements[i]);
+    if (!inheritedFrom)
+      demandConstructor(c, f, {list});
+    return;
+  }
+  if (ambiguousList)
+  {
+    reportCheck(token, "the list (" + listedArguments(elements, argTypes) + ") initializing " + types.toString(c, &symbols) +
+                         " is taken as well by more than one of its InitializerList constructors (ambiguous)");
     return;
   }
   bool ambiguous = false;
@@ -7327,6 +7359,29 @@ auto GlobalScope::Impl::Walker::checkListConstruction(const Ty* c, Span<Expr*> e
   }
   demandConstructor(c, chosen, argTypes);
   checkArgumentCopies(c, def, chosen, elements, argTypes, depth); // each element is its parameter's: `Holder h{5};`, `Wrapper w{{5}};`
+}
+
+auto GlobalScope::Impl::Walker::listConstructorFor(const Ty* c, Span<Expr*> elements, uint32_t token, const Ty** list, const Ty** element,
+                                                   const Ty** inheritedFrom, bool* ambiguous) -> FunctionDecl*
+{
+  BraceInitExpr written{};
+  written.kind = NodeKind::BraceInitExpr;
+  written.token = token;
+  written.args = elements;
+  const Ty* typed = braceListType(&written, impl.initializerListDecl(), types);
+  if (list)
+    *list = typed;
+  if (!typed)
+  {
+    if (element)
+      *element = nullptr;
+    if (inheritedFrom)
+      *inheritedFrom = nullptr;
+    if (ambiguous)
+      *ambiguous = false;
+    return nullptr;
+  }
+  return impl.chooseListConstructor(c, typed, inheritedFrom, ambiguous, element);
 }
 
 // The arguments the constructor chosen for class c takes (one of its own and no template: an inherited one's parameters
@@ -7621,26 +7676,27 @@ auto GlobalScope::Impl::Walker::checkUnmarkedListElements(BraceInitExpr* b, cons
       return;
     argTypes.push_back(argumentType(a, a->ty, types));
   }
-  // The InitializerList constructor C++ tries first ([over.match.list] 1.1): its element type, and whether every value
-  // converts to it.
+  // The InitializerList constructors C++ tries first ([over.match.list] 1.1): one that takes the list (chooseListConstructor)
+  // takes it; else an InitializerList constructor's element type, whose conversions are the error.
+  bool ambiguousList = false;
+  if (listConstructorFor(t, b->args, b->token, nullptr, nullptr, nullptr, &ambiguousList) || ambiguousList)
+    return;
   Subst s = impl.substFor(t);
   const Ty* element = nullptr;
   for (Decl* m : membersRead(def))
   {
     auto* f = m->kind == NodeKind::FunctionDecl && (m->flags & DF_Constructor) ? static_cast<FunctionDecl*>(m) : nullptr;
-    const Ty* first = f && !f->params.empty() ? impl.declaredTypeOf(f->params[0], s.empty() ? nullptr : &s, 0) : nullptr;
+    const Ty* first = f && f->templateParams.empty() && impl.isListConstructor(f, s) ? impl.declaredTypeOf(f->params[0], s.empty() ? nullptr : &s, 0)
+                                                                                     : nullptr;
     const Ty* list = first ? types.unqualified(types.stripRef(first)) : nullptr;
-    if (list && impl.isInitializerList(list) && !list->args.empty() && impl.takesArgumentCount(f, 1))
+    if (list && !list->args.empty() && !element)
       element = list->args[0];
   }
   if (!element)
     return;
-  bool converts = true;
-  for (const Ty* a : argTypes)
-    converts = converts && impl.conversionRank(a, element, 0) < NotViable;
   bool ambiguous = false;
-  if (converts || impl.chooseConstructor(t, argTypes, nullptr, nullptr, false, &ambiguous) || ambiguous)
-    return; // (taken: by the InitializerList, or by a constructor of the values)
+  if (impl.chooseConstructor(t, argTypes, nullptr, nullptr, false, &ambiguous) || ambiguous)
+    return; // (taken by a constructor of the values)
   // `Box<Strict> b = {5, 6};`: no constructor takes the values, the InitializerList's for want of each element's
   // conversion; that conversion is the error, as C++'s for an explicit Strict(int) (it was codegen's "a constructor
   // taking 2 arguments").
@@ -7697,22 +7753,11 @@ auto GlobalScope::Impl::Walker::checkExplicitListCopy(BraceInitExpr* b, const Ty
   if (argTypes.size() == 1 && types.unqualified(types.stripRef(argTypes[0])) == t)
     return; // a copy or move of an object of the class itself
   Subst s = impl.substFor(t);
-  // [over.match.list]'s first phase: an InitializerList constructor the elements convert to is the
-  // one chosen (`Vector<int> v = {9};`), not one taking the elements as its arguments.
-  if (ClassDecl* def = impl.classDefinition(t))
-    for (Decl* m : membersRead(def))
-    {
-      auto* f = m->kind == NodeKind::FunctionDecl && (m->flags & DF_Constructor) ? static_cast<FunctionDecl*>(m) : nullptr;
-      const Ty* first = f && !f->params.empty() ? impl.declaredTypeOf(f->params[0], s.empty() ? nullptr : &s, 0) : nullptr;
-      const Ty* list = first ? types.unqualified(types.stripRef(first)) : nullptr;
-      if (!list || !impl.isInitializerList(list) || list->args.empty() || !impl.takesArgumentCount(f, 1))
-        continue;
-      bool converts = true;
-      for (const Ty* a : argTypes)
-        converts = converts && impl.conversionRank(a, list->args[0], 0) < NotViable;
-      if (converts)
-        return;
-    }
+  // [over.match.list]'s first phase: the InitializerList constructor the list chooses (chooseListConstructor) is the one
+  // (`Vector<int> v = {9};`), not one taking the elements as its arguments.
+  bool ambiguousList = false;
+  if (listConstructorFor(t, b->args, b->token, nullptr, nullptr, nullptr, &ambiguousList) || ambiguousList)
+    return;
   bool ambiguous = false;
   FunctionDecl* ctor = impl.chooseConstructor(t, argTypes, nullptr, nullptr, false, &ambiguous);
   if (!ctor || ambiguous || (ctor->explicitCondition && !ctor->templateParams.empty()) || !impl.isExplicit(ctor, s.empty() ? nullptr : &s))
@@ -8013,22 +8058,14 @@ auto GlobalScope::Impl::Walker::checkListNarrowing(Span<Expr*> elements, const T
   }
   if (argTypes.size() == 1 && types.unqualified(types.stripRef(argTypes[0])) == t)
     return; // a copy or a move
-  for (Decl* m : membersRead(def))
+  const Ty* listElement = nullptr;
+  bool ambiguousList = false;
+  if (listConstructorFor(t, elements, elements.empty() ? 0 : elements[0]->token, nullptr, &listElement, nullptr, &ambiguousList) || ambiguousList)
   {
-    auto* f = m->kind == NodeKind::FunctionDecl && (m->flags & DF_Constructor) ? static_cast<FunctionDecl*>(m) : nullptr;
-    const Ty* first = f && !f->params.empty() ? impl.declaredTypeOf(f->params[0], sp, 0) : nullptr;
-    const Ty* list = first ? types.unqualified(types.stripRef(first)) : nullptr;
-    if (!list || !impl.isInitializerList(list) || list->args.empty() || !impl.takesArgumentCount(f, 1))
-      continue;
-    bool converts = true;
-    for (const Ty* a : argTypes)
-      converts = converts && impl.conversionRank(a, list->args[0], 0) < NotViable;
-    if (converts)
-    {
+    if (listElement)
       for (Expr* e : elements)
-        element(e, list->args[0]);
-      return;
-    }
+        element(e, listElement);
+    return;
   }
   bool ambiguous = false;
   FunctionDecl* ctor = impl.chooseConstructor(t, argTypes, nullptr, nullptr, false, &ambiguous);
@@ -10646,15 +10683,7 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
       n->resolved = f;
       const Ty* fnTy = impl.declaredTypeOf(f, classSubst, 0);
       record(n, fnTy);
-      if (!sets.empty() && !f->templateParams.empty() && n->name.last().hasTemplateArgs)
-      {
-        // `call<int, C>(&C::get, k)`: the parameter's type under the arguments written picks the function.
-        Subst written = classSubst ? *classSubst : Subst{};
-        bindExplicitArgs(f, n->name.last(), Span<Expr*>{}, written, false);
-        bindOverloadSets(sets, impl.declaredTypeOf(f, &written, 0));
-      }
-      else
-        bindOverloadSets(sets, fnTy);
+      bindCallOverloadSets(sets, f, classSubst, n->name.last(), argTypes, fnTy);
       if (fnTy && fnTy->kind == TyKind::Function)
         for (size_t i = 0; i < c->args.size() && i < fnTy->args.size(); ++i)
           noteZeroNull(c->args[i], fnTy->args[i]); // `count(0)` for a Node*
@@ -10888,7 +10917,7 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
         ++stats.membersDependent;
       else
         ++stats.membersBound;
-      bindOverloadSets(sets, fnTy);
+      bindCallOverloadSets(sets, f, &r.subst, last, argTypes, fnTy);
       return deducedResult ? deducedResult : returnTypeOfCall(f, &r.subst, c->args, &last, c);
     }
     if (r.type && types.isDependent(r.type))

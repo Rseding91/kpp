@@ -842,6 +842,10 @@
     // operator expression has no argument list: its operand types (operands) are deduced from.
     const Ty* returnTypeOfCall(FunctionDecl* f, const Subst* classSubst, const Span<Expr*>& args, const NamePart* namePart, CallExpr* call = nullptr, const std::vector<const Ty*>* operands = nullptr);
 
+    // The arguments of the callee's type that a call of f deduces from: classSubst, or else the enclosing instantiation's
+    // (activeSubst), but never f's own parameters (outer holds those it keeps then).
+    const Subst* argumentsToDeduceFrom(FunctionDecl* f, const Subst* classSubst, Subst& outer);
+
     // l, an unqualified call's lookup, with the functions of the name that the namespaces
     // associated with the argument types declare (Impl::associatedNamespaces) added, and the
     // friend functions their classes define (Impl::hiddenFriendLookup), whose classes' template
@@ -912,6 +916,11 @@
     // takes (fnTy: the callee's function type), as bindOverloadSet does.
     void bindOverloadSets(const std::vector<OverloadSetArgument>& sets, const Ty* fnTy);
 
+    // bindOverloadSets for a call of f (fnTy: its type under classSubst): a template's parameters under the template
+    // arguments written (namePart's) and those the call's arguments (argTypes) deduce, as returnTypeOfCall deduces them.
+    void bindCallOverloadSets(const std::vector<OverloadSetArgument>& sets, FunctionDecl* f, const Subst* classSubst, const NamePart& namePart,
+                              const std::vector<const Ty*>& argTypes, const Ty* fnTy);
+
     // A class value where a scalar is wanted, an argument for a parameter that is no class or a copy-initialized
     // variable's initializer (`takeInt(item)`, `Item* raw = item;` with a UniquePtr<Item>): C++ converts it only through
     // a conversion operator of the class. Without any it can take the checker's error, where the code generator stopped
@@ -956,6 +965,11 @@
     // elements, else the constructor that takes them as its arguments, two taking them equally well an error, as in
     // parentheses (checkConstruction); a list among the elements is checked against the parameter that takes it.
     void checkListConstruction(const Ty* c, Span<Expr*> elements, int depth, uint32_t token);
+    // The InitializerList constructor of class c that a brace list of these elements chooses, as code generation and the
+    // interpreter choose it (chooseListConstructor, [over.match.list] 1.1); null if none takes it. list: the list's type
+    // (braceListType); element: the chosen one's element type; inheritedFrom, ambiguous: as chooseListConstructor's.
+    FunctionDecl* listConstructorFor(const Ty* c, Span<Expr*> elements, uint32_t token, const Ty** list = nullptr, const Ty** element = nullptr,
+                                     const Ty** inheritedFrom = nullptr, bool* ambiguous = nullptr);
     // The arguments of a construction of class c by chosen, one of its own constructors: each copy-initialises its
     // parameter (checkCopyAmbiguity), a list among them constructs the parameter's class (checkListConstruction).
     void checkArgumentCopies(const Ty* c, ClassDecl* def, FunctionDecl* chosen, Span<Expr*> args, const std::vector<const Ty*>& argTypes,

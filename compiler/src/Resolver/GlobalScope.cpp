@@ -2280,6 +2280,11 @@ FunctionDecl* GlobalScope::chooseConstructor(const Ty* classType, const std::vec
   return impl->chooseConstructor(classType, argTypes, nullConstants, inheritedFrom, implicitOnly);
 }
 
+FunctionDecl* GlobalScope::chooseListConstructor(const Ty* classType, const Ty* list, const Ty** inheritedFrom, bool* ambiguous, const Ty** element)
+{
+  return impl->chooseListConstructor(classType, list, inheritedFrom, ambiguous, element);
+}
+
 UsingNameDecl* GlobalScope::inheritingDeclaration(const Ty* classType, const Ty* declaring)
 {
   return impl->inheritingDeclaration(classType, declaring);

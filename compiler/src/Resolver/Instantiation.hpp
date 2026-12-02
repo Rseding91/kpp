@@ -505,6 +505,10 @@
   // Deduction of a call's template arguments from its arguments: params are the parameter
   // declarations (for packs), patterns their types (a function's, or a generic lambda's).
   void deduceParams(Span<Decl*> params, Span<const Ty*> patterns, const std::vector<const Ty*>& argTypes, Subst& out);
+  // Whether a function parameter pack's declared pattern names packs of the class templates around its function alone
+  // (`AllocatorArgs&&... a` in a member template of `TSPtrG<T, AllowNull, A, AllocatorArgs...>`), which an instance's
+  // function type has expanded with the class's elements, none for an empty pack; not one of the function's own.
+  bool expandsEnclosingPack(ParamDecl* pd);
 
   // Applies a substitution to a canonical type.
   // An instantiation of a primary class template whose arguments pick a specialisation: that

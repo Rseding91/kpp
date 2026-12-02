@@ -1610,6 +1610,53 @@ auto codegen::Emitter::initializerListConstructor(ClassDecl* c, const Ty* t, Nod
   return nullptr;
 }
 
+auto codegen::Emitter::listConstructorInto(const std::string& addr, const Ty* t, BraceInitExpr* list, Span<Expr*> args, Node* at) -> bool
+{
+  const Ty* listTy = braceListType(list, global.initializerListDecl(), types);
+  if (!listTy)
+  {
+    // (elements of no known type: the first InitializerList constructor they convert to, as before 2026-12-02)
+    FunctionDecl* ctor = initializerListConstructor(classDef(t->decl, at), t, at);
+    if (!ctor || !listConvertsTo(ctor, list, t, at))
+      return false;
+    TemplateArgs classArgs = global.classArgsOf(canonicalClass(t, at));
+    callFunction(ctor, classArgs, canonicalClass(t, at), addr, "", args, at);
+    return true;
+  }
+  const Ty* cls = canonicalClass(t, at);
+  const Ty* inheritedFrom = nullptr;
+  bool ambiguous = false;
+  FunctionDecl* ctor = global.chooseListConstructor(cls, listTy, &inheritedFrom, &ambiguous);
+  if (ambiguous)
+    fail(at, "the list initializing " + types.toString(t, &symbols) + " is taken as well by more than one of its InitializerList constructors (ambiguous)");
+  if (!ctor)
+    return false;
+  if (inheritedFrom)
+  {
+    // One the class inherits (`using Base::Base;`): that base built from the list, whose own list-initialization chooses the
+    // same constructor, the class's own members from their defaults, as constructInto builds a base's constructor's.
+    UsingNameDecl* through = global.inheritingDeclaration(cls, inheritedFrom);
+    if (!through)
+      unsupported(at, "constructing " + types.toString(t, &symbols) + " by an InitializerList constructor it inherits through no using-declaration found");
+    if (std::string denied = global.checkConstructorAccess(ctor, implicitConstructionOf ? implicitConstructionOf : typingContext(),
+                                                           implicitConstructionOf ? implicitConstructionOf : at,
+                                                           implicitConstructionOf ? implicitConstructionTy : currentClassTy, cls);
+        !denied.empty())
+      error(at, denied);
+    FunctionDecl::CtorInit init{};
+    init.member = through->name;
+    init.member.parts.count -= 1;
+    init.args = args;
+    initializeMembers(addr, t, Span<FunctionDecl::CtorInit>{&init, 1}, at);
+    return true;
+  }
+  TemplateArgs ctorArgs = global.classArgsOf(cls);
+  if (!ctor->templateParams.empty())
+    global.deduceArgs(ctor, {listTy}, ctorArgs); // `template<class O> Pair(InitializerList<O>)`: O from the elements
+  callFunction(ctor, ctorArgs, cls, addr, "", args, at);
+  return true;
+}
+
 auto codegen::Emitter::directInitialize(const std::string& addr, const Ty* t, Span<Expr*> args, bool braced, Node* at, bool listElements) -> void
 {
   if (braced && isInitializerListType(types.unqualified(t)))
@@ -1703,13 +1750,8 @@ auto codegen::Emitter::constructInto(const std::string& addr, const Ty* t, Span<
     // [dcl.init.list] 3.5), not the InitializerList constructor, whose body copies elements (a
     // Vector of a move-only class: CommandProcessor's `Vector<SavedSpecialItemReference> ... = {}`).
     bool valueInitialised = list->args.empty() && findConstructor(t, {}, at);
-    if (FunctionDecl* ctor = valueInitialised ? nullptr : initializerListConstructor(c, t, at); ctor && listConvertsTo(ctor, list, t, at))
-    {
-      // `Vector<int> v = {1, 2, 3}`, `Poly p({1, 2, 3, 4})`: the list as one InitializerList argument.
-      TemplateArgs classArgs = global.classArgsOf(canonicalClass(t, at));
-      callFunction(ctor, classArgs, canonicalClass(t, at), addr, "", args, at);
-      return;
-    }
+    if (!valueInitialised && listConstructorInto(addr, t, list, args, at))
+      return; // `Vector<int> v = {1, 2, 3}`, `Poly p({1, 2, 3, 4})`: the list as one InitializerList argument
     pendingDesignators = static_cast<BraceInitExpr*>(args[0])->designators;
     constructInto(addr, t, static_cast<BraceInitExpr*>(args[0])->args, at, true);
     return;

@@ -420,8 +420,13 @@
   std::optional<bool> constTruth(const ConstValue& v, int depth);
   // A class object v converted to the scalar type t outside a condition (`int x = result;`, an
   // argument, a return): the conversion operator chooseConversion takes run on it (no explicit
-  // one), its result converted to t.
-  std::optional<ConstValue> constByConversionOperator(const ConstValue& v, const Ty* t, int depth);
+  // one, but in an explicit cast, `u8(token)`), its result converted to t.
+  std::optional<ConstValue> constByConversionOperator(const ConstValue& v, const Ty* t, int depth, bool explicitCast = false);
+  // An explicit conversion's value (`u8(token)`, `(u8)token`, `static_cast<u8>(token)`, `UnderlyingType<E>(value)`): a class
+  // object's to a scalar type by its conversion function, an explicit one's too (the cast direct-initializes, [expr.static.cast]
+  // 4), then the standard conversion to t, as code generation converts it; else constConverted's. (Until 2026-12-02 a class
+  // object's was no constant: `static_assert(u8(three) == 3)` of uLang's SToken.)
+  std::optional<ConstValue> constCastTo(std::optional<ConstValue> v, const Ty* t, int depth);
 
   // Whether the operator of a class is `= default` (`operator<=>`, `operator==`).
   static bool constDefaulted(FunctionDecl* f) { return f && (f->flags & DF_Default) && !f->body; }
@@ -772,10 +777,11 @@
   // (InitializerList.kpp keeps them first); an empty list's pointer is null.
   std::optional<ConstValue> constInitializerList(const Ty* u, const std::vector<ConstValue>& elements, int depth);
 
-  // `Flags f = {A, B};`: the object a class's constructor taking an InitializerList (its other
-  // parameters defaulted) makes of the elements; nullopt when the class has none, or the elements
-  // do not convert to its element type (the other constructors are tried then).
-  std::optional<ConstValue> constByInitializerList(const Ty* u, const std::vector<ConstValue>& elements, int depth, const ConstPlace* target = nullptr);
+  // `Flags f = {A, B};`: the object of class u the InitializerList constructor the list chooses (chooseListConstructor,
+  // [over.match.list] 1.1) makes of the elements (written: as written, where given, by which the walk typed them), nullopt
+  // inside for no constant; nothing when none takes the list, whose elements then choose a constructor (1.2).
+  std::optional<std::optional<ConstValue>> constByInitializerList(const Ty* u, const std::vector<ConstValue>& elements, int depth,
+                                                                  const ConstPlace* target = nullptr, const Span<Expr*>* written = nullptr);
 
   // ---- step 4: addresses of declarations and member pointers ----
 

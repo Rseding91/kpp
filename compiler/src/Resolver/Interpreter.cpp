@@ -1148,7 +1148,7 @@ auto GlobalScope::Impl::constValueIn(Expr* e, const TypeContext& ctx, int depth)
       Expr* arg = f->args.size() == 1 ? f->args[0] : nullptr;
       if (arg && arg->kind == NodeKind::BraceInitExpr && static_cast<BraceInitExpr*>(arg)->args.size() == 1)
         arg = static_cast<BraceInitExpr*>(arg)->args[0]; // `int{x}`
-      return arg ? constConverted(constValue(arg, ctx, depth + 1), t) : std::nullopt;
+      return arg ? constCastTo(constValue(arg, ctx, depth + 1), t, depth) : std::nullopt;
     }
     case NodeKind::RequiresExpr:
       if (ctx.variableTemplate && ctx.subst)
@@ -2580,7 +2580,7 @@ auto GlobalScope::Impl::constCall(CallExpr* c, const TypeContext& ctx, int depth
     const Ty* to = typeTrait(*traitPart, ctx, depth + 1);
     to = to && to->isKnown() ? types.unqualified(to) : nullptr;
     if (to && (to->isArithmetic() || to->kind == TyKind::Enum) && c->args.size() <= 1 && !(c->args.empty() && enumWithConstructors(to)))
-      return c->args.empty() ? constConverted(ConstValue::integer(0), to) : constConverted(constValue(c->args[0], ctx, depth + 1), to);
+      return c->args.empty() ? constConverted(ConstValue::integer(0), to) : constCastTo(constValue(c->args[0], ctx, depth + 1), to, depth);
     if (to && to->kind == TyKind::Class && !isUndeducedClassTemplate(to))
     {
       // `Conditional<wide, Size, Small>(3, 4)`: the object the constructor the arguments choose makes, as below.
@@ -2634,7 +2634,7 @@ auto GlobalScope::Impl::constCall(CallExpr* c, const TypeContext& ctx, int depth
     if (to && c->args.empty() && enumWithConstructors(to))
       return constEnumConstruct(to, {}, depth + 1); // `Dir()` of a kpp enum with constructors: its default one (kovarex, 2026-11-11)
     if (to && (to->isArithmetic() || to->kind == TyKind::Enum))
-      return c->args.empty() ? constConverted(ConstValue::integer(0), to) : constConverted(constValue(c->args[0], ctx, depth + 1), to);
+      return c->args.empty() ? constConverted(ConstValue::integer(0), to) : constCastTo(constValue(c->args[0], ctx, depth + 1), to, depth);
     if (to && (to->kind == TyKind::Pointer || to->kind == TyKind::MemberPointer) && c->args.empty())
       return constConverted(ConstValue::integer(0), to); // `Data()` of an alias of a (member) pointer type: the null one
     if (d && d->kind == NodeKind::EnumDecl)
@@ -3508,16 +3508,16 @@ auto GlobalScope::Impl::constTruth(const ConstValue& v, int depth) -> std::optio
   return r && r->isScalar() ? std::optional<bool>(r->truthy()) : std::nullopt;
 }
 
-auto GlobalScope::Impl::constByConversionOperator(const ConstValue& v, const Ty* t, int depth) -> std::optional<ConstValue>
+auto GlobalScope::Impl::constByConversionOperator(const ConstValue& v, const Ty* t, int depth, bool explicitCast) -> std::optional<ConstValue>
 {
   const Ty* from = types.unqualified(types.stripRef(v.type));
   const Ty* to = types.unqualified(types.stripRef(t));
   // The conversion operator the one rule chooses (design.md 24, chooseConversion), as codegen calls
   // it: one to the type itself first, else by the best standard conversion; never an explicit one
-  // (a copy-initialization's, an argument's, a return's, not a condition's: constTruth).
+  // (a copy-initialization's, an argument's, a return's, not a condition's: constTruth), but in an explicit cast.
   const Ty* cls = nullptr;
   Subst subst;
-  FunctionDecl* op = chooseConversion(from, to, GlobalScope::ConversionKind::ToType, false, &cls, &subst, false);
+  FunctionDecl* op = chooseConversion(from, to, GlobalScope::ConversionKind::ToType, explicitCast, &cls, &subst, false);
   if (!op || !cls || !constDefinition(op))
   {
     if (constWhy().empty())
@@ -3535,6 +3535,14 @@ auto GlobalScope::Impl::constByConversionOperator(const ConstValue& v, const Ty*
   }
   std::optional<ConstValue> r = constCallOn(op, subst, {}, &self, depth + 1);
   return r ? constAsDeclared(r, t) : std::nullopt; // (then the standard conversion to t)
+}
+
+auto GlobalScope::Impl::constCastTo(std::optional<ConstValue> v, const Ty* t, int depth) -> std::optional<ConstValue>
+{
+  if (v && t && !t->isReference() && v->isObject() && v->type && types.unqualified(types.stripRef(v->type))->kind == TyKind::Class)
+    if (const Ty* to = types.unqualified(t); to->isArithmetic() || to->kind == TyKind::Enum || to->kind == TyKind::Pointer)
+      return constByConversionOperator(*v, t, depth, true);
+  return constConverted(v, t);
 }
 
 auto GlobalScope::Impl::constClassOperator(const Ty* t, P op, const std::vector<const Ty*>& argTypes, Subst& subst, int depth, bool templates, const Ty* object) -> FunctionDecl*
@@ -6090,8 +6098,8 @@ auto GlobalScope::Impl::constFromBraceList(const ConstValue& list, const Ty* t, 
     return constEmpty(u, true, depth + 1); // `{}`: value-initialized
   if (u->kind == TyKind::Class)
   {
-    if (std::optional<ConstValue> v = constByInitializerList(u, elements, depth, target))
-      return v;
+    if (std::optional<std::optional<ConstValue>> v = constByInitializerList(u, elements, depth, target, written))
+      return *v;
     // `T b{a}`, `T{move(a)}`: an object of the class itself copied or moved by its own
     // constructor ([dcl.init.list] 3.7), which constConstruct would take as it is.
     if (elements.size() == 1 && places && categories && places->size() == 1 && categories->size() == 1 && constIsObjectOf(elements[0], u))
@@ -6150,26 +6158,100 @@ auto GlobalScope::Impl::constInitializerList(const Ty* u, const std::vector<Cons
   return ConstValue::object(u, {items, *count});
 }
 
-auto GlobalScope::Impl::constByInitializerList(const Ty* u, const std::vector<ConstValue>& elements, int depth, const ConstPlace* target) -> std::optional<ConstValue>
+auto GlobalScope::Impl::constByInitializerList(const Ty* u, const std::vector<ConstValue>& elements, int depth, const ConstPlace* target,
+                                               const Span<Expr*>* written) -> std::optional<std::optional<ConstValue>>
 {
   const ConstClassLayout* layout = constLayoutOf(u, depth);
-  if (!layout)
+  if (!layout || depth > maxNestedLevels)
     return std::nullopt;
-  for (FunctionDecl* c : layout->constructors)
+  // The list as overload resolution sees it, as code generation presents it: as written, where the walk typed every element
+  // (braceListType: an lvalue's type a reference), else by the values' types.
+  auto typed = [&](const Ty* t) { return t && t->isKnown() && !types.isDependent(t) && !mentionsUnknown(t); };
+  const Ty* list = nullptr;
+  if (written && written->size() == elements.size())
   {
-    if (c->params.empty() || (c->flags & DF_Delete) || !c->templateParams.empty())
-      continue;
-    bool restDefaulted = true;
-    for (size_t i = 1; i < c->params.size(); ++i)
-      restDefaulted = restDefaulted && static_cast<ParamDecl*>(c->params[i])->defaultValue;
-    const Ty* ft = restDefaulted ? declaredTypeOf(c, layout->subst.empty() ? nullptr : &layout->subst, depth + 1) : nullptr;
-    const Ty* pt = ft && ft->kind == TyKind::Function && !ft->args.empty() && ft->args[0] ? types.unqualified(types.stripRef(ft->args[0])) : nullptr;
-    if (!pt || !isInitializerList(pt))
-      continue;
-    std::optional<ConstValue> list = constInitializerList(pt, elements, depth + 1);
-    return list ? constRunConstructor(c, u, {*list}, depth + 1, nullptr, nullptr, nullptr, target) : std::nullopt;
+    BraceInitExpr b{};
+    b.kind = NodeKind::BraceInitExpr;
+    b.args = *written;
+    list = braceListType(&b, initializerListDecl(), types);
+    const Ty* each = list ? list->inner : nullptr;
+    if (!each || each->kind != TyKind::Pack || each->args.size() != elements.size() ||
+        !std::all_of(each->args.begin(), each->args.end(), typed))
+      list = nullptr;
   }
-  return std::nullopt;
+  if (!list && !elements.empty())
+  {
+    std::vector<const Ty*> each;
+    for (const ConstValue& v : elements)
+      each.push_back(constTypeOfValue(v));
+    if (std::all_of(each.begin(), each.end(), typed))
+      list = types.braceList(initializerListDecl(), each[0], Span<const Ty*>{each.data(), uint32_t(each.size())}, {});
+  }
+  if (!list)
+  {
+    // (elements of no known type: no constant where an InitializerList constructor might take them)
+    for (FunctionDecl* c : layout->constructors)
+      if (isListConstructor(c, layout->subst))
+        return std::optional<ConstValue>{};
+    return std::nullopt;
+  }
+  const Ty* inheritedFrom = nullptr;
+  bool ambiguous = false;
+  FunctionDecl* c = chooseListConstructor(u, list, &inheritedFrom, &ambiguous);
+  if (ambiguous || (c && (c->flags & DF_Delete)))
+    return std::optional<ConstValue>{}; // (no constant: code generation's error)
+  if (!c)
+    return std::nullopt;
+  if (inheritedFrom)
+  {
+    // `using Base::Base;`: that base's part from the list, as its own list-initialization chooses the same constructor, the
+    // class's own members from their defaults (an inherited constructor, as constConstruct makes one).
+    for (size_t b = 0; b < layout->bases.size(); ++b)
+    {
+      if (!layout->bases[b] || types.unqualified(layout->bases[b]) != inheritedFrom)
+        continue;
+      std::optional<std::optional<ConstValue>> part = constByInitializerList(layout->bases[b], elements, depth + 1, nullptr, written);
+      if (!part || !*part || !constMayMake(layout->bases.size() + layout->fields.size()))
+        return std::optional<ConstValue>{};
+      std::vector<ConstValue> parts;
+      for (size_t k = 0; k < layout->bases.size(); ++k)
+      {
+        std::optional<ConstValue> p = k == b ? **part : constEmpty(layout->bases[k], false, depth + 1);
+        if (!p)
+          return std::optional<ConstValue>{};
+        parts.push_back(*p);
+      }
+      for (size_t i = 0; i < layout->fields.size(); ++i)
+      {
+        std::optional<ConstValue> p = constFieldDefault(*layout, i, false, depth);
+        if (!p)
+          return std::optional<ConstValue>{};
+        parts.push_back(*p);
+      }
+      constFitBitFields(*layout, parts);
+      return ConstValue::object(u, std::move(parts));
+    }
+    return std::optional<ConstValue>{}; // (inherited from an indirect base: not evaluated)
+  }
+  // A template's parameters as the elements deduce them (`template<class O> Pair(InitializerList<O>)`), with the class's.
+  Subst own = layout->subst;
+  if (!c->templateParams.empty())
+  {
+    deduceCall(c, declaredTypeOf(c, layout->subst.empty() ? nullptr : &layout->subst, 0), {list}, own);
+    if (!fillDefaultTemplateArgs(c, own))
+      return std::optional<ConstValue>{};
+    for (Decl* p : c->templateParams)
+      if (const Ty* bound = own.find(p); !bound || !bound->isKnown() || types.isDependent(bound))
+        return std::optional<ConstValue>{};
+  }
+  const Ty* ft = declaredTypeOf(c, own.empty() ? nullptr : &own, depth + 1);
+  const Ty* pt = ft && ft->kind == TyKind::Function && !ft->args.empty() && ft->args[0] ? types.unqualified(types.stripRef(ft->args[0])) : nullptr;
+  if (!pt || !isInitializerList(pt))
+    return std::optional<ConstValue>{};
+  std::optional<ConstValue> made = constInitializerList(pt, elements, depth + 1);
+  if (!made)
+    return std::optional<ConstValue>{};
+  return constRunConstructor(c, u, {*made}, depth + 1, c->templateParams.empty() ? nullptr : &own, nullptr, nullptr, target);
 }
 
 auto GlobalScope::Impl::constStaticStorage(Decl* d) -> bool
@@ -11825,9 +11907,25 @@ auto GlobalScope::Impl::constStatementIn(Stmt* s, const TypeContext& ctx, std::v
   {
     case NodeKind::BlockStmt:
     {
-      for (Stmt* inner : static_cast<BlockStmt*>(s)->stmts)
-        if (ConstFlow flow = constStatement(inner, ctx, env, result, depth + 1); flow != ConstFlow::Next)
+      // A `using namespace Verse;` among them: the statements after it run with its namespace's names found too, as the
+      // walk has them (`Vst::Box<i64, 3>::twice()`, whose class's arguments the qualifier gives; until 2026-12-02 none,
+      // no constant: spec language/using_directive_in_a_body_names_a_class_template_qualifier).
+      std::optional<LocalStack> withUsings;
+      TypeContext inner = ctx;
+      for (Stmt* statement : static_cast<BlockStmt*>(s)->stmts)
+      {
+        if (statement && statement->kind == NodeKind::DeclStmt)
+          for (Decl* d : static_cast<DeclStmt*>(statement)->decls)
+            if (d->kind == NodeKind::UsingDirectiveDecl)
+            {
+              if (!withUsings)
+                withUsings = ctx.locals ? *ctx.locals : LocalStack{};
+              withUsings->push(LocalStack::usingDirective, d);
+              inner.locals = &*withUsings;
+            }
+        if (ConstFlow flow = constStatement(statement, inner, env, result, depth + 1); flow != ConstFlow::Next)
           return flow;
+      }
       return ConstFlow::Next;
     }
     case NodeKind::ReturnStmt:
