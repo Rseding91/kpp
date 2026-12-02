@@ -1,0 +1,63 @@
+// spec: in a constant expression an array of static storage converts to a pointer to its own first element, the variable's address ([conv.array], [expr.const] 13), as `&road[0]` is: a constexpr pointer or Span made from a constexpr array points at that array, not at a copy of it, and one made from a const array of no constexpr, whose elements no constant expression reads, is a constant all the same: as a pointer, a Span (its constructor takes the array by reference), an element of an aggregate (`std::Array<std::Span<const Tile>, 3>{ rail, {}, truck }`) and a function's pointer argument; a class converted from a variable of static storage by its constructor that takes it by reference (`constexpr View view = single;`) refers to the variable, one made from the array by its constructor that takes a pointer (`constexpr Holder held = road;`) holds the array's address, and a constexpr reference bound to an element of such an array (`constexpr const Tile& secondRail = rail[1];`) is a constant
+// found by the OpenTTD thread (2026-12-02): table/station_land.h's `constexpr EnumIndexArray<std::span<const DrawTileSpriteSpan>, StationType, StationType::End> _station_display_datas{ _station_display_datas_rail, ... }` of `extern const DrawTileSpriteSpan _station_display_datas_rail[]` was "the constexpr variable _station_display_datas is no constant"; beside it, a constexpr pointer made from a constexpr array pointed at a copy that code generation emitted beside the array, unequal to the array's own address at compile time and at run time, silently, so did `held.p`, and `constexpr View view = single;` and `constexpr const Tile& secondRail = rail[1];` were no constants
+struct Tile
+{
+  i32 a = 0;
+};
+
+constexpr Tile road[] = { Tile(4), Tile(5) };
+constexpr i32 numbers[] = { 3, 4 };
+extern const Tile rail[] = { Tile(1), Tile(2) };
+const Tile truck[] = { Tile(3) };
+
+constexpr const Tile* toRoad = road;
+constexpr const i32* toNumbers = numbers;
+constexpr std::Span<const Tile> roadSpan = road;
+constexpr const Tile* toTruck = truck;
+constexpr std::Span<const Tile> railSpan = rail;
+constexpr std::Array<std::Span<const Tile>, 3> spans{ rail, {}, truck };
+constexpr const Tile& secondRail = rail[1];
+
+struct View
+{
+  implicit View(const Tile& t) : p(&t) {}
+
+  const Tile* p = nullptr;
+};
+
+constexpr Tile single = Tile(7);
+constexpr View view = single;
+
+struct Holder
+{
+  implicit Holder(const Tile* p) : p(p) {}
+
+  const Tile* p = nullptr;
+};
+
+constexpr Holder held = road;
+
+constexpr const Tile* pass(const Tile* p) { return p; }
+constexpr const Tile* passed = pass(road);
+constexpr bool isRoad(const Tile* p) { return p == &road[0]; }
+
+static_assert(toRoad == &road[0]);
+static_assert(roadSpan.data() == &road[0]);
+static_assert(passed == &road[0]);
+static_assert(isRoad(road));
+static_assert(toNumbers[1] == 4);
+static_assert(railSpan.size() == 2);
+static_assert(spans[2].data() == &truck[0]);
+static_assert(view.p == &single);
+static_assert(held.p == &road[0]);
+
+i64 distance() { return &road[1] - toRoad; }
+
+i32 main()
+{
+  std::println(toRoad == &road[0], " ", toNumbers == &numbers[0], " ", roadSpan.data() == road, " ", passed == road, " ",
+               held.p == road, " ", distance());
+  std::println(toTruck == truck, " ", railSpan.data() == rail, " ", railSpan[1].a, " ", spans[0].size(), " ",
+               spans[1].size(), " ", spans[2][0].a, " ", view.p == &single, " ", &secondRail == &rail[1], " ", secondRail.a);
+  return 0;
+}

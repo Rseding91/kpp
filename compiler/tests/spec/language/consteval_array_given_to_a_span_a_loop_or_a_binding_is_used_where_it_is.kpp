@@ -1,0 +1,84 @@
+// spec: in a constant expression an array, of static storage or a local, is used where it is wherever the array itself is wanted: given to a class whose constructor takes it by reference (a Span argument, a Span local), looped over by a range-for, itself or through a Span, bound by a structured binding, by value or by reference, read along as chars (`std::StringView(name)`), and given to a class whose constructor takes a pointer (its first element's address there), as its first element's address is where a value is wanted
+// found by the OpenTTD thread (2026-12-02), checking the fix of language/constant_pointer_to_a_static_array_points_at_the_array, whose first version made each of these uses of a static array "a condition the compiler cannot evaluate yet"; before it, a Span argument and a Span local made from a local array and a by-value structured binding of a static array were no constants, and a class made from a static array by a constructor that takes a pointer held a pointer into a copy of it (`pointsAt(numbers, &numbers[0])` false)
+struct Tile
+{
+  i32 a = 0;
+};
+
+constexpr i32 numbers[] = { 3, 4 };
+constexpr Tile road[] = { Tile(4), Tile(5) };
+constexpr char name[] = "abc";
+
+constexpr i32 sumOf(std::Span<const i32> s)
+{
+  i32 total = 0;
+  for (i32 n : s)
+    total += n;
+  return total;
+}
+
+constexpr i32 looped()
+{
+  i32 total = 0;
+  for (i32 n : numbers)
+    total += n;
+  for (const Tile& t : road)
+    total += t.a;
+  return total;
+}
+
+constexpr i32 bound()
+{
+  auto [a, b] = numbers;
+  const auto& [c, d] = road;
+  return a + b + c.a + d.a;
+}
+
+constexpr i32 local()
+{
+  i32 values[3] = { 1, 2, 3 };
+  std::Span<const i32> all = values;
+  return sumOf(values) + sumOf(all);
+}
+
+constexpr bool sameElements()
+{
+  std::Span<const Tile> all = road;
+  const auto& [first, second] = road;
+  const Tile* last = nullptr;
+  for (const Tile& t : road)
+    last = &t;
+  return &all[1] == &road[1] && &first == &road[0] && &second == &road[1] && last == &road[1];
+}
+
+struct Cursor
+{
+  implicit Cursor(const i32* at) : at(at) {}
+
+  const i32* at = nullptr;
+};
+
+constexpr bool pointsAt(Cursor c, const i32* q) { return c.at == q; }
+
+constexpr bool cursors()
+{
+  i32 values[2] = { 1, 2 };
+  Cursor local = values;
+  return local.at == &values[0] && pointsAt(values, &values[0]) && pointsAt(numbers, &numbers[0]);
+}
+
+constexpr usize length() { return std::StringView(name).size(); }
+
+static_assert(sumOf(numbers) == 7);
+static_assert(looped() == 16);
+static_assert(bound() == 16);
+static_assert(local() == 12);
+static_assert(sameElements());
+static_assert(cursors());
+static_assert(length() == 3);
+
+i32 main()
+{
+  std::println(sumOf(numbers), " ", looped(), " ", bound(), " ", local(), " ", sameElements(), " ", cursors(), " ", length());
+  return 0;
+}

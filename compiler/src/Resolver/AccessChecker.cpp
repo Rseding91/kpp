@@ -1005,6 +1005,20 @@ auto GlobalScope::Impl::checkConstexprVariable(VariableDecl* v, const Ty* t, con
   layoutNeeded = false;
   constWhy().clear();
   std::optional<ConstValue> value = constInitialize(t, v->init, ctx, 0);
+  // A reference bound to a variable of static storage or a part of one (`constexpr const Tile& first = tiles[0];`): an
+  // address constant ([expr.const] 13), whether or not a constant expression may read the value it refers to (a const
+  // array of no constexpr): the code generator binds it to the variable. Until 2026-12-02 its value was read: no constant.
+  if (!value && t->isReference() && v->init)
+    value = constOutermost(
+        [&]() -> std::optional<ConstValue>
+        {
+          std::optional<ConstDesignated> a = constDesignated(v->init, ctx, 1);
+          if (!a || a->target.storage || !a->target.decl || a->target.decl->kind != NodeKind::VariableDecl || (a->target.decl->flags & DF_ThreadLocal) ||
+              !a->type || a->type->isReference())
+            return std::nullopt;
+          return ConstValue::address(types.pointer(a->type), a->target);
+        },
+        0);
   std::string why = value ? std::string() : constWhy();
   bool needed = layoutNeeded;
   exactLayoutOnly = outerExact;
