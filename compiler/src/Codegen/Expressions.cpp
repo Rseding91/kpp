@@ -2483,13 +2483,15 @@ auto codegen::Emitter::unary(UnaryExpr* u) -> Value
   if (op == P::Amp)
   {
     // `&x` of a class with its own operator& (CComPtr's): the call, as the resolver typed it;
-    // the built-in address where the class has none, whose result is a pointer to it.
+    // the built-in address where the class has none, whose result is a pointer to it. A class only
+    // declared has no member: its object's address is the built-in one, as C++ takes an incomplete
+    // class's ([expr.unary.op] 6; Unreal's `&SavePackageData->SavePackageContext`).
     const Ty* ot = u->operand->ty ? types.stripRef(u->operand->ty) : nullptr;
     if (ot && isClass(ot))
     {
       const Ty* cls = types.unqualified(ot);
       const Ty* foundIn = nullptr;
-      if (findMemberFunction(cls, operatorName(P::Amp), {}, cls, u, &foundIn, true))
+      if (!declaredOnly(cls) && findMemberFunction(cls, operatorName(P::Amp), {}, cls, u, &foundIn, true))
         return callRvalue(operatorCall(rvalue(u->operand), operatorName(P::Amp), {}, u, true), u);
       const Ty* rt = u->ty ? types.stripRef(u->ty) : nullptr;
       if (!rt || rt->kind != TyKind::Pointer || !rt->inner || types.unqualified(rt->inner) != cls)

@@ -364,6 +364,13 @@ auto codegen::Emitter::canonicalClass(const Ty* t, Node* at) -> const Ty*
   return changed ? types.classType(def, Span<const Ty*>{args.data(), uint32_t(args.size())}) : t;
 }
 
+auto codegen::Emitter::sameClass(const Ty* a, const Ty* b, Node* at) -> bool
+{
+  a = classKey(a);
+  b = classKey(b);
+  return a == b || canonicalClass(a, at) == canonicalClass(b, at);
+}
+
 auto codegen::Emitter::definitionsIn(const Ty* t, int depth) -> const Ty*
 {
   if (!t || depth > maxClassNesting)

@@ -944,7 +944,7 @@ auto codegen::Emitter::bindReferenceMember(const std::string& fieldAddr, const T
       std::vector<std::pair<std::string, uint32_t>> path;
       if (bound->kind == TyKind::Array ? given && given->kind == TyKind::Array && given->count == bound->count && llType(given, at) == llType(bound, at)
           : isClass(referenced) ? given && isClass(types.unqualified(given)) &&
-                                    (canonicalClass(types.unqualified(given), at) == canonicalClass(referenced, at) || basePath(types.unqualified(given), referenced, path, at))
+                                    (sameClass(given, referenced, at) || basePath(types.unqualified(given), referenced, path, at))
                                 : only->kind != NodeKind::BraceInitExpr)
         one = only;
     }
@@ -1022,8 +1022,7 @@ auto codegen::Emitter::bindReferenceMember(const std::string& fieldAddr, const T
       if (extended && object.isTemporary)
         extendedTemporaries.push_back(object.text);
       const Ty* referenced = refTy ? types.unqualified(types.stripRef(refTy)) : nullptr;
-      if (referenced && isClass(referenced) && !types.isDependent(referenced) && isClass(object.ty) &&
-          canonicalClass(object.ty, at) != canonicalClass(referenced, at))
+      if (referenced && isClass(referenced) && !types.isDependent(referenced) && isClass(object.ty) && !sameClass(object.ty, referenced, at))
         target = convert(object, referenced, at).text; // to the base, or through a conversion operator
     }
     else

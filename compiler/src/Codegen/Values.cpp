@@ -811,7 +811,7 @@ auto codegen::Emitter::conditionalAddress(Expr* x, const Ty* xt, const Ty* t, No
 {
   std::string addr = lvalue(x);
   std::string part = addr;
-  if (isClass(xt) && canonicalClass(xt, at) != canonicalClass(t, at) && !baseAddress(xt, t, addr, part, at))
+  if (isClass(xt) && !sameClass(xt, t, at) && !baseAddress(xt, t, addr, part, at))
     unsupported(at, "a conditional operand of a class derived from the result's, without the base");
   return part;
 }
