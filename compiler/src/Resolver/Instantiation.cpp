@@ -226,10 +226,19 @@ auto GlobalScope::Impl::lookupThroughBaseInstances(const Ty* t, uint32_t symbol,
   if (l.found != Found::No)
   {
     // Found in the class itself, in a base no specialisation can replace, or in the base t
-    // derives from as found: the static lookup is t's.
+    // derives from as found: the static lookup is t's. A class nested in a template that has a
+    // specialisation can be replaced too, with it: `SelectIfImpl<C>::template Apply<T1, T2>` is
+    // the primary's Apply for one C and SelectIfImpl<false>'s for another (until 2026-12-02 the
+    // primary's member was every instance's, silently: `SelectIfCond<false, i32, f64>::which` 1).
     Scope* in = l.foundIn;
-    if (!in || in == cls || in->kind != ScopeKind::Class || !in->owner || !(in->owner->attributes & ATTR_Specialized) ||
-        instantiationOfBase(t, cls, in, depth + 1))
+    auto replaceable = [](const Decl* d)
+    {
+      for (; d && d->kind == NodeKind::ClassDecl; d = d->parent)
+        if (d->attributes & ATTR_Specialized)
+          return true;
+      return false;
+    };
+    if (!in || in == cls || in->kind != ScopeKind::Class || !in->owner || !replaceable(in->owner) || instantiationOfBase(t, cls, in, depth + 1))
       return;
   }
   Lookup instead;

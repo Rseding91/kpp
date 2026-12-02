@@ -1,0 +1,100 @@
+// spec: a class template's base that is a member template of a class whose arguments depend on the template's (`SelectIfImpl<C>::template Apply<T1, T2>`, as RapidJSON's internal/meta.h writes SelectIfCond, which MaybeAddConst derives from for GenericMemberIterator's pointer) is, in each instance, that member template's instance in the class the arguments pick (the primary's Apply for true, the explicit specialization's for false), with its members (a type, a constant, through a base of a base, as a member's type); so is such a base of a class nested in a class template, and one written through an alias of the class (the enclosing class's member alias, another class template's `Holder<C>::Impl`, an alias template); clang and g++ print the same
+// found 2026-12-02 converting RapidJSON for Unreal's Json: until then the primary's Apply was every instance's base, silently (`constant 1 1`, `alias 1 1 true`, `member alias 1 1 false`, and `which` 1 for Nested<false, i32, f64>::Picked and ThroughAliasTemplate<false, i32, f64>), and its type an error where the base was written directly ("the trait isSame is no constant the compiler could evaluate", "the member ptr (`Pointer ptr = nullptr`) has an unknown type yet")
+template <bool C>
+struct SelectIfImpl
+{
+  template <typename T1, typename T2>
+  struct Apply
+  {
+    using Type = T1;
+    static const i32 which = 1;
+  };
+};
+
+template <>
+struct SelectIfImpl<false>
+{
+  template <typename T1, typename T2>
+  struct Apply
+  {
+    using Type = T2;
+    static const i32 which = 2;
+  };
+};
+
+template <bool C, typename T1, typename T2>
+struct SelectIfCond : SelectIfImpl<C>::template Apply<T1, T2> {};
+
+template <bool Constify, typename T>
+struct MaybeAddConst : SelectIfCond<Constify, const T, T> {};
+
+// The same base for a class nested in a class template.
+template <bool C, typename T1, typename T2>
+struct Nested
+{
+  struct Picked : SelectIfImpl<C>::template Apply<T1, T2> {};
+};
+
+// Through an alias of the class: the enclosing class's, a base template's member, an alias template.
+template <bool C, typename T1, typename T2>
+struct ThroughAlias
+{
+  using Impl = SelectIfImpl<C>;
+
+  struct Picked : Impl::template Apply<T1, T2> {};
+};
+
+template <bool C>
+struct Holder
+{
+  using Impl = SelectIfImpl<C>;
+};
+
+template <bool C, typename T1, typename T2>
+struct ThroughMemberAlias : Holder<C>::Impl::template Apply<T1, T2> {};
+
+template <bool C>
+using ImplOf = SelectIfImpl<C>;
+
+template <bool C, typename T1, typename T2>
+struct ThroughAliasTemplate : ImplOf<C>::template Apply<T1, T2> {};
+
+struct Member
+{
+  i32 value = 0;
+};
+
+template <bool Const>
+struct Iterator
+{
+  using ValueType = MaybeAddConst<Const, Member>::Type;
+  using Pointer = ValueType*;
+
+  i32 read() const { return this.ptr->value; }
+
+  Pointer ptr = nullptr;
+};
+
+i32 main()
+{
+  std::println("type ", std::isSame<SelectIfCond<true, i32, f64>::Type, i32>, " ", std::isSame<SelectIfCond<false, i32, f64>::Type, f64>);
+  std::println("constant ", SelectIfCond<true, i32, f64>::which, " ", SelectIfCond<false, i32, f64>::which);
+  std::println("base of a base ", std::isConst<MaybeAddConst<true, i32>::Type>, " ", std::isConst<MaybeAddConst<false, i32>::Type>);
+  std::println("nested ", Nested<true, i32, f64>::Picked::which, " ", Nested<false, i32, f64>::Picked::which, " ",
+               std::isSame<Nested<false, i32, f64>::Picked::Type, f64>);
+  std::println("alias ", ThroughAlias<true, i32, f64>::Picked::which, " ", ThroughAlias<false, i32, f64>::Picked::which, " ",
+               std::isSame<ThroughAlias<true, i32, f64>::Picked::Type, i32>);
+  std::println("member alias ", ThroughMemberAlias<true, i32, f64>::which, " ", ThroughMemberAlias<false, i32, f64>::which, " ",
+               std::isSame<ThroughMemberAlias<false, i32, f64>::Type, f64>);
+  std::println("alias template ", ThroughAliasTemplate<true, i32, f64>::which, " ", ThroughAliasTemplate<false, i32, f64>::which, " ",
+               std::isSame<ThroughAliasTemplate<false, i32, f64>::Type, f64>);
+  Member member;
+  Iterator<false> writer;
+  writer.ptr = &member;
+  writer.ptr->value = 5;
+  Iterator<true> reader;
+  reader.ptr = &member;
+  std::println("member ", reader.read(), " ", std::isConst<std::RemovePointer<Iterator<true>::Pointer>>, " ",
+               std::isConst<std::RemovePointer<Iterator<false>::Pointer>>);
+  return 0;
+}

@@ -1,0 +1,8 @@
+type true true
+constant 1 2
+base of a base true false
+nested 1 2 true
+alias 1 2 true
+member alias 1 2 true
+alias template 1 2 true
+member 5 true false
