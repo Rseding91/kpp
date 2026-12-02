@@ -651,6 +651,17 @@ auto GlobalScope::Impl::withInlineNamespaces(Scope* s, uint32_t symbol, Lookup& 
   return found;
 }
 
+// The type a plain alias stands for, `using X = T;` or `typedef T X;` (none for an alias template): the two are one
+// alias as a qualifier, whichever way it is written.
+static Type* plainAliasType(Decl* d)
+{
+  if (d && d->kind == NodeKind::UsingAliasDecl && d->templateParams.empty())
+    return static_cast<UsingAliasDecl*>(d)->type;
+  if (d && d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef))
+    return static_cast<VariableDecl*>(d)->type;
+  return nullptr;
+}
+
 auto GlobalScope::Impl::namesScope(const Decl* d) -> bool
 {
   if (!d)
@@ -823,8 +834,8 @@ auto GlobalScope::Impl::lookupUnqualified(uint32_t symbol, Scope* context, const
     if (!d || d->kind != NodeKind::UsingNameDecl || static_cast<const UsingNameDecl*>(d)->isEnum)
       return false;
     Lookup target = usingTarget(static_cast<const UsingNameDecl*>(d), depth + 1);
-    return target.found == Found::Member && !target.ambiguousWith && target.decl && target.decl->kind == NodeKind::UsingAliasDecl &&
-           target.decl->templateParams.empty() && target.foundIn && target.foundIn->kind == ScopeKind::Class && !sameEverywhere(target.foundIn);
+    return target.found == Found::Member && !target.ambiguousWith && plainAliasType(target.decl) && target.foundIn &&
+           target.foundIn->kind == ScopeKind::Class && !sameEverywhere(target.foundIn);
   };
   // A scope's entry of the name, or (qualifierOnly) the one of them that names a scope.
   auto found = [&](Lookup& l)
@@ -2374,21 +2385,24 @@ auto GlobalScope::Impl::lookupWritten(const QualifiedName& name, Scope* context,
         if (const Ty* sub = types.unqualified(substitute(self, *subst, depth + 1)); sub && sub->kind == TyKind::Class && !types.isDependent(sub))
           stepTy = sub;
     }
-    else if (step.scope && step.decl && step.decl->kind == NodeKind::UsingAliasDecl && step.decl->templateParams.empty())
+    else if (step.scope && plainAliasType(step.decl))
     {
       // `using HorizontalScrollBar = ScrollBar<HorizontalPolicy>;` then
       // `HorizontalScrollBar::PolicyType::defaultStyle`: the instantiation the alias names, so
       // that a member alias of ScrollBar after it has HorizontalPolicy for Policy.
-      auto* alias = static_cast<UsingAliasDecl*>(step.decl);
+      Decl* alias = step.decl;
       bool local = step.found == Found::Local;
-      const Ty* at = convertType(alias->type, TypeContext{local ? context : lexicalScopeOf(alias), local ? locals : nullptr, subst}, depth + 1);
+      const Ty* at = convertType(plainAliasType(alias), TypeContext{local ? context : lexicalScopeOf(alias), local ? locals : nullptr, subst}, depth + 1);
       if (at && at->kind == TyKind::Class && at->decl && !at->args.empty() && !(at->decl->attributes & ATTR_Draft) && !types.isDependent(at) &&
           classScopeOf(at) == step.scope)
         stepTy = at;
     }
-    if (!step.scope && step.decl && step.decl->kind == NodeKind::UsingAliasDecl && step.decl->templateParams.empty())
+    // (a typedef as well: `typedef Types::TrackFollower TrackFollower;` in OpenTTD's CYapfCostRailT, then
+    // `TrackFollower::ErrorCode::None`; until 2026-12-02 an alias written so named nothing here, "codegen does not support
+    // an unresolved name (None) yet", where `using` named the enumerator)
+    if (Type* aliased = step.scope ? nullptr : plainAliasType(step.decl))
     {
-      auto* alias = static_cast<UsingAliasDecl*>(step.decl);
+      Decl* alias = step.decl;
       // The rest of the name inside the class or enum the alias stands for (`ResultType::Nothing`
       // with `using ResultType = R;` and R an enum).
       auto enterAliased = [&](const Ty* at)
@@ -2436,7 +2450,7 @@ auto GlobalScope::Impl::lookupWritten(const QualifiedName& name, Scope* context,
       if (subst && (step.found == Found::Local || step.found == Found::Member))
       {
         bool local = step.found == Found::Local;
-        if (enterAliased(convertType(alias->type, TypeContext{local ? context : lexicalScopeOf(alias), local ? locals : nullptr, subst}, depth + 1)))
+        if (enterAliased(convertType(aliased, TypeContext{local ? context : lexicalScopeOf(alias), local ? locals : nullptr, subst}, depth + 1)))
           continue;
       }
       // `using HorizontalScrollBar = ScrollBar<HorizontalPolicy>;` then
@@ -2445,12 +2459,12 @@ auto GlobalScope::Impl::lookupWritten(const QualifiedName& name, Scope* context,
       if (!subst)
       {
         bool local = step.found == Found::Local;
-        if (enterAliased(convertType(alias->type, TypeContext{local ? context : lexicalScopeOf(alias), local ? locals : nullptr, nullptr}, depth + 1)))
+        if (enterAliased(convertType(aliased, TypeContext{local ? context : lexicalScopeOf(alias), local ? locals : nullptr, nullptr}, depth + 1)))
           continue;
       }
       // `using Kind = Token::Special;` (a local alias, say), then `Kind::None`: the rest of the
       // name inside the type the alias stands for.
-      if (Scope* inside = scopeOfType(alias->type, step.found == Found::Local ? context : lexicalScopeOf(alias), locals, depth + 1))
+      if (Scope* inside = scopeOfType(aliased, step.found == Found::Local ? context : lexicalScopeOf(alias), locals, depth + 1))
       {
         current = inside;
         currentTy = nullptr;
@@ -2460,9 +2474,9 @@ auto GlobalScope::Impl::lookupWritten(const QualifiedName& name, Scope* context,
       // `using IDType = IDTypeParameter;` and then `IDType::PrototypeType` in the class template:
       // dependent on the parameter the alias names, the same type as `IDTypeParameter::PrototypeType`
       // (which an out-of-line definition may write instead).
-      if (!subst && step.found != Found::Local && alias->type && alias->type->kind == NodeKind::NamedType)
+      if (!subst && step.found != Found::Local && aliased && aliased->kind == NodeKind::NamedType)
       {
-        Lookup target = lookupQualified(static_cast<NamedType*>(alias->type)->name, lexicalScopeOf(alias), nullptr, depth + 1);
+        Lookup target = lookupQualified(static_cast<NamedType*>(aliased)->name, lexicalScopeOf(alias), nullptr, depth + 1);
         if (target.found == Found::Dependent && target.decl && target.decl->kind == NodeKind::TemplateParamDecl)
           return target;
       }
@@ -2470,8 +2484,9 @@ auto GlobalScope::Impl::lookupWritten(const QualifiedName& name, Scope* context,
     // An alias of a class template's instance (an alias template with its arguments: Unreal's `TTupleIndex<Type, Tuple>`, an
     // alias of `TCVTupleIndex<Type, const volatile Tuple>`): the rest of the name inside the specialization the instance's
     // arguments pick, as the instance written out finds it. Until 2026-11-22 the primary's scope its entry has, so
-    // `using P = Pick<...>;` then `P::value` was the primary's member, silently (TTupleIndex<...>::Value 0).
-    if (step.scope && step.scope->kind == ScopeKind::Class && step.decl && step.decl->kind == NodeKind::UsingAliasDecl)
+    // `using P = Pick<...>;` then `P::value` was the primary's member, silently (TTupleIndex<...>::Value 0); a typedef's
+    // until 2026-12-02 (`typedef Pick<T*> P;` in a class template, then `P::value`: the primary's, silently).
+    if (step.scope && step.scope->kind == ScopeKind::Class && step.decl && (step.decl->kind == NodeKind::UsingAliasDecl || plainAliasType(step.decl)))
       if (const Ty* at = typeOfTypeDecl(step.decl, step, part, own, depth + 1); at && at->kind == TyKind::Class && at->decl && !types.isDependent(at))
         if (const Ty* picked = resolveSpecialization(types.unqualified(at), depth + 1); picked && picked->decl)
           if (Scope* inside = classScopeOf(picked); inside && inside != step.scope)
@@ -2492,8 +2507,7 @@ auto GlobalScope::Impl::lookupWritten(const QualifiedName& name, Scope* context,
     {
       auto* u = static_cast<UsingNameDecl*>(step.decl);
       Lookup target = usingTarget(u, depth + 1);
-      if (target.decl && target.decl->kind == NodeKind::UsingAliasDecl && target.decl->templateParams.empty() && target.foundIn &&
-          target.foundIn->kind == ScopeKind::Class)
+      if (plainAliasType(target.decl) && target.foundIn && target.foundIn->kind == ScopeKind::Class)
       {
         const Ty* self = currentTy && currentTy->kind == TyKind::Class && classScopeOf(currentTy) == step.foundIn ? currentTy : selfType(step.foundIn->owner);
         if (self && subst && self != currentTy)

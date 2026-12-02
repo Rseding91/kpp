@@ -2171,6 +2171,11 @@ auto GlobalScope::Impl::typeOfTypeDecl(Decl* d, const Lookup& l, const NamePart&
     case NodeKind::VariableDecl:
       if (d->flags & DF_Typedef)
       {
+        // A typedef local to a function body named as a qualifier, as an alias is above (`typedef L::ThePrototypeType T;` in
+        // a generic lambda: until 2026-12-02 its declaration's own context, which does not see the lambda's template
+        // parameters, so no type, and a requires-expression over `const T&` was false, silently).
+        if (ctx.locals && d->parent && d->parent->kind == NodeKind::FunctionDecl)
+          return convertType(static_cast<VariableDecl*>(d)->type, ctx, depth + 1);
         const Ty* t = declaredTypeOf(d, ctx.subst, depth + 1);
         // An imported C header's typedef of a name kpp builds in (int64_t, uint64_t, size_t,
         // ptrdiff_t, intptr_t, uintptr_t) is kpp's own type where the two agree in width and
@@ -2275,11 +2280,14 @@ auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) 
             return m;
         }
       }
-      // An alias local to a function body (`using T = VectorType::value_type;`), as the walk
-      // found it: also where the context has no locals (the code generator's typeOfAstIn).
+      // An alias local to a function body (`using T = VectorType::value_type;`, `typedef VectorType::value_type T;`), as the
+      // walk found it: also where the context has no locals (the code generator's typeOfAstIn).
       if (n->name.parts.size() == 1 && n->resolved && n->resolved->kind == NodeKind::UsingAliasDecl &&
           n->resolved->parent && n->resolved->parent->kind == NodeKind::FunctionDecl && n->resolved->templateParams.empty())
         return convertType(static_cast<UsingAliasDecl*>(n->resolved)->type, ctx, depth + 1);
+      if (n->name.parts.size() == 1 && n->resolved && n->resolved->kind == NodeKind::VariableDecl && (n->resolved->flags & DF_Typedef) &&
+          n->resolved->parent && n->resolved->parent->kind == NodeKind::FunctionDecl)
+        return convertType(static_cast<VariableDecl*>(n->resolved)->type, ctx, depth + 1);
       // `sizeof(prefixes)` with prefixes a local array: the parser read a type, the walk found a
       // variable, so this is the variable's type (C++ reads `sizeof(name)` by what the name is;
       // template arguments that name constants never get here). Only there: anywhere else a variable's
@@ -2863,7 +2871,12 @@ auto GlobalScope::Impl::declContextFor(Decl* d, DeclContext& out) -> void
       out.scope = it->second; // `template<class T> int Box<T*>::made = 20;`: the partial specialisation's scope
     else if (l.scope && l.scope->kind == ScopeKind::Class)
       out.scope = l.scope;
-    out.params.writtenIn = d->file; // and its own file's private names, as the walker has them (below)
+    // And its own file's private names (design.md 15), as the walk has them (Walker's writtenIn), not its class's file's:
+    // OpenTTD's `BaseVehicleListWindow::vehicle_group_none_sorter_funcs = { &VehicleIndividualToGroupSorterWrapper<
+    // VehicleNumberSorter>, ... }` in vehicle_gui.cpp, whose sorters are that file's; until 2026-12-02 the instance's
+    // argument was converted where the class is declared, no function, "codegen does not support emitting the function
+    // template VehicleIndividualToGroupSorterWrapper without its argument func (?) yet".
+    out.params.writtenIn = d->file;
   }
   for (Decl* p = d; p; p = p->parent)
     if (p != d && (p->kind == NodeKind::ClassDecl || p->kind == NodeKind::EnumDecl) && p->ownScope)
@@ -2882,7 +2895,10 @@ auto GlobalScope::Impl::declContextFor(Decl* d, DeclContext& out) -> void
       if (f->name.parts.size() > 1 || specializationMembers.count(f))
         out.params.writtenIn = f->file;
       if (auto it = specializationMembers.find(f); it != specializationMembers.end())
+      {
         out.scope = it->second; // `int Flag<true>::f(Inner i)`: the specialisation's scope
+        out.params.writtenIn = f->file; // (its own file's private names, as an out-of-line static member's above)
+      }
       else if (f->name.parts.size() > 1)
       {
         QualifiedName qualifier = f->name;
@@ -2894,6 +2910,7 @@ auto GlobalScope::Impl::declContextFor(Decl* d, DeclContext& out) -> void
         if (l.scope && l.scope->kind == ScopeKind::Class)
         {
           out.scope = l.scope;
+          out.params.writtenIn = f->file;
           // An instance's copy of a specialisation's member, which specializationMembers does not hold (it holds the
           // original): that specialisation's scope too, whose members the body reads (`R r;` in `template <typename T>
           // usize P<T, bool>::g()` is P<T, bool>'s R, never the primary template's).

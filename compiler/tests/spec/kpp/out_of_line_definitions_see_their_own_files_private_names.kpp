@@ -1,0 +1,55 @@
+// spec: a definition out of its class's file (a static data member's, `const std::InitializerList<GroupSort* const> Window::sorters = { &toGroup<byNumber>, ... }`, a member function's, a class template's static members' `template<typename T> const i32 Box<T>::value = helper() + twice<T>();`) names its own file's `private` functions, function templates and classes (design.md 15), as its walk does: in a template's argument, a local's type and each instance's initializer, never those of its class's file of the same names; clang prints the same for these files' static functions and anonymous namespaces
+// found by the OpenTTD thread (2026-12-02): vehicle_gui.cpp's `BaseVehicleListWindow::vehicle_group_none_sorter_funcs = { &VehicleIndividualToGroupSorterWrapper<VehicleNumberSorter>, ... }`, of that file's static sorters, was "codegen does not support emitting the function template VehicleIndividualToGroupSorterWrapper without its argument func (?) yet" (2 errors); where the class's file had private names of theirs, those were taken, silently: `false true true 169` and `801 1601 10 208 2217` before this commit
+private template<Window::IndividualSort func>
+bool toGroup(const VehicleGroup& a, const VehicleGroup& b) { return func(*a.first, *b.first); }
+
+const std::InitializerList<Window::GroupSort* const> Window::sorters = { &toGroup<byNumber>, &toGroup<byReverse> };
+
+bool Window::sortedBy(const VehicleGroup& a, const VehicleGroup& b) const
+{
+  auto f = &toGroup<byReverse>;
+  return f(a, b);
+}
+
+i32 Window::sizeOfHelper() const
+{
+  Helper h;
+  return i32(sizeof(h)) * 10 + h.c;
+}
+
+template<typename T>
+const i32 Box<T>::value = helper() + twice<T>();
+
+template<typename T>
+i32 Box<T>::counted = helper() * 10;
+
+template<typename T>
+i32 Box<T>::get() const { return helper() * 100 + twice<T>(); }
+
+private bool byNumber(const Vehicle* const& a, const Vehicle* const& b) { return a->unitnumber < b->unitnumber; }
+private bool byReverse(const Vehicle* const& a, const Vehicle* const& b) { return a->unitnumber > b->unitnumber; }
+
+private struct Helper
+{
+  i32 c = 3;
+};
+
+private i32 helper() { return 2; }
+private template<typename T> i32 twice() { return i32(sizeof(T)) * 2; }
+
+int main()
+{
+  Vehicle one{1};
+  Vehicle two{2};
+  const Vehicle* first = &one;
+  const Vehicle* second = &two;
+  VehicleGroup a{&first};
+  VehicleGroup b{&second};
+  for (auto sort : Window::sorters)
+    std::print(sort(a, b), " ");
+  Window window;
+  Box<i32> box;
+  std::println(window.sortedBy(a, b), " ", window.sizeOfHelper());
+  std::println(Box<i32>::value, " ", Box<i64>::value, " ", Box<u8>::counted, " ", box.get(), " ", classFile(first, second));
+  return 0;
+}

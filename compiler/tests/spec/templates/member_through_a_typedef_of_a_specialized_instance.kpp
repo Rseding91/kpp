@@ -1,0 +1,59 @@
+// spec: a static member or member type named through a typedef of a class template's instance (`typedef Pick<T*> P;` in a class template, then `P::value`; `typedef Pick<u8*> LocalPick;`, then `LocalPick::Kind::Pointer`) is the member of the specialization the instance's arguments pick, as through `using P = Pick<T*>;`; clang prints the same
+// found by the OpenTTD thread (2026-12-02), comparing typedefs with aliases: in a class template it was the primary template's member, silently (`P::value` 0 where clang has 1, `Q::value` of Pick<f64> 0 where clang has 2), and a local typedef's enumerator was "an unresolved name (Pointer)"
+template<typename T>
+struct Pick
+{
+  static const i32 value = 0;
+  enum class Kind : u8
+  {
+    Primary,
+  };
+};
+
+template<typename T>
+struct Pick<T*>
+{
+  static const i32 value = 1;
+  enum class Kind : u8
+  {
+    Spare,
+    Pointer,
+  };
+};
+
+template<>
+struct Pick<f64>
+{
+  static const i32 value = 2;
+  enum class Kind : u8
+  {
+    Spare,
+    Spare2,
+    Double,
+  };
+};
+
+typedef Pick<i32*> PointerPick;
+typedef Pick<f64> DoublePick;
+
+template<typename T>
+struct User
+{
+  typedef Pick<T*> P;
+  typedef Pick<T> Q;
+  using R = Pick<T*>;
+  using S = Pick<T>;
+
+  i32 f() { return P::value * 1000 + Q::value * 100 + R::value * 10 + S::value; }
+};
+
+int main()
+{
+  typedef Pick<u8*> LocalPick;
+  std::println(PointerPick::value, " ", DoublePick::value, " ", LocalPick::value);
+  std::println(i32(PointerPick::Kind::Pointer), " ", i32(DoublePick::Kind::Double), " ", i32(LocalPick::Kind::Pointer));
+  User<i32> a;
+  User<f64> b;
+  std::println(a.f(), " ", b.f());
+  return 0;
+}
