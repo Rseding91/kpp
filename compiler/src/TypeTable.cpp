@@ -649,6 +649,14 @@ const Ty* TypeTable::decay(const Ty* t)
   return unqualified(t);
 }
 
+const Ty* TypeTable::typedUnionValueType(const Ty* t)
+{
+  if (!t)
+    return t;
+  t = unqualified(stripRef(t));
+  return t->kind == TyKind::Function ? pointer(t) : t;
+}
+
 namespace
 {
   // The template parameters a lambda binds itself (written, or invented for its `auto`

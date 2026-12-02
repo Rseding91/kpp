@@ -839,6 +839,9 @@ enum class Direction : u8
 - **C++:** `std::variant`, a template read through `std::get` and `std::visit`.
 - **kpp:** `union enum` is an enum whose values each carry a type: built from a value, read with
   `p[Name]` (a release_assert on another tag), switched on exhaustively. Several tags may share a type.
+  A value sets the one alternative of its own type (a function's: its pointer's, 2026-12-02), where `std::variant`'s
+  converting constructor takes a conversion that one alternative alone accepts without narrowing: in kpp `"text"` sets
+  no `std::String` alternative and an `i32` no `i64` one.
   Inside `p[...]` a lone name that is one of p's alternatives names it before any other lookup (a class or
   another enum's enumerator of that name does not take it; a variable of that name is an error), and the
   subscript takes only a tag of p's own, never an integer (2026-11-18).

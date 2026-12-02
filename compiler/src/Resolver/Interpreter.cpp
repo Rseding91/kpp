@@ -5708,7 +5708,7 @@ auto GlobalScope::Impl::constTypedUnion(const Ty* t, const ConstClassLayout& lay
   }
   else if (args.size() == 1)
   {
-    const Ty* given = args[0].type ? types.unqualified(types.stripRef(args[0].type)) : nullptr;
+    const Ty* given = args[0].type ? types.typedUnionValueType(args[0].type) : nullptr; // (a function's: its pointer's)
     size_t found = 0;
     for (size_t k = 0; k < def->alternatives.size(); ++k)
       if (const Ty* at = alternativeType(k); given && at && types.unqualified(at) == given)

@@ -1,0 +1,52 @@
+// spec: a function given as a typed union's value sets the alternative of its pointer's type, as `auto` takes a function (and std::variant's converting constructor): in a constant table, a local's braces, `Callback c = isEven;`, an assignment, an argument and a return (`even 1 / twice 8 / three 3 / local 10 0 / 12 1 0`); until 2026-12-02 "the typed union Callback has no alternative of type bool(int32)"
+// openttd: newgrf/newgrf_act14.cpp's `static constexpr AllowedSubtags _tags_parameters[] = {{"NAME", ChangeGRFParamName}, ...}`, AllowedSubtags's handler a std::variant<DataHandler, TextHandler, BranchHandler, Span> of function pointers: "a use of the global _tags_parameters, whose definition failed"
+using Test = bool(*)(i32);
+using Map = i32(*)(i32);
+
+bool isEven(i32 n) { return n % 2 == 0; }
+i32 twice(i32 n) { return n * 2; }
+
+union enum Callback : u8
+{
+  { {Testing, Test}, {Mapping, Map}, {Count, i32} }
+};
+
+struct Entry
+{
+  std::StringView name;
+  Callback callback;
+};
+
+constexpr Entry TABLE[] = {Entry{"even", isEven}, Entry{"twice", twice}, Entry{"three", 3}};
+
+i32 run(const Callback& c, i32 n)
+{
+  switch (c.tag())
+  {
+    case Callback::Tag::Testing:
+      return c[Callback::Tag::Testing](n) ? 1 : 0;
+    case Callback::Tag::Mapping:
+      return c[Callback::Tag::Mapping](n);
+    case Callback::Tag::Count:
+      return c[Callback::Tag::Count];
+  }
+}
+
+Callback choose(bool testing)
+{
+  if (testing)
+    return isEven;
+  return twice;
+}
+
+i32 main()
+{
+  for (const Entry& e : TABLE)
+    std::println(e.name, " ", run(e.callback, 4));
+  Entry local{"local", twice};
+  Callback c = isEven;
+  std::println(local.name, " ", run(local.callback, 5), " ", run(c, 5));
+  c = twice;
+  std::println(run(c, 6), " ", run(isEven, 8), " ", run(choose(true), 9));
+  return 0;
+}

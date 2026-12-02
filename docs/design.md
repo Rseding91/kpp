@@ -1131,7 +1131,10 @@ done 2026-10-29:
   and `const`, when exactly one alternative has that type: `AIState next() { return
   Patrolling(...); }`. No other conversion takes part (an `int` does not set a `double`
   alternative), and a type two alternatives share (`{Text, String}, {Comment, String}`) is a
-  compile error naming both (write `u[Text] = x`).
+  compile error naming both (write `u[Text] = x`). A function's value is its pointer, as `auto` takes it: `Callback c =
+  isEven;` sets the alternative of type `bool(*)(i32)` (2026-12-02, as std::variant's converting constructor does; no
+  alternative can be a function; OpenTTD's newgrf_act14 tables of handlers; spec
+  kpp/typed_union_from_a_function_sets_its_pointer_alternative).
 - *`alternatives(U)`*, as `members(T)` (8.3): U's alternatives in declaration order, for `for
   constexpr`. An alternative `a` has `a.name` (a string literal), `a.type` (usable where a type is
   written) and `a.tag` (its `U::Tag` value; `int(a.tag)` is its index); `u[a]` and `u == a.tag` are
