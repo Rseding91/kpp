@@ -1236,6 +1236,16 @@ auto GlobalScope::Impl::constValueIn(Expr* e, const TypeContext& ctx, int depth)
           std::optional<bool> t = constTruth(*v, depth + 1); // `!optional`, by its conversion to bool
           return t ? std::optional<ConstValue>(ConstValue::integer(!*t, types.boolType())) : std::nullopt;
         }
+        // `-token` of a class converting to a scalar, where the checker chose no operator function: the built-in
+        // operator on the conversion it typed it by (Walker::builtinOperand, builtinOperandsOf), as codegen converts it.
+        if (!f && u->call == OperatorCall::Builtin && v->type && types.unqualified(types.stripRef(v->type))->kind == TyKind::Class)
+        {
+          const Ty* c = scalarConversionOf(v->type);
+          if (!c && u->operand->ty && !builtinOperands(*op, conversionObject(argumentType(u->operand, u->operand->ty, types)), nullptr, &c, nullptr, nullptr))
+            c = nullptr;
+          std::optional<ConstValue> scalar = c ? constByConversionOperator(*v, types.unqualified(types.stripRef(c)), depth + 1) : std::nullopt;
+          return scalar ? constArith().unary(*op, *scalar) : std::nullopt;
+        }
         std::optional<ConstValue> self = v;
         return f && constDefinition(f) ? constCallOn(f, subst, {}, &self, depth + 1) : std::nullopt;
       }
@@ -4088,6 +4098,29 @@ auto GlobalScope::Impl::constBinaryValues(P op, const ConstValue& l, const Const
       return *found;
   if (enums)
     return constArith().binary(op, l, r); // (KPP_VERIFY_DECISIONS: no operator function takes them)
+  // No operator function, where the checker chose none: C++'s built-in operator on the operands' conversions to scalars
+  // ([over.match.oper] 3.3, [over.built]), the types the checker typed it by (Walker::builtinOperand, builtinOperandsOf),
+  // each class operand converted by the conversion operator the one rule chooses, as codegen converts it (design.md 24).
+  // VerseCompiler's `if constexpr (PostfixToken == SToken(u8","))` of a token converting to u8 was "not a constant
+  // expression" until 2026-12-02. A struct's implicit ==, a typed union's comparison and a defaulted <=> (below) are of
+  // classes converting to no scalar.
+  if (node && node->call == OperatorCall::Builtin && objects && !isAssignmentOperator(op) && op != P::Comma)
+  {
+    const Ty* lt = constOperandType(l, lo), *rt = constOperandType(r, ro);
+    const Ty* lc = lt && classObject(l) ? scalarConversionOf(lt) : lt;
+    const Ty* rc = rt && classObject(r) ? scalarConversionOf(rt) : rt;
+    if ((!lc || !rc) && lt && rt && !builtinOperands(op, conversionObject(lt), conversionObject(rt), &lc, &rc, nullptr))
+      lc = rc = nullptr; // (a class converting to several scalar types: the best built-in candidate's)
+    if (lc && rc)
+    {
+      // (an operand of no class as it is: the operator's own conversions below)
+      auto converted = [&](const ConstValue& v, const Ty* to) {
+        return classObject(v) ? constByConversionOperator(v, types.unqualified(types.stripRef(to)), depth + 1) : std::optional<ConstValue>(v);
+      };
+      std::optional<ConstValue> a = converted(l, lc), b = converted(r, rc);
+      return a && b ? constBinaryValues(op, *a, *b, ctx, depth + 1) : std::nullopt;
+    }
+  }
   if (op == P::EqEq || op == P::NotEq)
   {
     // `b == a` for `a == b`, `!(a == b)` for `a != b`, memberwise where `<=>` is defaulted.
