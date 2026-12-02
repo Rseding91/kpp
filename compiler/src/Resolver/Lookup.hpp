@@ -8,8 +8,10 @@
 
   // Puts what the parallel index phase appended in declaration order: the entries of each name
   // (so that pick() and overload ties do not depend on which thread got there first), the
-  // using-directives, `using enum`s and out-of-line members.
-  void sortEntries(Scope* scope, std::unordered_set<Scope*>& seen);
+  // using-directives, `using enum`s and out-of-line members. orderOnly does only that, which a second
+  // call repeats unchanged; without it the entries of a namespace are also read once (one variable's
+  // declarations, a C function's redeclarations, the C functions, the specialised templates).
+  void sortEntries(Scope* scope, std::unordered_set<Scope*>& seen, bool orderOnly = false);
 
   // Entries that open a scope are preferred (definition over forward declaration, primary
   // template over specialisation).

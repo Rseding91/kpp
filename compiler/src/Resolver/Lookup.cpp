@@ -10,7 +10,7 @@ auto GlobalScope::Impl::declaredBefore(const Decl* a, const Decl* b) -> bool
   return (a ? a->token : 0) < (b ? b->token : 0);
 }
 
-auto GlobalScope::Impl::sortEntries(Scope* scope, std::unordered_set<Scope*>& seen) -> void
+auto GlobalScope::Impl::sortEntries(Scope* scope, std::unordered_set<Scope*>& seen, bool orderOnly) -> void
 {
   if (!seen.insert(scope).second)
     return;
@@ -19,6 +19,13 @@ auto GlobalScope::Impl::sortEntries(Scope* scope, std::unordered_set<Scope*>& se
     {
       if (entries.size() > 1)
         std::stable_sort(entries.begin(), entries.end(), [](const Entry& a, const Entry& b) { return declaredBefore(a.decl, b.decl); });
+      if (orderOnly)
+      {
+        for (const Entry& e : entries)
+          if (e.scope && e.scope->kind != ScopeKind::Enum)
+            sortEntries(e.scope, seen, true);
+        continue;
+      }
       if (entries.size() > 1 && scope->kind == ScopeKind::Namespace)
       {
         // `extern T name;` and `T name;` in one namespace are one variable: the declaration's
