@@ -1,0 +1,52 @@
+// spec: a reference to a class that is only declared (no definition in the program) is bound, passed, returned and chosen by a conditional, and the address of its object taken, as C++ does with an incomplete type: a reference member given a reference (by a constructor or in braces), a local or global reference bound to `*p` (in braces too), `c ? a : b` of two such lvalues and `&r` need no layout
+// found converting Unreal Engine's Core: FArchiveSavePackageData's and FArchiveCookData's constructors, which bind their reference members (FObjectSavePackageSerializeContext&, const ITargetPlatform&) to their parameters, and FArchiveState::GetSavePackageSerializeContext's `&SavePackageData->SavePackageContext`, classes of other modules that Core only declares, were "is only declared (no definition in the program), and this use needs its layout"
+struct Context;
+
+struct Cell
+{
+  i32 value = 7;
+};
+
+Cell cell;
+Context& global = *(Context*)&cell;
+
+struct Saved
+{
+  Saved(Context& context, const Context& first) : context(context), first(first) {}
+
+  Context& context;
+  const Context& first;
+};
+
+struct Pair
+{
+  Context& first;
+  const Context& second;
+};
+
+struct Archive
+{
+  Saved* saved = nullptr;
+
+  Context* contextOf() { return this.saved ? &this.saved->context : nullptr; }
+  const Context* firstOf() const { return this.saved ? &this.saved->first : nullptr; }
+};
+
+Context& pass(Context& context) { return context; }
+i32 valueOf(Context& context) { return ((Cell*)&context)->value; }
+
+i32 main()
+{
+  Context* p = (Context*)&cell;
+  Context& r = *p;
+  Context& braced{*p};
+  Saved saved(pass(r), braced);
+  Archive archive;
+  std::println(archive.contextOf() == nullptr);
+  archive.saved = &saved;
+  Context& chosen = cell.value == 7 ? r : pass(*p);
+  Pair pair{global, {chosen}};
+  std::println(archive.contextOf() == p, " ", archive.firstOf() == p, " ", &chosen == p, " ", valueOf(chosen));
+  std::println(&global == p, " ", &pair.first == p, " ", &pair.second == p);
+  return 0;
+}

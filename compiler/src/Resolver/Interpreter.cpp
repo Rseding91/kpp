@@ -58,12 +58,35 @@ auto GlobalScope::Impl::ranBody(const FunctionDecl* def) -> void
 {
   if (const ConstHooks* h = constHooks(); h && h->ran)
     h->ran(def);
+  else if (def->instanceMark) // (an instance's copy, run for the checker)
+    ranInChecker(def);
   recordUse(USE_RanBody, def); // (and into a cached answer's collection)
   if (!recordingInto && recordingDependencies && !constHooks())
   {
     std::lock_guard lock(ranOutsideMutex);
     ranOutside.insert(def);
   }
+}
+
+auto GlobalScope::Impl::ranInChecker(const FunctionDecl* copy) -> void
+{
+  // For the walk that asked, the innermost on this thread; outside any walk (a class instance's static_assert, checked after
+  // the walks), as plain code's.
+  Walker::ConstAsker asker = walkOnStack ? walkOnStack->constAsker() : Walker::ConstAsker{nullptr, true};
+  if (!asker.plain && !asker.in)
+    return; // (an `if constexpr` branch the walk could not decide, which may be the discarded one)
+  std::lock_guard lock(checkerErrorsMutex);
+  if (asker.plain)
+  {
+    std::vector<const void*>& units = constRanPlain[copy];
+    if (std::find(units.begin(), units.end(), reportingUnit) == units.end())
+    {
+      units.push_back(reportingUnit);
+      constCountedStale = true;
+    }
+  }
+  else if (constRanIn[asker.in].insert(copy).second)
+    constCountedStale = true;
 }
 
 auto GlobalScope::Impl::forgetCachedAnswers(const std::function<bool(const CollectedUse&)>& changed) -> void
@@ -1736,8 +1759,19 @@ auto GlobalScope::Impl::constName(NameExpr* n, const TypeContext& ctx) -> std::o
   // `Bits<uint64_t>::count`: a static member of a class template, under that instantiation's
   // arguments.
   if (n->name.parts.size() > 1 && l.decl && (l.decl->kind == NodeKind::VariableDecl || l.decl->kind == NodeKind::EnumeratorDecl))
-    if (Subst qs = qualifierSubst(n->name, ctx, 1, l.foundIn); !qs.pairs.empty())
+  {
+    const Ty* qualifier = nullptr;
+    Subst qs = qualifierSubst(n->name, ctx, 1, l.foundIn, &qualifier);
+    if (!qs.pairs.empty())
       return memberConstant(l.decl, ctx, qs);
+    // Found in a class that is no template, through a qualifier whose arguments still depend on a parameter: no value yet, as
+    // templateArgument has a written argument's, for the class they pick is not known (`IsPtr<A>::Value`, found in FalseType,
+    // the base of IsPtr's primary, where A = i32* picks IsPtr<T*> and its TrueType). Until 2026-12-02 the primary's false
+    // whatever A: a class template's base `BoolType<(IsPtr<A>::Value)>` was BoolType<false> in every instance, silently
+    // (RapidJSON's internal/meta.h, whose `IsMoreConst` is such a base).
+    if (qualifier && (!qualifier->isKnown() || types.isDependent(qualifier) || mentionsUnknown(qualifier)))
+      return std::nullopt;
+  }
   // `S<3>::V`, `S<3>::E::A`: an enumerator of a class template's, under that instance's arguments.
   if (n->name.parts.size() > 1 && l.decl && l.decl->kind == NodeKind::EnumeratorDecl)
     if (Subst qs = qualifierSubst(n->name, ctx, 1, l.foundIn); !qs.pairs.empty())
@@ -2478,8 +2512,12 @@ auto GlobalScope::Impl::constCall(CallExpr* c, const TypeContext& ctx, int depth
       d = chosen;
     }
   }
-  // `f(v)` with f a parameter, local or constant holding a function's address.
-  if (constLocal(callee, ctx) || (d && (d->kind == NodeKind::ParamDecl || (d->kind == NodeKind::VariableDecl && !(d->flags & DF_Typedef)))))
+  // `f(v)` with f a parameter, local or constant holding a function's address, or a constant template parameter given a
+  // function (`make()` of `template<i32 (*make)()>`, its value the function's address: until 2026-12-01 no constant, so that
+  // `template<i32 (*make)()> constexpr i32 made = make();` was "a variable template whose value is not a constant").
+  if (constLocal(callee, ctx) ||
+      (d && (d->kind == NodeKind::ParamDecl || (d->kind == NodeKind::VariableDecl && !(d->flags & DF_Typedef)) ||
+             (d->kind == NodeKind::TemplateParamDecl && !static_cast<TemplateParamDecl*>(d)->isType))))
   {
     std::optional<ConstValue> fn = constValue(callee, ctx, depth + 1);
     if (fn && fn->isObject())
@@ -2990,7 +3028,8 @@ auto GlobalScope::Impl::constMemberCall(CallExpr* c, const TypeContext& ctx, int
     for (Node* w : part.templateArgs)
     {
       size_t n = f->templateParams.size();
-      const Ty* t = templateArgument(w, f->templateParams[std::min(given.size(), n - 1)], ctx, depth + 1);
+      EarlierArguments earlier = EarlierArguments::of(f->templateParams, Span<const Ty* const>{given.data(), uint32_t(given.size())});
+      const Ty* t = templateArgument(w, f->templateParams[std::min(given.size(), n - 1)], ctx, depth + 1, earlier.get());
       if (w && w->kind == NodeKind::PackType && t && t->kind == TyKind::Pack)
         given.insert(given.end(), t->args.begin(), t->args.end());
       else
@@ -5936,11 +5975,42 @@ auto GlobalScope::Impl::constTargetType(const ConstTarget& t, int depth) -> cons
   }
   if (!t.decl)
     return nullptr;
-  Subst s = t.owner ? substFor(t.owner) : Subst{};
-  for (const auto& [param, arg] : t.args)
-    s.pairs.push_back({param, arg});
-  const Ty* declared = declaredTypeOf(t.decl, s.empty() ? nullptr : &s, depth + 1);
+  Subst s;
+  Decl* d = t.decl;
+  if (constVariableTemplate(t))
+    d = constVariableInstance(t, s); // the declaration that gives the instance, a specialization's own type
+  else
+  {
+    s = t.owner ? substFor(t.owner) : Subst{};
+    for (const auto& [param, arg] : t.args)
+      s.pairs.push_back({param, arg});
+  }
+  const Ty* declared = d ? declaredTypeOf(d, s.empty() ? nullptr : &s, depth + 1) : nullptr;
   return declared && declared->isKnown() && !types.isDependent(declared) ? declared : nullptr;
+}
+
+auto GlobalScope::Impl::constVariableTemplate(const ConstTarget& t) -> bool
+{
+  return !t.storage && t.decl && t.decl->kind == NodeKind::VariableDecl && !static_cast<VariableDecl*>(t.decl)->templateParams.empty() &&
+         !t.args.empty();
+}
+
+auto GlobalScope::Impl::constVariableInstance(const ConstTarget& t, Subst& s) -> VariableDecl*
+{
+  Subst bound;
+  for (const auto& [param, arg] : t.args)
+    bound.pairs.push_back({param, arg});
+  VariableDecl* source = variableInstanceSource(static_cast<VariableDecl*>(t.decl), bound, s);
+  // (a member variable template of a class template's instance: its classes' parameters too, as variableTemplateValue's)
+  if (source && t.owner)
+  {
+    Subst outer = substFor(t.owner);
+    for (Decl* p = source->parent; p; p = p->parent)
+      for (Decl* tp : p->templateParams)
+        if (const Ty* a = outer.find(tp); a && !s.find(tp))
+          s.pairs.push_back({tp, a});
+  }
+  return source;
 }
 
 auto GlobalScope::Impl::constDesignated(Expr* x, const TypeContext& ctx, int depth) -> std::optional<ConstDesignated>
@@ -5976,6 +6046,23 @@ auto GlobalScope::Impl::constDesignated(Expr* x, const TypeContext& ctx, int dep
       ConstDesignated a;
       a.target.decl = d;
       a.target.owner = constInstanceOf(d, n->name, ctx, depth);
+      if (n->name.last().hasTemplateArgs)
+      {
+        // `diagonal<4>`: the variable template's object for these arguments, one of its own for each, named by the
+        // primary and its arguments as code generation names it (variableTemplateObject), whichever declaration gives its
+        // type and value (constVariableInstance). Until 2026-12-01 it was the template: `&v<1> == &v<2>` held, a read
+        // through `&v<2>` evaluated the template's initializer with nothing bound, and a member function called on
+        // `diagonal<4>` ran on an unset object (constStaticPlace, "a condition the compiler cannot evaluate yet").
+        Lookup l = lookupQualified(n->name, ctx.scope, ctx.locals, depth + 1, ctx.subst, ctx.elementPacks, ctx.elementIndex);
+        VariableDecl* primary = primaryVariableTemplate(l);
+        Subst chosen, bound;
+        if (!primary || !variableTemplateSource(primary, n->name.last(), ctx, depth + 1, false, chosen, nullptr, &bound))
+          return std::nullopt;
+        a.target.decl = primary;
+        a.target.owner = constInstanceOf(primary, n->name, ctx, depth);
+        for (const Subst::Pair& p : bound.pairs)
+          a.target.args.push_back({p.param, p.type});
+      }
       a.type = constTargetType(a.target, depth);
       if (!a.type || a.type->isReference())
         return std::nullopt;
@@ -6351,9 +6438,19 @@ auto GlobalScope::Impl::constReadTarget(const ConstValue& p, int depth) -> std::
   if (!p.isAddress() || !p.target || !p.target->decl || p.target->decl->kind != NodeKind::VariableDecl || !constAddressDereferenceable(p, depth))
     return std::nullopt;
   const ConstTarget& t = *p.target;
-  Subst s = t.owner ? substFor(t.owner) : Subst{};
-  TypeContext none{lexicalScopeOf(t.decl), nullptr, nullptr};
-  std::optional<ConstValue> v = constValueOfDecl(t.decl, none, 1, s.empty() ? nullptr : &s);
+  std::optional<ConstValue> v;
+  if (constVariableTemplate(t))
+  {
+    Subst s;
+    VariableDecl* source = constVariableInstance(t, s); // a variable template's object: its value for its arguments
+    v = source ? variableInstanceValue(source, std::move(s)) : std::nullopt;
+  }
+  else
+  {
+    Subst s = t.owner ? substFor(t.owner) : Subst{};
+    TypeContext none{lexicalScopeOf(t.decl), nullptr, nullptr};
+    v = constValueOfDecl(t.decl, none, 1, s.empty() ? nullptr : &s);
+  }
   if (!v)
     return std::nullopt;
   return t.path.empty() ? v : constPart(*v, t.path);
@@ -7253,6 +7350,18 @@ auto GlobalScope::Impl::constRunConstructor(FunctionDecl* ctor, const Ty* t, con
         !constIsExpansion(init.args[0]))
       if (std::optional<std::optional<ConstValue>> referred = constReferenceTo(init.args[0], target, fctx, depth + 1))
         return *referred;
+    // `m{a, b}` of a class: the list the braces are, as `T m{a, b};` has it ([dcl.init.list] 3: an InitializerList
+    // constructor first, `m{{3, 4}}`'s lone list one element, a constructor's argument); `m{.x = 1}`'s one argument is the
+    // list itself (designated). Until 2026-12-01 they were a constructor's arguments, as code generation had them: `: two{5,
+    // 6}` of a class with an InitializerList constructor called its (i32, i32) one, `: w{{3, 4}}` took {3, 4} for w's own list.
+    if (init.braced && !init.designated && !target->isReference() && types.unqualified(target)->kind == TyKind::Class)
+    {
+      BraceInitExpr list{};
+      list.kind = NodeKind::BraceInitExpr;
+      list.token = init.args[0] ? init.args[0]->token : ctor->token;
+      list.args = init.args;
+      return constBraceInit(types.unqualified(target), &list, fctx, depth + 1, delegatedTo);
+    }
     bool expands = false;
     for (Expr* a : init.args)
       expands = expands || constIsExpansion(a);
@@ -9454,7 +9563,8 @@ auto GlobalScope::Impl::constPlaceOf(Expr* e, const TypeContext& ctx, int depth,
     if (const NamePart& part = m->member.parts[0]; part.hasTemplateArgs && !f->templateParams.empty())
       for (Node* w : part.templateArgs)
       {
-        const Ty* t = templateArgument(w, f->templateParams[std::min(given.size(), f->templateParams.size() - 1)], ctx, depth + 1);
+        EarlierArguments earlier = EarlierArguments::of(f->templateParams, Span<const Ty* const>{given.data(), uint32_t(given.size())});
+        const Ty* t = templateArgument(w, f->templateParams[std::min(given.size(), f->templateParams.size() - 1)], ctx, depth + 1, earlier.get());
         if (w && w->kind == NodeKind::PackType && t && t->kind == TyKind::Pack)
           given.insert(given.end(), t->args.begin(), t->args.end());
         else
@@ -9887,7 +9997,14 @@ auto GlobalScope::Impl::constRun(FunctionDecl* f, const std::vector<ConstValue>&
   if (!def || def->params.size() != f->params.size())
     return std::nullopt;
   ranBody(def);
-  def = constInstanceBody(def, fctx.subst); // a template's function: its instance's
+  // A template's function: its instance's, which runs too (ranBody: code generation's folding counts it as emitted, its
+  // errors with it, as a constructor's instance's are in constRunBody; until 2026-12-01 a namespace-scope
+  // `i32 g = narrowed<i32>(7);` folded built silently, `i8 s{y};` in its body unreported).
+  if (FunctionDecl* instance = constInstanceBody(def, fctx.subst); instance != def)
+  {
+    ranBody(instance);
+    def = instance;
+  }
   std::vector<ConstBinding> env;
   ConstFrame frame(&env);
   ConstRunning running(def->file);

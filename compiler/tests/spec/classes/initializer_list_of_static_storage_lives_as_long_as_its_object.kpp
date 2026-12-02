@@ -12,6 +12,20 @@ public:
   i32 id = 0;
 };
 
+// what happens to a thread's elements, which main prints once the thread has ended
+i32 threadEvents[8];
+i32 threadEventCount = 0;
+
+class Noted
+{
+public:
+  Noted(i32 id) : id(id) { threadEvents[threadEventCount++] = 1000 + id; }
+  Noted(const Noted& other) : id(other.id + 100) { threadEvents[threadEventCount++] = 3000 + this.id; }
+  ~Noted() { threadEvents[threadEventCount++] = 2000 + this.id; }
+
+  i32 id = 0;
+};
+
 struct Layout
 {
   std::Vector<i32> tiles;
@@ -38,7 +52,9 @@ thread_local std::InitializerList<i32> namedPerThread = std::InitializerList<i32
 const std::InitializerList<Layout> layouts = { {std::Vector<i32>{1, 2}, 1}, {std::Vector<i32>{3}, 2} };
 const std::InitializerList<Tracer> tracers = { Tracer(runtime(1)), Tracer(2) };
 Pack pack = { {Tracer(runtime(30)), Tracer(31)}, 2 };
-thread_local std::InitializerList<Tracer> perThreadTracers = { Tracer(runtime(20)) };
+// used by a thread of its own, which destroys it as it ends: windows-gnu destroys the main thread's thread_locals after
+// the statics (design.md 2, language/globals_destroyed_by_a_call_of_exit)
+thread_local std::InitializerList<Noted> perThreadNoted = { Noted(runtime(20)), Noted(21) };
 
 i32 sum(std::InitializerList<i32> list)
 {
@@ -71,13 +87,23 @@ i32 localIds()
   return total;
 }
 
+i32 threadFirst = 0;
+i32 threadTotal = 0;
+
+void inThread()
+{
+  threadFirst = perThreadNoted.begin()->id;
+  noise(9);
+  for (const Noted& n : perThreadNoted)
+    threadTotal += n.id;
+}
+
 int main()
 {
   std::println("main ", noise(1));
   i32 a = sum(global.list);
   noise(2);
   i32 b = sum(perThread);
-  i32 first = perThreadTracers.begin()->id;
   noise(6);
   i32 c = sum(named.list) + sum(rows[0].list) * 100 + sum(rows[1].list) * 1000;
   noise(7);
@@ -96,6 +122,14 @@ int main()
     ids += t.id * 10;
   std::println(ids, " ", localIds(), " ", localIds());
   noise(5);
-  std::println(first, " ", perThreadTracers.begin()->id, " ", c, " ", d, " ", localSum());
+  // (kpp builds a thread_local at its thread's first use of it: main built no perThreadNoted. clang and g++ build all of a
+  // translation unit's at the first use of one, as C++ allows, so main built its own with perThread: only the thread's is
+  // printed, as they print it)
+  threadEventCount = 0;
+  std::Thread worker(inThread);
+  worker.join();
+  for (i32 i = 0; i < threadEventCount; ++i)
+    std::print(threadEvents[i], " ");
+  std::println(threadFirst, " ", threadTotal, " ", c, " ", d, " ", localSum());
   return 0;
 }

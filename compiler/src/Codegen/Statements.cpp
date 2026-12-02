@@ -483,10 +483,13 @@ auto codegen::Emitter::referenceInitializer(VariableDecl* v, Expr* init, const T
     const Ty* referenced = array ? types.unqualified(array) : nullptr;
     const Ty* givenClass = given ? withCurrentArgs(types.unqualified(given)) : nullptr;
     std::vector<std::pair<std::string, uint32_t>> path;
-    bool aggregateList = referenced && isClass(referenced) && !types.isDependent(referenced) && !typedUnionOf(referenced, init) &&
-                         !hasUserConstructors(classDef(referenced->decl, init)) && (only->kind == NodeKind::BraceInitExpr || given) &&
+    // (A class only declared makes no temporary: its one element is bound, `Handle& r{*p}`, or the binding's error
+    // says that it needs its layout.)
+    bool aggregateList = referenced && isClass(referenced) && !types.isDependent(referenced) && !declaredOnly(referenced) &&
+                         !typedUnionOf(referenced, init) && !hasUserConstructors(classDef(referenced->decl, init)) &&
+                         (only->kind == NodeKind::BraceInitExpr || given) &&
                          !(givenClass && isClass(givenClass) && !types.isDependent(givenClass) &&
-                           (canonicalClass(givenClass, init) == canonicalClass(referenced, init) || basePath(givenClass, referenced, path, init)));
+                           (sameClass(givenClass, referenced, init) || basePath(givenClass, referenced, path, init)));
     if (!aggregateList && (!array || array->kind != TyKind::Array ||
                            (given && given->kind == TyKind::Array && given->count == array->count && llType(given, init) == llType(array, init))))
       init = only;
@@ -557,7 +560,7 @@ auto codegen::Emitter::staticReferenceTarget(VariableDecl* v, const std::string&
     return made;
   }
   std::vector<std::pair<std::string, uint32_t>> path;
-  bool same = given && isClass(given) && canonicalClass(given, at) == canonicalClass(target, at);
+  bool same = given && isClass(given) && sameClass(given, target, at);
   bool derived = given && isClass(given) && !same && basePath(given, target, path, at);
   if (named && same)
     return rvalue(init).text;
@@ -787,7 +790,7 @@ auto codegen::Emitter::declareLocal(VariableDecl* v) -> void
       // converting constructor makes, which lives as long as the reference.
       const Ty* target = types.unqualified(types.stripRef(t));
       const Ty* initTy = init->ty ? withCurrentArgs(types.unqualified(types.stripRef(init->ty))) : nullptr;
-      if (initTy && initTy->isKnown() && !types.isDependent(initTy) && (!isClass(initTy) || canonicalClass(initTy, v) != canonicalClass(target, v)))
+      if (initTy && initTy->isKnown() && !types.isDependent(initTy) && (!isClass(initTy) || !sameClass(initTy, target, v)))
       {
         std::vector<std::pair<std::string, uint32_t>> path;
         const Ty* owner = nullptr;
@@ -815,7 +818,7 @@ auto codegen::Emitter::declareLocal(VariableDecl* v) -> void
       std::vector<const Expr*> elements;
       std::vector<std::pair<std::string, uint32_t>> basePathOfInit;
       if (initTy && isClass(initTy) && isClass(target) && !types.isDependent(initTy) &&
-          (canonicalClass(initTy, v) == canonicalClass(target, v) || basePath(initTy, target, basePathOfInit, v)))
+          (sameClass(initTy, target, v) || basePath(initTy, target, basePathOfInit, v)))
         elements = extendedElementsOf(init, initTy, v);
       std::optional<ExtendingScope> extending;
       if (!elements.empty())
@@ -831,7 +834,7 @@ auto codegen::Emitter::declareLocal(VariableDecl* v) -> void
       // if it were the referenced class.
       Value whole = o;
       bool toBase = false;
-      if (const Ty* target = types.unqualified(types.stripRef(t)); isClass(o.ty) && !types.isDependent(o.ty) && canonicalClass(o.ty, v) != canonicalClass(target, v))
+      if (const Ty* target = types.unqualified(types.stripRef(t)); isClass(o.ty) && !types.isDependent(o.ty) && !sameClass(o.ty, target, v))
       {
         std::vector<std::pair<std::string, uint32_t>> path;
         toBase = basePath(o.ty, target, path, v);
@@ -1661,7 +1664,11 @@ auto codegen::Emitter::iteratorLoop(RangeForStmt* f, Value begin, Value end) -> 
       addr = newObjectSlot(element.ty, v);
       fn += "  store " + llType(element.ty, v) + " " + element.text + ", ptr " + addr + "\n";
     }
-    if (elementMadeInto(element.ty, vt))
+    bool constructs = elementConstructsInto(element.ty, vt, v); // (an element of another class a constructor takes)
+    if (constructs && vt->kind == TyKind::LRef && !types.stripRef(vt)->isConst)
+      fail(v, "the loop variable of type " + types.toString(vt, &symbols) + " over elements of type " + types.toString(element.ty, &symbols) +
+                  ": a non-const lvalue reference binds only an element of its type");
+    if (constructs || elementMadeInto(element.ty, vt))
     {
       // `for (const String& name : names)` over a Vector<const char*>: a String made from the
       // element, the reference's (it lives for the iteration).
@@ -1686,9 +1693,10 @@ auto codegen::Emitter::iteratorLoop(RangeForStmt* f, Value begin, Value end) -> 
       slot = sretAddr; // built in the caller's result, each iteration (builtInResult)
     else
       allocas += "  " + slot + " = alloca " + llType(vt, v) + "\n";
-    if (elementMadeInto(element.ty, vt))
+    if (elementMadeInto(element.ty, vt) || elementConstructsInto(element.ty, vt, v))
     {
-      // `for (String name : names)` over a Vector<const char*>: made from the element.
+      // `for (String name : names)` over a Vector<const char*>: made from the element (`for (Span<i32> shard : vectors)`
+      // over Vectors: by Span's constructor).
       std::string addr = resultAddress(element, v);
       makeFromElement(slot, vt, addr, element.ty, v);
     }

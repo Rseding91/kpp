@@ -73,6 +73,10 @@
 
     // The instantiation type with the definition as its decl (forward declarations map here).
     const Ty* canonicalClass(const Ty* t, Node* at);
+    // Whether two class types are one class, as binding a reference or taking an address asks: one type
+    // is one class without its definition (a class only declared, whose references C++ binds and whose
+    // address it takes as an incomplete type's), else their canonical classes.
+    bool sameClass(const Ty* a, const Ty* b, Node* at);
 
     // Whether an object of type t is or holds (as a base or a member, at any depth) a `wanted`.
     bool holdsClass(const Ty* t, const Ty* wanted, Node* at);

@@ -4,9 +4,10 @@
 # forms are the ones code bases beside Factorio's use (Unreal Engine's, 2026-11-20), written here by hand.
 # A case of several files has the others in NAME.files\ (its headers too, a .h converted as well), which convert
 # beside it and run with it. A case's NAME.options holds options of its conversion (`--convert-define UNICODE`: a wide
-# build's Windows names), a file of cppinput\ given by its name (`--convert-predefines NAME.predefines`). A case the
-# conversion refuses has NAME.errors instead of NAME.expected.kpp: the conversion returns 1, and each line of
-# NAME.errors ends a line it wrote (an error, after its file's directory). run_tests.cmd runs it.
+# build's Windows names), a file or directory of cppinput\ given by its name (`--convert-predefines NAME.predefines`,
+# a second root NAME.roots\in). A case the conversion refuses has NAME.errors instead of NAME.expected.kpp: the
+# conversion returns 1, and each line of NAME.errors ends a line it wrote (an error, after its file's directory).
+# run_tests.cmd runs it.
 param([string]$KppExe = "$PSScriptRoot\..\build\kpp.exe")
 $ErrorActionPreference = 'Stop'
 $work = Join-Path $PSScriptRoot '..\build\tests\cppinput'
@@ -31,14 +32,16 @@ foreach ($case in $cases)
   if (Test-Path $optionsFile) { $options = @((Get-Content -Raw $optionsFile).Trim() -split '\s+') }
   $options = @($options | ForEach-Object {
     $file = Join-Path "$PSScriptRoot\cppinput" $_
-    if ($_ -notmatch '^-' -and (Test-Path -LiteralPath $file -PathType Leaf)) { $file } else { $_ }
+    if ($_ -notmatch '^-' -and (Test-Path -LiteralPath $file)) { $file } else { $_ }
   })
   $errors = Join-Path $PSScriptRoot "cppinput\$name.errors"
   if (Test-Path $errors)
   {
-    # (through cmd: PowerShell's own redirection of a native command's stderr wraps long lines)
+    # (through cmd: PowerShell's own redirection of a native command's stderr wraps long lines; an option's backslashes at its
+    # end doubled in its quotes, which the C runtime reads as one each, where one before the quote would be the quote itself:
+    # a directory given with its separator, a_root_without_a_name_below_the_base_is_an_error's `NAME.roots\in\`)
     $ErrorActionPreference = 'Continue'
-    $quoted = @($options | ForEach-Object { "`"$_`"" }) -join ' '
+    $quoted = @($options | ForEach-Object { "`"$($_ -replace '(\\+)$', '$1$1')`"" }) -join ' '
     cmd /c "`"$KppExe`" --no-std --quiet --convert `"$out`" --ext $extensions $quoted `"$in`" > `"$work\$name\log.txt`" 2>&1"
     $code = $LASTEXITCODE
     $ErrorActionPreference = 'Stop'

@@ -362,6 +362,15 @@
   // The function whose body the evaluation is in: a run's (constRun, a constructor's), or the one the walk checks
   // (Walker::immediateFails, a static assertion's); none in a lambda's body run (where it is written is no run's).
   static thread_local const FunctionDecl* constBodyOf;
+  // The walk this thread is in, the innermost (the Walker's constructor and destructor; null outside any): an instance's copy a
+  // constant evaluation of the checker runs is that walk's to count (ranInChecker, Walker::constAsker).
+  struct Walker;
+  static thread_local Walker* walkOnStack;
+  // An instance's copy a constant evaluation of the checker runs (no code generator's hooks: ranBody): its errors count where
+  // an error of the walk that asked would (constRanPlain, constRanIn), as C++ instantiates a function a constant expression
+  // calls ([temp.inst] 8), until 2026-12-01 nowhere: `static_assert(narrowed<i32>(5) == 5);` built silently, the instance's
+  // `i8 s{y};` unreported.
+  void ranInChecker(const FunctionDecl* copy);
   static thread_local CallExpr* constSiteCall;
   static thread_local const TypeContext* constSiteCtx;
   static thread_local const ConstDefaultRun* constDefaultRun;
@@ -762,6 +771,11 @@
 
   // The declaration's type of what an Address names, its arguments applied.
   const Ty* constTargetType(const ConstTarget& t, int depth);
+  // Whether an Address names a variable template's object: its primary and the primary's arguments (constDesignated).
+  static bool constVariableTemplate(const ConstTarget& t);
+  // The declaration that gives that object's type and value (a specialization its arguments pick, or the primary) and, in s,
+  // that one's arguments, a class template instance's around it beside; null while none is known.
+  VariableDecl* constVariableInstance(const ConstTarget& t, Subst& s);
 
   // What an lvalue of static storage designates (`origin`, `table[1]`, `box.leftTop`, `*where`,
   // `where->y`): the target and the type of the object there.

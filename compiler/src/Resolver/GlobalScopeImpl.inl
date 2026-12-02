@@ -213,6 +213,21 @@
   // (under checkerErrorsMutex) Names a template instance's function body uses that its arguments'
   // lookup does not find either, by that body: errors once the code generator emits it.
   std::unordered_map<const FunctionDecl*, std::vector<CheckerError>> instanceNameErrors;
+  // (under checkerErrorsMutex) A generic lambda's call operator's errors for one call's arguments (runLambdaInstance), by
+  // its copy for them: errors once the code generator emits that copy (GlobalScope::lambdaInstance, emittedLambdas), as a
+  // function template's instance's are.
+  std::unordered_map<const LambdaExpr*, std::vector<CheckerError>> instanceLambdaErrors;
+  std::unordered_set<const LambdaExpr*> emittedLambdas;
+  // (under checkerErrorsMutex) A default argument's errors in a template instance's function, by the instance's parameter (the
+  // copy's, instanceBody's): errors once code generation evaluates it for a call (GlobalScope::defaultArgumentUsed,
+  // usedDefaults), as C++ instantiates a default argument only where a call uses it ([temp.inst] 12).
+  std::unordered_map<const ParamDecl*, std::vector<CheckerError>> instanceDefaultErrors;
+  std::unordered_set<const ParamDecl*> usedDefaults;
+  void forgetDefaultErrors(const FunctionDecl* body) // (an instance's copy dropped or typed again: under checkerErrorsMutex)
+  {
+    for (Decl* p : body->params)
+      instanceDefaultErrors.erase(static_cast<const ParamDecl*>(p));
+  }
   // (under checkerErrorsMutex) Where a template instance's `u[]` was reported as not valid for some alternatives
   // (design.md 8.5): the code generator's error on the same statement repeats it (checkerErrorWithin).
   std::set<std::pair<const ParsedFile*, uint32_t>> everyAlternativeErrors;
@@ -221,6 +236,60 @@
   // some that C++ never makes: a primary template's body for arguments an explicit specialization takes).
   std::unordered_map<const FunctionDecl*, std::vector<CheckerError>> instanceWarnings;
   std::unordered_set<const FunctionDecl*> emittedFunctions;
+  // (under checkerErrorsMutex) Template instances' copies a constant evaluation of the checker ran (ranInChecker), counting as
+  // emitted functions do, as C++ instantiates a function a constant expression calls: for code whose errors count wherever
+  // (plain code's walk, a used member initializer's, the checks outside any walk), by the units whose walks asked (a compile
+  // server's edit takes a unit's back with its errors: forgetErrorsOf); for an instance's walk, by what that walk's errors
+  // belong to (an instance's function, a generic lambda's copy for a call, an instance's parameter for its default argument),
+  // counting where that does.
+  std::unordered_map<const FunctionDecl*, std::vector<const void*>> constRanPlain;
+  std::unordered_map<const void*, std::unordered_set<const FunctionDecl*>> constRanIn;
+  void forgetConstRuns(const FunctionDecl* body, const LambdaExpr* lambda) // (an instance's record dropped or typed again)
+  {
+    if (body)
+    {
+      constRanIn.erase(body);
+      for (Decl* p : body->params)
+        constRanIn.erase(p);
+    }
+    if (lambda)
+      constRanIn.erase(lambda);
+    constCountedStale = true;
+  }
+  // The copies those count (countedByConstant), computed again once they or what code generation emitted changed.
+  mutable std::unordered_set<const FunctionDecl*> constCounted;
+  mutable bool constCountedStale = true;
+  const std::unordered_set<const FunctionDecl*>& countedByConstant() const
+  {
+    if (!constCountedStale)
+      return constCounted;
+    constCountedStale = false;
+    constCounted.clear();
+    std::vector<const void*> counting; // (what counts: the copies its walks' evaluations ran count too)
+    auto count = [&](const FunctionDecl* f)
+    {
+      if (constCounted.insert(f).second)
+        counting.push_back(f);
+    };
+    for (const auto& [f, units] : constRanPlain)
+      if (!units.empty())
+        count(f);
+    if (!constRanIn.empty())
+    {
+      counting.insert(counting.end(), emittedFunctions.begin(), emittedFunctions.end());
+      counting.insert(counting.end(), emittedLambdas.begin(), emittedLambdas.end());
+      counting.insert(counting.end(), usedDefaults.begin(), usedDefaults.end());
+    }
+    while (!counting.empty())
+    {
+      const void* in = counting.back();
+      counting.pop_back();
+      if (auto it = constRanIn.find(in); it != constRanIn.end())
+        for (const FunctionDecl* f : it->second)
+          count(f);
+    }
+    return constCounted;
+  }
   GlobalScope* outer = nullptr; // the GlobalScope this is the Impl of (its findFreeOperator: implicitEqualityOf)
   bool codeGenerated = true; // GlobalScope::setCodeGenerated: false, none of emittedFunctions counts
   bool converting = false;   // GlobalScope::setConverting: both branches of a plain function's if constexpr walked
@@ -232,7 +301,9 @@
   std::mutex frontLayoutsMutex;
   std::unordered_map<const Ty*, std::pair<int64_t, int64_t>> frontLayouts;                     // size, alignment
   std::map<std::pair<const Ty*, const Decl*>, int64_t> frontOffsets;                          // a data member's offset
-  bool emitted(const FunctionDecl* f) const { return codeGenerated && emittedFunctions.count(f); }
+  bool emitted(const FunctionDecl* f) const { return codeGenerated && (emittedFunctions.count(f) || countedByConstant().count(f)); }
+  bool emitted(const LambdaExpr* l) const { return codeGenerated && emittedLambdas.count(l); }
+  bool used(const ParamDecl* p) const { return codeGenerated && usedDefaults.count(p); }
   std::atomic<size_t> scopes{1};
   // Draft types: created during Phase 2 for unresolved type names, stored separately from the
   // scope tree so Phase 2 lookups remain lock-free. Keyed by (scope*, symbol).
@@ -602,8 +673,7 @@
     copier.keepClosures = keepClosures;
     FunctionDecl* copy = copier.function(f);
     copy->instanceMark = instanceMarkOf(subst);
-    if (copy->body)
-      indexLocalTypes(copy->body, scope, copy);
+    indexFunctionLocalTypes(copy, scope);
     return copy;
   }
 
@@ -700,7 +770,7 @@
     return false;
   }
 
-  FunctionDecl* globalDeallocation(bool array, bool sized)
+  FunctionDecl* globalDeallocation(bool array, bool sized, bool aligned)
   {
     Lookup l;
     if (!lookupInScope(&root, array ? symOperatorDeleteArray : symOperatorDelete, l, 0))
@@ -713,16 +783,25 @@
       all.push_back(l.decl);
     // A usual one: `operator delete(void*)`, or `operator delete(void*, size_t)` when sized, never a placement form of two
     // parameters (until 2026-11-29 the first of those was called with the size: Unreal's `operator delete(void*, const
-    // FSparseArrayAllocationInfo&)`; library/usual_operator_delete_is_never_a_placement_form)
+    // FSparseArrayAllocationInfo&)`; library/usual_operator_delete_is_never_a_placement_form); for an over-aligned type's
+    // block, aligned, the ones taking a std::align_val_t last, `(void*, align_val_t)` and `(void*, size_t, align_val_t)`
+    Decl* alignDecl = aligned ? libraryDecl("align_val_t", NodeKind::EnumDecl) : nullptr;
+    const Ty* alignTy = alignDecl ? selfType(alignDecl) : nullptr;
+    if (aligned && !alignTy)
+      return nullptr;
+    auto paramIs = [&](FunctionDecl* f, size_t i, const Ty* want)
+    {
+      const Ty* p = declaredTypeOf(f->params[i], nullptr, 0);
+      return p && types.unqualified(types.stripRef(p)) == want;
+    };
     for (Decl* d : all)
     {
       if (!d || d->kind != NodeKind::FunctionDecl || replacedAllocation(static_cast<FunctionDecl*>(d)))
         continue;
       auto* f = static_cast<FunctionDecl*>(d);
-      if (f->params.size() != (sized ? 2u : 1u) || !f->templateParams.empty())
+      if (f->params.size() != 1u + (sized ? 1u : 0u) + (aligned ? 1u : 0u) || !f->templateParams.empty())
         continue;
-      const Ty* second = sized ? declaredTypeOf(f->params[1], nullptr, 0) : nullptr;
-      if (!sized || (second && types.unqualified(types.stripRef(second)) == types.sizeType()))
+      if ((!sized || paramIs(f, 1, types.sizeType())) && (!aligned || paramIs(f, f->params.size() - 1, alignTy)))
         return f;
     }
     return nullptr;

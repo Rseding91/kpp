@@ -296,29 +296,52 @@ auto GlobalScope::Impl::chooseConstructor(const Ty* classType, const std::vector
     ambiguous = false;
   }
   // A value of a class derived from it, the class declaring no copy or move constructor: the implicit one takes the value
-  // by a derived-to-base conversion, a standard conversion, better than the user-defined conversion a declared constructor
-  // takes it by ([over.ics.rank] 2.1), so null, the copy or move, which constructInto makes of the value's base part. Until
-  // 2026-11-29 the declared one: `FieldView copied(publicView)` ran FieldView(const Value&) through Value's `implicit
-  // Value(const FieldView&)`, at run time and compile time (107 where C++ prints 7, a silent wrong answer; Unreal's
-  // FCbFieldView(const FCbValue&) and FCbValue's FCbValue(const FCbFieldView&)). The class's own type is constructInto's
-  // copy already.
+  // by a derived-to-base conversion to the class itself ([over.ics.ref] 1), a standard conversion. A declared constructor
+  // that takes it by a user-defined conversion takes it worse ([over.ics.rank] 2.1), and so does one that takes it as a
+  // base of the class, the class being the nearer base of the value's (4.4.2, 4.4.4): null then, the copy or move, which
+  // constructInto makes of the value's base part. One that takes it as another base of the value, neither a base of the
+  // class nor derived from it, takes it as well: ambiguous, as C++ has it. Until 2026-11-29 the declared one in the
+  // first case: `FieldView copied(publicView)` ran FieldView(const Value&) through Value's `implicit Value(const
+  // FieldView&)`, at run time and compile time (107 where C++ prints 7, a silent wrong answer; Unreal's
+  // FCbFieldView(const FCbValue&) and FCbValue's FCbValue(const FCbFieldView&)). Until 2026-12-01 in the others:
+  // `View copied(owned)`, an Owned derived from View, ran View(const Field&) (99 where C++ prints 2, silently; Unreal's
+  // private FCbObjectView(const FCbFieldView&) for FCbWriter::AddObject's `FCbObjectView(Value)` of an FCbObject), and
+  // with D deriving from P and Other `P p(d)` ran P(const Other&). The class's own type is constructInto's copy already.
   if ((chosen || ambiguous) && argTypes.size() == 1 && argTypes[0])
     if (const Ty* a = types.unqualified(types.stripRef(argTypes[0]));
         a != p && a->kind == TyKind::Class && !types.isDependent(a) && isBaseClass(p, a))
     {
       SpecialMembers declared = specialMembersOf(def, p);
-      auto byUserConversion = [&](FunctionDecl* f)
+      // How f takes the value beside the implicit copy or move: 1 worse, 0 as well, -1 better or not known here.
+      auto besideImplicit = [&](FunctionDecl* f)
       {
         if (!f->templateParams.empty() || f->params.empty())
-          return false;
+          return -1;
         const Ty* param = declaredTypeOf(f->params[0], all.empty() ? nullptr : &all, 0);
-        return param && param->isKnown() && !types.isDependent(param) && conversionRank(argTypes[0], param) >= 4;
+        if (!param || !param->isKnown() || types.isDependent(param))
+          return -1;
+        int rank = conversionRank(argTypes[0], param);
+        if (rank >= NotViable)
+          return -1;
+        if (rank >= 4)
+          return 1; // a user-defined conversion
+        const Ty* to = types.unqualified(types.stripRef(param));
+        if (rank != 3 || to == p || to->kind != TyKind::Class || types.isDependent(to) || !isBaseClass(to, a))
+          return -1;
+        if (isBaseClass(to, p))
+          return 1; // a base of the class, farther from the value's class
+        return isBaseClass(p, to) ? -1 : 0; // between the two classes, nearer; or no relative of the class
       };
-      if (!declared.copyCtor && !declared.copyCtorNonConst && !declared.moveCtor &&
-          (ambiguous ? !tied.empty() && std::all_of(tied.begin(), tied.end(), byUserConversion) : byUserConversion(chosen)))
+      if (!declared.copyCtor && !declared.copyCtorNonConst && !declared.moveCtor)
       {
-        chosen = nullptr;
-        ambiguous = false;
+        if (ambiguous ? !tied.empty() && std::all_of(tied.begin(), tied.end(), [&](FunctionDecl* f) { return besideImplicit(f) == 1; })
+                      : besideImplicit(chosen) == 1)
+        {
+          chosen = nullptr;
+          ambiguous = false;
+        }
+        else if (!ambiguous && besideImplicit(chosen) == 0)
+          ambiguous = true;
       }
     }
   if (ambiguousOut)
@@ -328,6 +351,53 @@ auto GlobalScope::Impl::chooseConstructor(const Ty* classType, const std::vector
       if (candidates[i] == chosen)
         *inheritedFrom = declaringBase[i];
   return chosen;
+}
+
+auto GlobalScope::Impl::hasConversionOperator(const Ty* k, int level) -> bool
+{
+  ClassDecl* kd = k && k->kind == TyKind::Class ? classDefinition(k) : nullptr;
+  if (!kd || level > 8)
+    return false;
+  for (Decl* m : membersRead(kd))
+    if (m->kind == NodeKind::FunctionDecl && (m->flags & DF_Conversion))
+      return true;
+  std::vector<const Ty*> bases;
+  if (directBases(k, kd, bases))
+    for (const Ty* b : bases)
+      if (hasConversionOperator(b, level + 1))
+        return true;
+  return false;
+}
+
+// The walker's error where a value converts so (Walker::checkCopyAmbiguity), and no conversion for a trait (convertsFromAnywhere).
+auto GlobalScope::Impl::ambiguousCopy(const Ty* from, const Ty* to, const std::vector<bool>* nullConstants) -> bool
+{
+  if (!from || !to || !from->isKnown() || !to->isKnown() || types.isDependent(from) || types.isDependent(to) || mentionsUnknown(from) ||
+      mentionsUnknown(to))
+    return false;
+  const Ty* t = types.unqualified(types.stripRef(to));
+  const Ty* f = types.unqualified(types.stripRef(from));
+  if (t->kind != TyKind::Class || f == t || f->isBraceList() || f->kind == TyKind::Pack || lambdaOf(t) ||
+      (t->decl && (t->decl->attributes & ATTR_Draft)) || (f->kind == TyKind::Class && (isBaseClass(t, f) || hasConversionOperator(f))))
+    return false;
+  ClassDecl* def = classDefinition(t);
+  if (!def || def->isTypedUnion)
+    return false; // (a typed union's alternatives are no constructors: two of the value's type are codegen's error)
+  // (one constructor that converts a value alone ties with none: most classes, asked no further)
+  Subst s = substFor(t);
+  int converting = 0;
+  for (Decl* m : membersRead(def))
+    if (m->kind == NodeKind::FunctionDecl && (m->flags & DF_Constructor))
+      if (auto* c = static_cast<FunctionDecl*>(m);
+          takesArgumentCount(c, 1) && ((c->explicitCondition && !c->templateParams.empty()) || !isExplicit(c, s.empty() ? nullptr : &s)))
+        ++converting;
+  std::vector<const Ty*> inherited;
+  inheritedConstructorSources(def, t, inherited, 0);
+  if ((converting < 2 && inherited.empty()) || conversionRank(from, t, 0) >= NotViable)
+    return false;
+  bool ambiguous = false;
+  chooseConstructor(t, {from}, nullConstants, nullptr, true, &ambiguous);
+  return ambiguous;
 }
 
 // design.md 24: the one rule for which conversion operator a conversion runs (GlobalScope::
@@ -625,6 +695,8 @@ auto GlobalScope::Impl::listInitRank(const Ty* list, const Ty* p, int depth) -> 
   for (const Ty* e : elems)
     if (!e || !e->isKnown() || types.isDependent(e))
       return 2;
+  if (const Ty* names = TypeTable::designatorsOf(list))
+    return designatedListRank(elems, names, p, depth);
   if (p->kind == TyKind::Array && p->inner)
   {
     // `take({1, 2, 3})` for a `const int (&)[3]`: an array the list initializes, each element
@@ -747,6 +819,53 @@ auto GlobalScope::Impl::listInitRank(const Ty* list, const Ty* p, int depth) -> 
     if (conversionRank(elems[i], members[i], depth + 1) >= NotViable && !elisionMayFill(members[i]))
       return NotViable;
   }
+  return 4;
+}
+
+auto GlobalScope::Impl::designatedListRank(const std::vector<const Ty*>& elems, const Ty* names, const Ty* p, int depth) -> int
+{
+  if (p->kind != TyKind::Class || p->isBraceList() || isInitializerList(p) || isFunctionImpl(p))
+    return NotViable;
+  ClassDecl* def = classDefinition(p);
+  if (!def || (def->attributes & ATTR_Draft))
+    return 2;
+  std::optional<bool> aggregate = aggregateClass(p);
+  if (!aggregate)
+    return 2;
+  if (!*aggregate || names->args.size() != elems.size() || (def->keyword == Kw::union_ && elems.size() > 1))
+    return NotViable; // (a union's one member is initialized)
+  Subst s = substFor(p);
+  std::vector<VariableDecl*> fields;
+  for (Decl* m : membersRead(def))
+    if (m->kind == NodeKind::VariableDecl && !(m->flags & (DF_Static | DF_Typedef)))
+      fields.push_back(static_cast<VariableDecl*>(m));
+  bool anonymous = std::any_of(fields.begin(), fields.end(), [](VariableDecl* v) { return v->name.empty(); });
+  std::vector<bool> given(fields.size(), false);
+  size_t next = 0;
+  for (size_t i = 0; i < elems.size(); ++i)
+  {
+    size_t k = next; // (a value naming no member: the one after the last named, as code generation places it)
+    if (int64_t name = names->args[i] ? names->args[i]->value : -1; name >= 0)
+    {
+      k = fields.size();
+      for (size_t j = 0; j < fields.size(); ++j)
+        if (!fields[j]->name.empty() && fields[j]->name.last().symbol == uint32_t(name))
+          k = j;
+      if (k == fields.size())
+        return anonymous ? 4 : NotViable; // (a member of an anonymous union or struct in it: not looked into here)
+    }
+    if (k >= fields.size() || given[k])
+      return NotViable;
+    given[k] = true;
+    next = k + 1;
+    if (conversionRank(elems[i], declaredTypeOf(fields[k], s.pairs.empty() ? nullptr : &s, 0), depth + 1) >= NotViable)
+      return NotViable;
+  }
+  // (a member left out is initialized by its initializer, else from `{}`, which initializes no reference)
+  for (size_t j = 0; j < fields.size(); ++j)
+    if (const Ty* member = !given[j] && !fields[j]->init ? declaredTypeOf(fields[j], s.pairs.empty() ? nullptr : &s, 0) : nullptr;
+        member && member->isReference())
+      return NotViable;
   return 4;
 }
 
@@ -927,6 +1046,8 @@ auto GlobalScope::Impl::conversionRank(const Ty* arg, const Ty* param, int depth
     // `{"ab", text}` for an InitializerList<StringView>: as its elements convert, the worst of
     // them (the first one's type stands for them all when they are not known).
     const Ty* p = types.unqualified(types.stripRef(param));
+    if (TypeTable::designatorsOf(a))
+      return NotViable; // (`{.x = 1}` names members, which no InitializerList has: [over.ics.list] 2)
     if (p->args.empty() || a->args.empty())
       return 2;
     if (!a->inner || a->inner->kind != TyKind::Pack)
@@ -1992,9 +2113,13 @@ auto GlobalScope::Impl::constraintValue(Expr* e, Decl* f, const Subst& s, int de
 
 auto GlobalScope::Impl::primaryVariableTemplate(const Lookup& l) -> VariableDecl*
 {
+  // (one without an initializer only at namespace scope, a class object default-initialized there, variableTemplateValue's;
+  // a class's static member is defined with its value outside the class)
   auto isPrimary = [](Decl* d) {
-    return d && d->kind == NodeKind::VariableDecl && !d->templateParams.empty() && static_cast<VariableDecl*>(d)->init &&
-           !static_cast<VariableDecl*>(d)->name.empty() && !static_cast<VariableDecl*>(d)->name.last().hasTemplateArgs;
+    auto* v = d && d->kind == NodeKind::VariableDecl ? static_cast<VariableDecl*>(d) : nullptr;
+    return v && !v->templateParams.empty() &&
+           (v->init || (v->type && !(v->parent && v->parent->kind == NodeKind::ClassDecl) && !(v->flags & (DF_Extern | DF_ExternC)))) &&
+           !v->name.empty() && !v->name.last().hasTemplateArgs;
   };
   if (isPrimary(l.decl))
     return static_cast<VariableDecl*>(l.decl);
@@ -2006,7 +2131,7 @@ auto GlobalScope::Impl::primaryVariableTemplate(const Lookup& l) -> VariableDecl
 }
 
 auto GlobalScope::Impl::variableTemplateSource(VariableDecl* v, const NamePart& part, const TypeContext& ctx, int depth, bool dependent, Subst& out,
-                                               std::string* unsatisfied) -> VariableDecl*
+                                               std::string* unsatisfied, Subst* primaryArgs) -> VariableDecl*
 {
   size_t n = v->templateParams.size();
   if (n == 0 || depth > 16)
@@ -2017,7 +2142,8 @@ auto GlobalScope::Impl::variableTemplateSource(VariableDecl* v, const NamePart& 
   {
     size_t i = given.size() + packElements.size();
     Decl* param = v->templateParams[std::min(i, n - 1)];
-    const Ty* a = templateArgument(written, param, ctx, depth + 1);
+    EarlierArguments earlier = EarlierArguments::of(v->templateParams, Span<const Ty* const>{given.data(), uint32_t(given.size())});
+    const Ty* a = templateArgument(written, param, ctx, depth + 1, earlier.get());
     if (!a || !a->isKnown() || (types.isDependent(a) && !dependent))
       return nullptr;
     std::vector<const Ty*> elements;
@@ -2076,6 +2202,32 @@ auto GlobalScope::Impl::variableTemplateSource(VariableDecl* v, const NamePart& 
     }
   if (source)
     out = source == v ? bound : specialised;
+  if (source && primaryArgs)
+    *primaryArgs = std::move(bound);
+  return source;
+}
+
+auto GlobalScope::Impl::variableInstanceSource(VariableDecl* v, const Subst& bound, Subst& out) -> VariableDecl*
+{
+  size_t n = v->templateParams.size();
+  if (n == 0 || bound.pairs.size() != n)
+    return nullptr;
+  auto* lastParam = static_cast<TemplateParamDecl*>(v->templateParams[n - 1]);
+  std::vector<const Ty*> args, flat; // (a pack last: its elements flat, as variableTemplateSource gives them)
+  for (const Subst::Pair& q : bound.pairs)
+  {
+    if (!q.type || !q.type->isKnown() || types.isDependent(q.type))
+      return nullptr;
+    args.push_back(q.type);
+    if (q.param == lastParam && lastParam->isPack && q.type->kind == TyKind::Pack)
+      flat.insert(flat.end(), q.type->args.begin(), q.type->args.end());
+    else
+      flat.push_back(q.type);
+  }
+  Subst specialised;
+  VariableDecl* source = variableSpecialization(v, lastParam->isPack ? flat : args, specialised);
+  if (source)
+    out = source == v ? bound : specialised;
   return source;
 }
 
@@ -2084,7 +2236,7 @@ auto GlobalScope::Impl::variableTemplateValue(VariableDecl* v, const NamePart& p
 {
   Subst sourceSubst;
   VariableDecl* source = variableTemplateSource(v, part, ctx, depth, false, sourceSubst);
-  if (!source || !source->init)
+  if (!source)
     return std::nullopt;
   // A member variable template of a class template (`template<usize E> static constexpr usize val = E + K;` in Wrapper<K>):
   // the instance's arguments for the parameters of the classes around it, beside its own, so that they are part of the
@@ -2095,6 +2247,14 @@ auto GlobalScope::Impl::variableTemplateValue(VariableDecl* v, const NamePart& p
       for (Decl* tp : p->templateParams)
         if (const Ty* a = enclosing->find(tp); a && !sourceSubst.find(tp))
           sourceSubst.pairs.push_back({tp, a});
+  return variableInstanceValue(source, std::move(sourceSubst));
+}
+
+auto GlobalScope::Impl::variableInstanceValue(VariableDecl* source, Subst sourceSubst) -> std::optional<ConstValue>
+{
+  // (one without an initializer: a class object default-initialized at namespace scope, below)
+  if (!source->init && (!source->type || (source->parent && source->parent->kind == NodeKind::ClassDecl) || (source->flags & (DF_Extern | DF_ExternC))))
+    return std::nullopt;
   // The value for these arguments is computed once (variableTemplateValues), as if asked from the top: its own level
   // (CachedEvaluation) and its own signature nesting, whoever asks it from how deep. Until 2026-11-30 each asking computed
   // it again, and a recursion through it ran on to the signature nesting's bound, its answer alternating with that
@@ -2154,7 +2314,21 @@ auto GlobalScope::Impl::variableTemplateValue(VariableDecl* v, const NamePart& p
                    source->file ? source->file->text : std::string_view()};
   vctx.variableTemplate = source;
   const Ty* declared = source->type ? convertType(source->type, vctx, 1) : nullptr;
-  std::optional<ConstValue> value = constAsDeclared(constInitValue(source->init, vctx, 1, declared), declared);
+  // A class object's: as a variable's initializer makes it, its braces given to the class (`template<i32 N> constexpr
+  // Point diagonal{N, N * 2};`), and without an initializer zero- and default-initialized as a const object of static
+  // storage is (Unreal's `template <uint32 Index> inline constexpr TGetElementByIndex<Index> GetElementByIndex;`). Until
+  // 2026-12-01 neither was a constant: `diagonal<4>.x` in a static assertion was "a condition the compiler cannot evaluate
+  // yet", and code generation refused the object.
+  const Ty* object = declared && !declared->isReference() ? types.unqualified(declared) : nullptr;
+  if (object && object->kind != TyKind::Class)
+    object = nullptr;
+  std::optional<ConstValue> value;
+  if (object && !source->init)
+    value = types.isDependent(object) ? std::nullopt : constEmpty(object, true, 1);
+  else if (object && source->init->kind == NodeKind::BraceInitExpr)
+    value = constAsDeclared(constInitialize(declared, source->init, vctx, 1), declared);
+  else if (source->init)
+    value = constAsDeclared(constInitValue(source->init, vctx, 1, declared), declared);
   if (value && keep && !evaluation.tripped() && !evaluation.cutFromOutside())
   {
     std::lock_guard lock(variableTemplateValuesMutex);
@@ -2289,6 +2463,8 @@ auto GlobalScope::Impl::requirementsHold(RequiresExpr* r, Decl* owner, const Sub
   probe.scope = lexicalScopeOf(owner);
   probe.activeSubst = &s;
   probe.probing = true;
+  ProbedOperatorCalls operatorCalls; // (the operator functions it chooses, for their access)
+  probe.probedOperatorCalls = &operatorCalls;
   pushEnclosingTemplateParams(owner, probe.locals);
   for (Decl* p : r->params)
     probe.locals.push(static_cast<ParamDecl*>(p)->name, p);
@@ -2310,7 +2486,7 @@ auto GlobalScope::Impl::requirementsHold(RequiresExpr* r, Decl* owner, const Sub
       return false;
     if (types.isDependent(ty))
       dependent = true;
-    else if (!namesOnlyAccessible(copy, fn, context, nullptr))
+    else if (!namesOnlyAccessible(copy, fn, context, nullptr, &operatorCalls))
       return false;
   }
   std::vector<const Ty*> resultTypes;
@@ -2324,7 +2500,7 @@ auto GlobalScope::Impl::requirementsHold(RequiresExpr* r, Decl* owner, const Sub
       return false;
     if (types.isDependent(ty))
       dependent = true;
-    else if (!namesOnlyAccessible(copy, fn, context, nullptr))
+    else if (!namesOnlyAccessible(copy, fn, context, nullptr, &operatorCalls))
       return false;
     else if (i < r->noexceptRequired.size() && r->noexceptRequired[i] && !probe.inGenericTemplate())
     {
@@ -2441,6 +2617,25 @@ auto GlobalScope::Impl::typeOfSignatureExpression(Expr* e, const TypeContext& ct
   if (f)
     for (Decl* p : f->params)
       probe.locals.push(static_cast<ParamDecl*>(p)->name, p);
+  // The parameters and locals of a function that e names, as the walk bound them, where the context does not hold them (a
+  // type in a function's body typed anew under an instance's arguments where the code generator or the evaluator asks,
+  // whose context has the body's aliases, not its variables): found first, as where e is written. (One the context holds,
+  // the same declaration or an instance's copy of it, stays the context's.) Until 2026-12-01 looked up past them, so
+  // `decltype(proj(std::declval<const T&>()))` of a parameter proj was no type, or a global proj's, silently.
+  forEachNode(e, [&](Node* n) {
+    if (n->kind != NodeKind::NameExpr)
+      return;
+    auto* x = static_cast<NameExpr*>(n);
+    Decl* r = x->resolved;
+    if (!r || x->name.parts.size() != 1 || x->name.typeQualifier)
+      return;
+    bool local = r->kind == NodeKind::VariableDecl && !(r->flags & DF_Typedef) && r->parent && r->parent->kind == NodeKind::FunctionDecl;
+    if (r->kind != NodeKind::ParamDecl && !local)
+      return;
+    if (Decl* held = probe.locals.find(x->name.parts[0].symbol); held && (held == r || (held->token == r->token && held->file == r->file)))
+      return;
+    probe.locals.push(x->name.parts[0].symbol, r);
+  });
   const Ty* t = probe.walkExpr(copy);
   --nesting.depth;
   if (typed)

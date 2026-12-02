@@ -1,0 +1,27 @@
+// spec: a member variable template of a class template has an object for each instance of the class as well as for each of its own arguments: `Wrapper<1>::val<2>` and `Wrapper<2>::val<2>` are two, each holding its own value, named qualified or in the class's own code, a constant one and one written at run time; clang and g++ print the same
+// found 2026-12-01 beside spec templates/variable_template_instance_is_its_own_object_at_compile_time: both were one object, "Wrapper::val<2>", holding the value of whichever function named it first, so `*two()` read 3 where C++ reads 4
+template<i32 K>
+struct Wrapper
+{
+  template<i32 E>
+  static constexpr i32 val = E + K;
+  template<i32 E>
+  static i32 counter = E * 100 + K;
+
+  const i32* where() const { return &This::val<2>; }
+  i32* count() const { return &This::counter<5>; }
+};
+
+const i32* one() { return &Wrapper<1>::val<2>; }
+const i32* two() { return &Wrapper<2>::val<2>; }
+
+i32 main()
+{
+  std::println(one() == two(), " ", *one(), " ", *two());
+  Wrapper<1> w1;
+  Wrapper<2> w2;
+  std::println(w1.where() == one(), " ", w2.where() == two(), " ", w1.where() == w2.where());
+  *w1.count() += 7;
+  std::println(Wrapper<1>::counter<5>, " ", Wrapper<2>::counter<5>, " ", *w1.count(), " ", *w2.count(), " ", w1.count() == w2.count());
+  return 0;
+}

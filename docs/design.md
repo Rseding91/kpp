@@ -1892,7 +1892,14 @@ whether or not they say so; the type checker chooses them and records them on th
 hides the global ones (`new (p) T` it does not take is an error), and `::new` and `::delete` pass
 the class's by. The library declares the global ones, `::operator new(n)`, `operator new[](n)`,
 `::operator delete(p)` (sized or not: stdlib/core/Sizes.kpp), malloc and free with BadAlloc, calling
-each other as C++'s do (new[] is new, a sized one the unsized one, delete[] delete). A program may
+each other as C++'s do (new[] is new, a sized one the unsized one, delete[] delete), and their aligned
+forms taking a std::align_val_t after the size (2026-12-01; stdlib/clib/AllocationFunctions.kpp), which
+take and give back a block of that alignment (allocateBytes, freeBytes) and call each other alike. For
+a type aligned to more than 16 bytes, new and new[] call the form taking its alignment, a class's own
+or the global one, and a placement form's too when there is one, as C++17's do ([expr.new] 19); the
+memory goes back through the forms taking it: delete through the sized one, delete[] through the sized
+one with a cookie and the unsized one without, a throwing constructor's unwinding through the unsized
+one (as clang and g++ do), a class's own the unsized one first ([expr.delete] 10). A program may
 replace any of them by defining it ([replacement.functions]): its definition is that function (the
 library's is never a candidate, nor emitted), and it may declare placement forms of its own. When a
 program declares any global allocation function, every new-expression and delete-expression without
@@ -1903,7 +1910,10 @@ allocate with malloc either way (docs/stdlib-conformance.md). Not supported yet,
 operator new that is a template. Specs: classes/class_operator_new_and_delete_are_called,
 classes/class_operator_delete_when_the_constructor_throws, classes/class_template_operator_new_and_delete,
 classes/class_operator_new_array_and_delete_array, classes/polymorphic_class_operator_delete,
-library/global_operator_new_and_delete, library/program_replaces_global_operator_new_and_delete, and the errors
+library/global_operator_new_and_delete, library/program_replaces_global_operator_new_and_delete,
+library/program_replaces_the_aligned_allocation_functions,
+library/program_allocation_functions_leave_over_aligned_blocks_to_the_aligned_ones,
+language/new_array_of_an_over_aligned_type_is_aligned, language/aligned_operator_new_with_align_val_t, and the errors
 classes/placement_new_without_the_class_operator_new, classes/delete_without_a_usual_class_operator_delete.
 
 An assignment used as an lvalue (`int& r = (a[i++] = v);`) is the place it stored to; its left
@@ -3598,7 +3608,14 @@ kovarex, 2026-11-07:
   outside every class it is "`This` names the class the code is in, and this code is in none". Imported C
   keeps it a name. Specs language/this_names_the_class, language/this_outside_a_class_is_error.
 - **Statics** are `This::count` or `Train::count`. `this.count` of a static is an error (Rust's rule: it is no
-  value of the object).
+  value of the object). A static or a friend function has no object: a data member named in one, which C++ allows in an
+  unevaluated operand (`sizeof id`, Unreal's FIoChunkId's friend GetTypeHash), is named by its class too, `This::id`,
+  the bare member error's fix saying so, and `this` there is an error, as in C++ ([expr.prim.this] 3). Until 2026-12-01
+  the fix said `this.id`, which such a function has none of: `sizeof this.id` was the code generator's "this sizeof", or
+  in a static constexpr function a silent wrong constant (FSHAHash::GetStringLen's
+  `(sizeof(UEArrayCountHelper(this.Hash)) - 1) * 2` was -2, not 40). Specs
+  kpp/required_this_data_member_in_a_static_or_friend_function_is_named_by_its_class,
+  kpp/this_in_a_static_or_friend_function_is_error.
 - **Nested types and enumerators** stay bare; `This::State` works too.
 - **A bare name is a local, a parameter or a global, never a member** (Q10: "required this is the point of
   this, to make it very clear what is meant by saying just speed"). `void setX(i32 x) { this.x = x; }` is
@@ -4190,6 +4207,12 @@ class with constructors that none takes (`Loaded b{3, 4};`) is still codegen's e
 std::isAggregate (std::is_aggregate_v, 2026-11-29) keeps C++'s answer: a struct with constructors is no aggregate, though
 it keeps its member-wise construction, since the code that asks is converted C++, which means C++'s aggregate (Unreal
 Engine's TIsImplicitlyConstructible, `!std::is_aggregate_v<T> || sizeof...(ArgTypes) == 0`). Spec library/is_aggregate.
+A list naming members given as an argument, an element of braces (Unreal's `FProcess Process{{.Uri = path, .bDetached =
+true}, ProcessId}`), converts in overload resolution to an aggregate alone, as in C++ ([over.ics.list] 2, 2026-12-01):
+a struct with constructors is none there either, so that converted code chooses the constructor C++ chooses where another
+takes an aggregate naming the same members. Given only such a struct, the construction is an error ("no constructor of
+Takes takes (<unknown>)" for `Takes t{{.x = 2}};` and `Takes(const Built&)`), where `Built b = {.x = 2};` builds one
+member by member. Spec classes/designated_list_converts_only_to_the_aggregate_naming_its_members.
 
 ### 31. A struct has an implicit `==` (decided 2026-11-21, built)
 kovarex, 2026-11-21, after the study "Default == and <=> for kpp structs" (Claude Doc): "do only == implicit and not with
@@ -4722,6 +4745,73 @@ one it declares takes its class alone (an implicit one too). Plain code still ac
 or member use (accepting what C++ refuses, as before): checking it there is a front-end change over the
 whole game, left for a thread that can convert it. Spec classes/requirement_reaches_a_base_only_where_it_is_accessible.
 
+**An operator's function, and the traits' constructors and assignments (2026-12-01).** An operator whose walk
+chose a function (`a = b` of a class's operator=, `a < b`, `-a`) names that function, its access checked as a named
+member's, through its left operand's class ([over.match.oper], [class.access] 4): in plain code a use its code may not
+name is an error ("Locked::operator= is private, named in the function main"), in a requirement it leaves the requirement
+unmet. A requirement's probe under an instance's arguments records no operator's call on its nodes, so it keeps the
+functions it chose aside for the check (Impl::ProbedOperatorCalls). The library's traits answer as if asked from a
+context unrelated to the class ([meta.unary.prop] 9), inside the class too: isConstructible is false where the
+constructor overload resolution chooses is private or protected, isCopyAssignable, isMoveAssignable and their Nothrow
+and Trivially forms where the operator= is (assignableFromSelf itself, which the evaluator and triviallyCopyable ask,
+still takes the class's own whatever its access). Until then none of it was checked: `a = b` of a private operator=
+compiled, and isAssignable, isCopyAssignable and isConstructible of such a class were true, an if constexpr on them
+taking the branch C++ does not (silent wrong answers). Specs classes/private_operator_or_constructor_satisfies_no_trait,
+classes/private_operator_called_outside_its_class_is_error.
+
+**An object's operator[] and operator(), conversions, using-declarations between (2026-12-01).** A subscript or a
+call of an object of a class (`box[1]`, `box(2)`) names the operator[] or operator() its walk chose, recorded on the
+node (IndexExpr::callee, CallExpr::callOperator; a requirement's probe keeps it aside, as an operator's), its access
+checked as an operator's ([over.sub], [over.call]): an error in plain code, in a template's instance too, an unmet
+requirement, and in a requirement the base it is reached through must be accessible as for a named member (an
+operator's function too, the probe's included). std::isInvocable is false where the chosen operator() is private or
+protected or reached through a base that is not public, isConvertible where the conversion's function, a converting
+constructor or a conversion operator, is private or protected ([meta.rel] 5). A using-declaration in a class between
+the naming class and the member's (`class C : public M`, M's `public: using B::get;` of B's protected get) makes the
+member public in that class, and so named through it, where only the naming class's own was seen (`c.get()` was "B::get
+is protected", valid C++ an error), and a using-declaration of an operator (`public: using Base::operator[];`) is seen,
+where none was (the name part of an operator has no symbol of its own: functionSymbol); reachesMember follows the path to
+such a class as to the member's. Until then a private operator[] or operator() was called from anywhere, and a concept
+requiring `t[0]` or `t(0)` of one, isInvocable and isConvertible of a private one were true, an if constexpr or a
+constrained overload on them taking what C++ does not take (the template subscripting Box's private operator[]; silent
+wrong answers). Not checked yet: a conversion operator or converting constructor an implicit conversion calls in plain
+code (`i32 n = narrowing;` of a private one compiles), and a comparison C++ rewrites there (`a != b` as `!(a == b)` of a
+private operator==; a requirement's are checked since, below). Specs
+classes/private_subscript_call_or_conversion_satisfies_no_trait,
+classes/private_subscript_or_call_operator_used_outside_its_class_is_error.
+
+**The traits' conversions through bases and conversion functions (2026-12-01).** The traits that convert a value
+(std::isConstructible of a reference, std::isInvocable's arguments and a member function pointer's object,
+std::isInvocableR's result) take a derived class's reference or pointer to a base only through public bases, and a
+user-defined conversion only by a public converting constructor or conversion operator, as isConvertible does
+(convertsFromAnywhere; [meta.rel] 5, [meta.unary.prop] 9); a requirement's built-in assignment of a pointer
+(std::isAssignable<Base*&, Hidden*>) converts a derived class's pointer through an accessible base alone. Until then they
+asked conversionRank, which looks at no access: isInvocable<void (*)(Base*), Hidden*> of a private base,
+isInvocable<void (*)(i32), Narrowing> of a private conversion operator and isInvocableR<Base*, Hidden* (*)()> were true,
+an if constexpr on them taking the branch C++ does not (silent wrong answers). Spec
+classes/conversion_through_a_private_base_or_private_conversion_satisfies_no_trait.
+
+**A requirement's conversion functions and rewritten comparisons (2026-12-01).** A requirement that converts a value by
+a user-defined conversion (an argument to its parameter, an operand to its operator's, the right side of an assignment)
+checks the function the conversion calls, a converting constructor or a conversion operator, as a named member: the
+requirement is unmet where the code the requires-expression is in may not call it, or reaches a base's conversion
+operator through a base it may not (convertsOnlyAccessibly, userConversionFunction; [class.access] 4). A comparison C++
+rewrites (`a != b` as `!(a == b)`, `a > b` as `(a <=> b) > 0`, `3 == id` as `id == 3`, `a == b` through the == a
+defaulted <=> implies, which has that <=>'s access, [class.compare.default] 4) names the operator== or operator<=> it
+calls through, as an operator's function, named through the right operand's class where reversed: the requirement's probe
+keeps it (Walker::rewrittenChosen, into Impl::ProbedOperatorCalls), no walk recording it on the node, which codegen and
+the debugger's views read as before. Until then a requirement giving a Narrowing to an i32 parameter through its private
+`implicit operator i32()`, an i32 to a Sealed one through its private `implicit Sealed(i32)`, a Hidden to an i32 one
+through a private base's public conversion operator, or comparing through a private operator== or operator<=> by a
+rewrite was met, an if constexpr or a constrained overload on it taking what C++ does not take (a function template
+converting a Narrowing through its private conversion operator; silent wrong answers). Plain code still accepts both, as
+it does a derived-to-base conversion through a private base (above). Not checked yet in a requirement either: the
+conversion a cast, a braced construction, a condition or a built-in operator's operand makes (`static_cast<i32>(t)`,
+`Sealed{t}`, `!t`, `t + 1` through a private conversion operator or constructor are met), and the object [class.protected]
+requires of a protected member named in a member or friend of a derived class (`t.get()` of Base's protected get on a
+Base, in a member of a class derived from Base, is met, and compiles in plain code; C++ requires an object of the derived
+class). Spec classes/private_conversion_or_rewritten_comparison_leaves_a_requirement_unmet.
+
 ## Instantiations own their typed bodies (decided 2026-10-28: a copy per instantiation)
 
 **Today.** A template's body exists once, in the parsed tree. Whatever types it for a set of
@@ -4936,7 +5026,9 @@ as the emitted code does, and never takes the erroring path.
   malloc's 16 bytes; `new` of a type aligned to more (2026-11-27, C++17's aligned allocation) takes a block of its
   alignment, _aligned_malloc on Windows and aligned_alloc elsewhere, and delete, a delete through a virtual destructor
   (the class's deleter) and the unwinding of a throwing constructor give it back by _aligned_free or free; new[] of
-  one, and one in a program with its own global operator new (std::align_val_t's form, not built yet), is an error.
+  one too (2026-12-01), with a cookie of the element's alignment before elements that have a destructor, as clang's.
+  In a program with allocation functions of its own they are the global ones taking a std::align_val_t after the
+  size, the library's (allocateBytes and freeBytes) or the program's (see "Allocation functions").
   The library's containers take the blocks and nodes of such elements the same way (2026-11-30, kovarex's
   `std::Vector<Aligned>` of an alignas(64) Aligned had data() % 64 == 48): allocateBytes(bytes, alignment) and
   allocateArray<T>, given back by freeBytes and freeArray (stdlib/core/Sizes.kpp). Until the layout file
@@ -7416,6 +7508,14 @@ and before a body's `{` it keeps that brace on its own line under `braces = end-
   symbols tagged with the file, as a private template's instances are), or the difference kept and the
   converter leaving such operators global. Pending
   kpp/private_operator_of_a_global_class_in_an_instance_made_in_its_file.
+
+- **A zero-length array in a union** (Unreal thread, asked 2026-12-01; flexible array members above): Unreal's
+  FNameEntry reads and writes its names through `uint8 NameData[0]` in a union, which clang, g++ and MSVC take
+  (a `[0]` member adds no size and its elements are the union's storage), and kpp lays out in an imported C
+  header but refuses in kpp source, "an array without a length in a union" (87 of Core's code generation errors
+  in the cloud). Options: kpp takes it in a union as clang lays it out (commit 5e138f43, reverted on 2026-12-02
+  so that the rest of pull request #107 could land without the answer), the Unreal fork edits FNameEntry instead,
+  or the error stays.
 
 ## Roadmap
 

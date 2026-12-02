@@ -297,6 +297,12 @@
     // initializer or the body throwing), as C++ does.
     void initializeMembers(const std::string& addr, const Ty* t, Span<FunctionDecl::CtorInit> inits, Node* at, bool built = false);
 
+    // A constructor initializer's object of class type t (a base's, a member's, the whole object's where the constructor
+    // delegates): `m(a, b)` gives a constructor its arguments; `m{a, b}` is a list, as `T m{a, b};` has it ([dcl.init.list]
+    // 3: an InitializerList constructor first, and `m{{3, 4}}`'s lone list one element, a constructor's argument);
+    // `m{.x = 1}` (designated) is the list it names.
+    void constructFromInitializer(const std::string& addr, const Ty* t, const FunctionDecl::CtorInit& init, Node* at);
+
     // Fails unless each constructor initializer of a constructor of class t (layout info) names one
     // of its direct bases or data members.
     void checkInitializersNamed(const Ty* t, const StructInfo& info, Span<FunctionDecl::CtorInit> inits, Node* at);
@@ -378,6 +384,11 @@
     // Whether a loop variable of type vt (or referring to one) is of a class and the element is no
     // object (`for (String name : {"stone-wall", "transport-belt"})`): the variable is made from it.
     bool elementMadeInto(const Ty* elementTy, const Ty* vt);
+
+    // Whether a loop variable of type vt (or referring to one) is of a class that an element of another class converts to
+    // neither as its base's object nor by a conversion operator (elementAs's): by a constructor of vt's class, which makes
+    // the variable from it (makeFromElement), as `TArrayView<T> view = array;` makes it.
+    bool elementConstructsInto(const Ty* elementTy, const Ty* vt, Node* at);
 
     // Builds the loop variable's object of class cls at slot from the element at elementAddr as
     // `String name = element;` would (a converting constructor), never from the element's bytes:

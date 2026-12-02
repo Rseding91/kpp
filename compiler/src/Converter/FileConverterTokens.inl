@@ -803,13 +803,17 @@
             size_t close = kf && j < result.size() && result[j] == '(' ? closingParen(result, j) : std::string::npos;
             if (close != std::string::npos)
             {
-              // As in convertTokens: $1 stands for the argument text.
-              size_t dollar = kf->find("$1");
+              // As in convertTokens: $1 stands for the argument text (`L$1` joins the literal, `_T( "x" )` too).
+              const std::string& macro = functionMacroText(name, kf);
+              size_t dollar = macro.find("$1");
+              std::string argument = result.substr(j + 1, close - j - 1);
+              if (dollar != std::string::npos && dollar > 0 && isIdentChar(macro[dollar - 1]))
+                argument.erase(0, argument.find_first_not_of(" \t"));
               if (dollar == std::string::npos)
-                next += withFileAndLine(*kf, useOffset);
+                next += withFileAndLine(macro, useOffset);
               else
-                next += withFileAndLine(kf->substr(0, dollar), useOffset) + result.substr(j + 1, close - j - 1) +
-                        withFileAndLine(kf->substr(dollar + 2), useOffset);
+                next += withFileAndLine(macro.substr(0, dollar), useOffset) + argument +
+                        withFileAndLine(macro.substr(dollar + 2), useOffset);
               changed = true;
               i = close + 1;
               continue;
@@ -3629,12 +3633,20 @@
         if (t.is(Kw::using_) && i + 4 < toks.size() && spelling(i + 1) == "std" && toks[i + 2].is(P::ColonColon) &&
             toks[i + 3].getKind() == TokenKind::Identifier && toks[i + 4].is(P::Semi))
         {
-          // `using std::ostream;`: the declaration goes and the file's later uses of the name are
-          // written as the library's (std::OutStream).
+          // `using std::ostream;`: the declaration goes and the name's later uses, to the end of the block it is in
+          // (the file's end at file scope), are written as the library's (std::OutStream).
           std::string name(spelling(i + 3));
           if (auto known = stdNames.find(name); known != stdNames.end())
           {
-            stdUsingNames[name] = known->second;
+            uint32_t end = i + 5;
+            for (int depth = 0; end < toks.size(); ++end)
+              if (toks[end].is(P::LBrace))
+                ++depth;
+              else if (toks[end].is(P::RBrace) && depth-- == 0)
+                break;
+            StdUsingName& used = stdUsingNames[name];
+            used.kppName = known->second;
+            used.end = std::max(used.end, end);
             removeWholeLine(t.offset, endOffset(i + 4));
             counts.add("using-declarations of std names removed");
             i += 4;
@@ -3663,9 +3675,12 @@
           }
         if (t.getKind() == TokenKind::Identifier && !stdUsingNames.empty() &&
             !(i > 0 && (toks[i - 1].is(P::Dot) || toks[i - 1].is(P::Arrow) || toks[i - 1].is(P::ColonColon))))
-          if (auto used = stdUsingNames.find(std::string(spelling(i))); used != stdUsingNames.end())
+          if (auto used = stdUsingNames.find(std::string(spelling(i)));
+              used != stdUsingNames.end() && i < used->second.end && !declaredNameAt(i))
           {
-            replace(t.offset, t.length, used->second);
+            // (A declaration of the name is its own, as atomic_queue's `friend void swap(AtomicQueueB& a, AtomicQueueB& b)`
+            // after the member swap whose body says `using std::swap;`.)
+            replace(t.offset, t.length, used->second.kppName);
             counts.add("std names of using-declarations renamed");
             continue;
           }
@@ -4498,9 +4513,10 @@
             {
               // The text before $1 replaces `MACRO(`, the text after it the closing `)`; the
               // argument's own tokens stay in the stream for the other rewrites.
-              size_t dollar = kf->find("$1");
-              std::string before = withFileAndLine(dollar == std::string::npos ? *kf : kf->substr(0, dollar), t.offset);
-              std::string after = withFileAndLine(dollar == std::string::npos ? std::string() : kf->substr(dollar + 2), t.offset);
+              const std::string& macro = functionMacroText(name, kf);
+              size_t dollar = macro.find("$1");
+              std::string before = withFileAndLine(dollar == std::string::npos ? macro : macro.substr(0, dollar), t.offset);
+              std::string after = withFileAndLine(dollar == std::string::npos ? std::string() : macro.substr(dollar + 2), t.offset);
               if (dollar == std::string::npos && j > i + 2)
               {
                 // The arguments go with the macro (LOG_DEBUG is `((void)0)` here); the use stays

@@ -25,8 +25,13 @@ struct CallExpr : Expr
   // Compatible<i32>::mixin and Compatible<i64>::mixin): the base the using-declaration names (the function's own class
   // or one derived from it), the friend's class. Null where the object, the qualifier or the arguments give it.
   const Ty* calleeClass = nullptr;
+  // A call of an object of a class (`box(2)`): the operator() its walk chose, as an operator's callee is recorded, for
+  // its access (an instance's copy has its own walk's).
+  FunctionDecl* callOperator = nullptr;
 };
-struct IndexExpr : Expr { Expr* base; Span<Expr*> args; bool indexFirst = false; }; // indexFirst: written `2[a]`, the walk swapped them: args[0] is evaluated first.
+// indexFirst: written `2[a]`, the walk swapped them: args[0] is evaluated first. callee: the class's operator[] the walk
+// chose (`box[1]`), as an operator's is recorded, for its access.
+struct IndexExpr : Expr { Expr* base; Span<Expr*> args; bool indexFirst = false; FunctionDecl* callee = nullptr; };
 // dynamicMember: `object.[m]`, the member a reflection descriptor names (design.md 8.3); member is then empty.
 // objectQualifiers: what the walk that typed it added to the member's type from its object's (1 const, 2 volatile), which
 // decltype of it leaves out: an unparenthesized member access is the member's declared type ([dcl.type.decltype] 1.3).
@@ -115,6 +120,11 @@ struct LambdaExpr : Expr
   bool isMutable = false;     // `mutable`: its captures by copy may change (else they are const in its body)
   bool isNoexcept = false;    // `noexcept`, `noexcept(cond)`: its call operator's (FunctionDecl::noexceptCondition)
   Expr* noexceptCondition = nullptr;
+  // One written outside any function (a global's or a static member's initializer, a data member's default, a default
+  // argument): the function its body's declarations and its init-captures belong to (a FunctionDecl the parser makes,
+  // standing for its call operator: its name the closure's, its parameters and body the lambda's, in no scope), as those
+  // of a lambda written in a function belong to that function. Null for any other.
+  Decl* ownFunction = nullptr;
 };
 // designators: the member named per argument (`.x = 1`), UINT32_MAX for none; empty when no argument has one.
 // text: the arguments a call gives a Text parameter (design.md 14), packed by the type checker, the Text built from them.

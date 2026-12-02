@@ -275,8 +275,12 @@ inline const Ty* braceListType(const Expr* e, Decl* initializerList, TypeTable& 
   }
   if (!known)
     elements.clear();
+  // A list naming members (`{.uri = path, .detached = true}`) says which, as only an aggregate having them takes it
+  // ([over.ics.list] 2); a pack's expansion among its values, which no name lines up with, is no list C++ has.
+  if (!b->designators.empty() && known && elements.size() != b->args.size())
+    return nullptr;
   return types.braceList(initializerList, lvalues ? argumentType(firstElement, first, types) : types.decay(first),
-                         Span<const Ty*>{elements.data(), uint32_t(elements.size())});
+                         Span<const Ty*>{elements.data(), uint32_t(elements.size())}, b->designators);
 }
 
 #include "ResolveStats.hpp"
@@ -350,6 +354,9 @@ public:
   // checkerErrors() has those functions' failed asserts. unusedFailedAsserts(): how many failed in
   // functions it never emitted (all of them, when no code is generated).
   void functionEmitted(const FunctionDecl* f);
+  // A default argument of a template instance's function (its copy's parameter, instanceBody's) that code generation evaluates
+  // for a call: its errors count from then (checkerErrors), as C++ instantiates a default argument only where a call uses it.
+  void defaultArgumentUsed(const ParamDecl* p);
   size_t unusedFailedAsserts();
   // Whether this build generated code (a compile server's kept program: the last build's code
   // generator emitted functions): when not, none counts as emitted, as in a build from scratch.
@@ -659,8 +666,10 @@ public:
   bool hasForeignVtable(const Ty* t);
   // The initializer of v (a data member's default initializer, a static member's or a variable
   // template's) for one instantiation: a copy typed under args once and kept, as instanceBody's
-  // copies of function bodies are; v's own initializer when args is empty. Thread-safe.
-  Expr* instanceInitializer(VariableDecl* v, const TemplateArgs& args);
+  // copies of function bodies are; v's own initializer when args is empty. Thread-safe. used: code
+  // generation uses it (a construction, the variable's value), where C++ instantiates it, and it is
+  // checked in the instance then; false for a class's constant described in debug information.
+  Expr* instanceInitializer(VariableDecl* v, const TemplateArgs& args, bool used = true);
   // The declaration a variable template takes its value from for these arguments (the
   // primary's parameters bound, defaults included): the most specialised matching partial or
   // full specialisation, its own parameters bound in specArgs, or the primary (specArgs = args).
@@ -677,12 +686,13 @@ public:
   // whether it declares any (new and delete then call the global ones, not malloc and free); whether
   // f, one of the library's, is replaced by a program definition of the same parameters (not
   // emitted, never a candidate); and the global `operator delete` (array: `operator delete[]`) that
-  // takes the size after the pointer (sized) or not, the program's where it replaced the library's.
+  // takes the size after the pointer (sized) or not, and for an over-aligned type's block (aligned) a
+  // std::align_val_t last, the program's where it replaced the library's.
   bool programAllocationFunctions();
   // A class object given as a template argument (TypeTable::objectValue), as the value it is.
   std::optional<ConstValue> argumentObject(const Ty* t);
   bool replacedAllocation(const FunctionDecl* f);
-  FunctionDecl* globalDeallocation(bool array, bool sized);
+  FunctionDecl* globalDeallocation(bool array, bool sized, bool aligned = false);
   // The arguments for the out-of-class definition of a class template's static data member:
   // classArgs, and the definition's own declarations of the class's parameters bound the same.
   TemplateArgs definitionArgs(Decl* def, const TemplateArgs& classArgs);

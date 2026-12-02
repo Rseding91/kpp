@@ -1646,6 +1646,21 @@ template needs none of it (its member functions are the program's own). Under `-
 the step after a difference can fail to link, and that failure is the comparison's: its build from
 scratch has left its objects where the kept session takes its own for compiled.
 
+**A polymorphic class instance the resolver takes out: codegen in full too (2026-12-01).** The question
+above is asked of the layouts still laid out, and the server's front end can take the instance itself
+out first: once no walk asks for it (`GlobalScope::dropUnusedInstances`) its layout and its name go
+(`droppedClasses`), as a build from scratch has neither, and the rebuild never asks about it. A walk asks
+for a class template's instance where it checks one of the instance's member functions: the one a call
+names (`b.area()`), and since 2026-12-01 the constructor each construction chooses (`Square<int64>
+b(4);`, `Walker::demandConstructor`). Then `Square<int64>` gone from main took its layout with it and
+left its tables in the modules that stored them, its member functions and its destructor helper, as
+before the change above, and the next build that used it took `Square<int64>::area() const` for made:
+an undefined symbol at the link. Now a rebuild whose dropped classes hold a polymorphic one with tables
+declines as well, "a polymorphic class instance that no text uses any more". Specs
+kpp/server_polymorphic_class_instance_no_longer_used (red once constructions checked their constructor)
+and kpp/server_polymorphic_class_instance_called_by_name_no_longer_used (the member called by name:
+red before that too).
+
 **A module gives up the tables no text of it asks for (2026-11-25).** A module is given a class's
 vtable when a text emitted in it stores the vtable's address (a constructor's code, an object built
 in place), and a descriptor with it or when a cast names one (`Emitter::useVtable`, `useDescriptor`:

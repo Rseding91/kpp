@@ -169,9 +169,16 @@ Decl* InstanceCopier::decl(const Decl* d)
     {
       auto* c = raw(static_cast<const VariableDecl*>(d));
       decls[const_cast<Decl*>(d)] = c;
+      // The parser's `T x(args)` is a cast that shares the declaration's type (parseInitializer), by which the walker, the
+      // interpreter and codegen tell it from one written `T(args)`: the copy's shares the copy's type. Until 2026-12-02 each
+      // had a copy of its own, so an instance's `T& r(h.held)` was a cast to T&, a temporary made by T's copy constructor,
+      // and r was bound to it, silently (RapidJSON's `InputStream& s(copy.s);` read a copy of its stream).
+      bool direct = c->init && c->init->kind == NodeKind::FunctionalCastExpr && static_cast<FunctionalCastExpr*>(c->init)->type == c->type;
       c->type = type(c->type);
       c->name = name(c->name);
       c->init = expr(c->init);
+      if (direct && c->init && c->init->kind == NodeKind::FunctionalCastExpr)
+        static_cast<FunctionalCastExpr*>(c->init)->type = c->type;
       c->bitfield = expr(c->bitfield);
       c->structuredBindings = exprs(c->structuredBindings);
       // A tuple-like binding's hidden `auto&& a = get<i>(e)` belongs to the nodes whose walk made it
@@ -505,6 +512,7 @@ Expr* InstanceCopier::expr(const Expr* e)
       {
         c->templateArgCount = 0;
         c->calleeClass = nullptr;
+        c->callOperator = nullptr; // decided by the copy's own walk
       }
       out = c;
       break;
@@ -514,6 +522,8 @@ Expr* InstanceCopier::expr(const Expr* e)
       auto* c = raw(static_cast<const IndexExpr*>(e));
       c->base = expr(c->base);
       c->args = exprs(c->args);
+      if (!keepTypes)
+        c->callee = nullptr; // decided by the copy's own walk
       out = c;
       break;
     }
@@ -644,6 +654,17 @@ Expr* InstanceCopier::expr(const Expr* e)
         c->closure = decl(c->closure);
         if (c->closure && c->closure->kind == NodeKind::ClassDecl)
           static_cast<ClassDecl*>(c->closure)->lambda = c;
+        // The function the body's declarations belong to (one written outside any function): the copy's, its parameters
+        // and body the copy's, which the copies of those declarations name as their parent (fixReferences), as the
+        // closure is. A copy that keeps the closures keeps it, as it keeps the function around a lambda written in one.
+        if (c->ownFunction)
+        {
+          auto* own = raw(static_cast<const FunctionDecl*>(c->ownFunction));
+          decls[c->ownFunction] = own;
+          own->params = c->params;
+          own->body = c->body;
+          c->ownFunction = own;
+        }
       }
       out = c;
       break;
@@ -975,6 +996,8 @@ void InstanceCopier::fixReferences(Node* root)
         }
         push(l->body);
         push(l->closure);
+        if (l->ownFunction)
+          fix(l->ownFunction->parent); // (its parameters and body are the lambda's, pushed above)
         break;
       }
       case NodeKind::BraceInitExpr:
