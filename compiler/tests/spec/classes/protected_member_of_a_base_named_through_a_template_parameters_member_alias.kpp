@@ -1,0 +1,51 @@
+// spec: a class deriving from an instance of a class template whose base is a member alias of its parameter (`class Middle : public Ttypes::PfBase`, PfBase naming Base<Plain>) may name Base's protected members, as through a base the template names itself or a plain class's alias (`567`); until 2026-12-02 the first was an error ("Base::nodes is protected, named in Derived::Derived"): neither the scopes nor the class's own type, a class's that is no instance, followed a base its parameter's member names
+// openttd: pathfinder/yapf/yapf_ship.cpp's `CYapfShip(int max_nodes) { this->max_search_nodes = max_nodes; }`, CYapfShip deriving from CYapfT<CYapfShip_TypesT<...>>, whose `class CYapfT : public Ttypes::PfBase` is CYapfBaseT with its protected max_search_nodes
+template<typename Types>
+class Base
+{
+public:
+  i32 get() const { return this.nodes; }
+
+protected:
+  i32 nodes = 0;
+};
+
+struct Plain
+{
+  using PfBase = Base<Plain>;
+};
+
+template<typename Ttypes>
+class Middle : public Ttypes::PfBase
+{
+};
+
+struct Derived : Middle<Plain>
+{
+  Derived(i32 n) { this.nodes = n; }
+};
+
+template<typename Ttypes>
+class Direct : public Base<Ttypes>
+{
+};
+
+struct ViaDirect : Direct<Plain>
+{
+  ViaDirect(i32 n) { this.nodes = n; }
+};
+
+class Single : public Plain::PfBase
+{
+public:
+  Single(i32 n) { this.nodes = n; }
+};
+
+i32 main()
+{
+  Derived d(5);
+  ViaDirect v(6);
+  Single s(7);
+  std::println(d.get(), v.get(), s.get());
+  return 0;
+}
