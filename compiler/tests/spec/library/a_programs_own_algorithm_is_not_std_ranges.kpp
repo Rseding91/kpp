@@ -1,0 +1,63 @@
+// spec: a program's own distance(path), equal(a, b), count(v, below) and countIf(v, f), called bare with std::Vectors, are the program's: std::ranges' algorithms, which have those names and take a range, are not found by argument-dependent lookup, as in C++; std::ranges::distance and count named so are the library's; clang++ and g++ print the same
+// found 2026-12-02 in the std::ranges work: with the range forms in std, a call `distance(path)` of a program's `f64 distance(const std::Vector<Point>&)` took std's (by its better reference binding) and printed the count of points, `equal(a, b)` of a tolerance compare the exact one, `3 false` where C++ prints `10 true`, silently; spec language/consteval_lambda_captures's own count(v, f) was an error
+struct Point
+{
+  f64 x = 0;
+  f64 y = 0;
+};
+
+// The length of a path.
+f64 distance(const std::Vector<Point>& path)
+{
+  f64 length = 0;
+  for (usize i = 1; i < path.size(); ++i)
+  {
+    f64 dx = path[i].x - path[i - 1].x;
+    f64 dy = path[i].y - path[i - 1].y;
+    length += std::sqrt(dx * dx + dy * dy);
+  }
+  return length;
+}
+
+// Equal within a tolerance.
+bool equal(const std::Vector<f64>& a, const std::Vector<f64>& b)
+{
+  if (a.size() != b.size())
+    return false;
+  for (usize i = 0; i < a.size(); ++i)
+    if (std::abs(a[i] - b[i]) > 0.001)
+      return false;
+  return true;
+}
+
+// How many elements are below a bound.
+i64 count(const std::Vector<i32>& v, i32 below)
+{
+  i64 n = 0;
+  for (i32 x : v)
+    if (x < below)
+      ++n;
+  return n;
+}
+
+// How many elements f accepts.
+template<typename F>
+i32 countIf(const std::Vector<i32>& v, F f)
+{
+  i32 n = 0;
+  for (i32 x : v)
+    if (f(x))
+      ++n;
+  return n;
+}
+
+i32 main()
+{
+  std::Vector<Point> path = {Point{0, 0}, Point{3, 4}, Point{6, 8}};
+  std::Vector<f64> a = {1.0, 2.0};
+  std::Vector<f64> b = {1.0, 2.0001};
+  std::Vector<i32> v = {1, 5, 3, 5};
+  std::println(distance(path), " ", equal(a, b), " ", count(v, 5), " ", countIf(v, [](i32 x) { return x > 2; }));
+  std::println(std::ranges::distance(path), " ", std::ranges::count(v, 5));
+  return 0;
+}

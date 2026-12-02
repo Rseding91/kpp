@@ -1,0 +1,457 @@
+// kpp standard library: the algorithms over a whole range, what std::ranges' algorithms convert to (without their
+// projections), in namespace ranges as C++ has them: argument-dependent lookup does not find them, so that a program's
+// own find(v, x) or distance(path) is never taken for one. Each is the iterator form of Algorithm.kpp from begin(range)
+// to end(range), over a container, a view or a C array, whose end may be a sentinel of another type than its iterator
+// (a DefaultSentinel). Specified in docs/stdlib/algorithms.md ("Over a whole range"). A predicate, a function and a
+// comparator are called as std::invoke calls them, so a pointer to a member is one
+// (`ranges::countIf(goods, &GoodsEntry::hasHistory)`). An algorithm that gives an iterator into the range gives Dangling
+// for a temporary range that owns its elements, as std::ranges does: the iterator would refer to the range after the
+// statement.
+
+namespace ranges
+{
+  // Whether R is a range: begin and end of it (a container, a view, a C array).
+  template<typename R>
+  constexpr bool isRange = requires (R& range) { begin(range); end(range); };
+
+  // Whether an iterator into a range given as R (as a forwarding reference deduces it) stays valid when the range is
+  // destroyed (std::ranges::borrowed_range): a range named by a reference, or a Span, a StringView, a Subrange or an
+  // iotaView, which do not own what they refer to. (A program's own type is not asked: C++'s enable_borrowed_range is
+  // not in the library.)
+  template<typename R>
+  constexpr bool isBorrowedRange = isLvalueReference<R> || isInstanceOf<RemoveCvRef<R>, Span> ||
+                                   isSame<RemoveCvRef<R>, StringView> || isInstanceOf<RemoveCvRef<R>, Subrange> ||
+                                   isInstanceOf<RemoveCvRef<R>, IotaView>;
+
+  // What an algorithm gives for an iterator into a temporary range that owns its elements (std::ranges::dangling): it can
+  // be made and dropped and nothing else, so that a use of it is an error.
+  struct Dangling
+  {
+  };
+
+  // The iterator of a range R (std::ranges::iterator_t), and what an algorithm gives for one into a range given as R
+  // (std::ranges::borrowed_iterator_t): the iterator, or Dangling.
+  template<typename R>
+  using RangeIterator = decltype(begin(declval<R&>()));
+  template<typename R>
+  using BorrowedIterator = typename Conditional<isBorrowedRange<R>, RangeIterator<R>, Dangling>::Type;
+
+  // A range's element as a value (std::ranges::range_value_t): what `*it` gives without its reference and const.
+  template<typename R>
+  using RangeValue = RemoveCvRef<decltype(*declval<RangeIterator<R>>())>;
+
+  // What the algorithms that read and write give (std::ranges::in_out_result: copy, copyIf, transform), the one that calls
+  // a function (in_fun_result: forEach) and minmax (min_max_result).
+  template<typename I, typename O>
+  struct InOutResult
+  {
+    I in;
+    O out;
+  };
+
+  template<typename I, typename F>
+  struct InFunResult
+  {
+    I in;
+    F fun;
+  };
+
+  template<typename T>
+  struct MinMaxResult
+  {
+    T min;
+    T max;
+  };
+
+  // A position in a range given as R, as an algorithm gives it: the iterator, or Dangling.
+  template<typename R, typename It>
+  BorrowedIterator<R> borrowedPosition(It position)
+  {
+    if constexpr (isBorrowedRange<R>)
+      return position;
+    (void)position;
+    return Dangling();
+  }
+
+  // The iterator at the end of a range: end(range), or the iterator walked from begin(range) to it when end(range) is a
+  // sentinel (std::ranges::next(begin, end)).
+  template<typename R>
+  RangeIterator<R> endIterator(R& range)
+  {
+    auto last = end(range);
+    if constexpr (isSame<decltype(last), RangeIterator<R>>)
+      return last;
+    RangeIterator<R> it = begin(range);
+    while (it != last)
+      ++it;
+    return it;
+  }
+
+  // f as std::invoke calls it, for the iterator forms, which call f(x): a pointer to a member reads or calls the member.
+  template<typename F>
+  struct MemberCall
+  {
+    F member;
+
+    template<typename... Args>
+    decltype(auto) operator()(Args&&... args) const { return invoke(this.member, forward<Args>(args)...); }
+  };
+
+  template<typename F>
+  auto rangeCallable(F f)
+  {
+    if constexpr (isMemberPointer<F>)
+      return MemberCall<F>{f};
+    return f;
+  }
+
+  // --- Scans ---
+  // The algorithms that walk a range once go from begin(range) until it equals end(range), which may be a sentinel of
+  // another type than the iterator (a range whose end() returns a DefaultSentinel).
+
+  template<typename R, typename V> requires isRange<R>
+  BorrowedIterator<R> find(R&& range, const V& value)
+  {
+    auto first = begin(range);
+    auto last = end(range);
+    for (; first != last; ++first)
+      if (*first == value)
+        break;
+    return borrowedPosition<R>(first);
+  }
+
+  template<typename R, typename F> requires isRange<R>
+  BorrowedIterator<R> findIf(R&& range, F predicate)
+  {
+    auto first = begin(range);
+    auto last = end(range);
+    for (; first != last; ++first)
+      if (invoke(predicate, *first))
+        break;
+    return borrowedPosition<R>(first);
+  }
+
+  template<typename R, typename F> requires isRange<R>
+  BorrowedIterator<R> findIfNot(R&& range, F predicate)
+  {
+    auto first = begin(range);
+    auto last = end(range);
+    for (; first != last; ++first)
+      if (!invoke(predicate, *first))
+        break;
+    return borrowedPosition<R>(first);
+  }
+
+  template<typename R, typename V> requires isRange<R>
+  i64 count(R&& range, const V& value)
+  {
+    i64 n = 0;
+    for (auto&& element : range)
+      if (element == value)
+        ++n;
+    return n;
+  }
+
+  template<typename R, typename F> requires isRange<R>
+  i64 countIf(R&& range, F predicate)
+  {
+    i64 n = 0;
+    for (auto&& element : range)
+      if (invoke(predicate, element))
+        ++n;
+    return n;
+  }
+
+  template<typename R, typename F> requires isRange<R>
+  bool allOf(R&& range, F predicate)
+  {
+    for (auto&& element : range)
+      if (!invoke(predicate, element))
+        return false;
+    return true;
+  }
+
+  template<typename R, typename F> requires isRange<R>
+  bool anyOf(R&& range, F predicate)
+  {
+    for (auto&& element : range)
+      if (invoke(predicate, element))
+        return true;
+    return false;
+  }
+
+  template<typename R, typename F> requires isRange<R>
+  bool noneOf(R&& range, F predicate) { return !ranges::anyOf(forward<R>(range), move(predicate)); }
+
+  // Calls f(x) for every element in order; gives the end and f.
+  template<typename R, typename F> requires isRange<R>
+  InFunResult<BorrowedIterator<R>, F> forEach(R&& range, F f)
+  {
+    auto first = begin(range);
+    auto last = end(range);
+    for (; first != last; ++first)
+      invoke(f, *first);
+    return InFunResult<BorrowedIterator<R>, F>{borrowedPosition<R>(first), move(f)};
+  }
+
+  // The first least (greatest) element, or the end of an empty range.
+  template<typename R, typename F> requires isRange<R>
+  BorrowedIterator<R> minElement(R&& range, F less)
+  {
+    auto first = begin(range);
+    auto last = end(range);
+    if (first == last)
+      return borrowedPosition<R>(first);
+    auto best = first;
+    for (++first; first != last; ++first)
+      if (invoke(less, *first, *best))
+        best = first;
+    return borrowedPosition<R>(best);
+  }
+
+  template<typename R> requires isRange<R>
+  BorrowedIterator<R> minElement(R&& range) { return ranges::minElement(forward<R>(range), Less<>()); }
+
+  template<typename R, typename F> requires isRange<R>
+  BorrowedIterator<R> maxElement(R&& range, F less)
+  {
+    auto first = begin(range);
+    auto last = end(range);
+    if (first == last)
+      return borrowedPosition<R>(first);
+    auto best = first;
+    for (++first; first != last; ++first)
+      if (invoke(less, *best, *first))
+        best = first;
+    return borrowedPosition<R>(best);
+  }
+
+  template<typename R> requires isRange<R>
+  BorrowedIterator<R> maxElement(R&& range) { return ranges::maxElement(forward<R>(range), Less<>()); }
+
+  // Copies of the first least and the last greatest element (std::ranges::minmax of a range); the range is not empty.
+  template<typename R, typename F> requires isRange<R>
+  MinMaxResult<RangeValue<R>> minmax(R&& range, F less)
+  {
+    auto first = begin(range);
+    auto last = end(range);
+    assert(first != last, "minmax of an empty range");
+    RangeValue<R> least = *first;
+    RangeValue<R> greatest = least;
+    for (++first; first != last; ++first)
+    {
+      RangeValue<R> value = *first;
+      if (invoke(less, value, least))
+        least = value;
+      else if (!invoke(less, value, greatest))
+        greatest = value;
+    }
+    return MinMaxResult<RangeValue<R>>{least, greatest};
+  }
+
+  template<typename R> requires isRange<R>
+  MinMaxResult<RangeValue<R>> minmax(R&& range) { return ranges::minmax(forward<R>(range), Less<>()); }
+
+  // Whether two ranges hold equal elements in the same order, as many of them (`same(x, y)`, or `x == y`).
+  template<typename R1, typename R2, typename F> requires (isRange<R1> && isRange<R2>)
+  bool equal(R1&& range1, R2&& range2, F same)
+  {
+    auto first1 = begin(range1);
+    auto last1 = end(range1);
+    auto first2 = begin(range2);
+    auto last2 = end(range2);
+    for (; first1 != last1 && first2 != last2; ++first1, ++first2)
+      if (!invoke(same, *first1, *first2))
+        return false;
+    return first1 == last1 && first2 == last2;
+  }
+
+  template<typename R1, typename R2> requires (isRange<R1> && isRange<R2>)
+  bool equal(R1&& range1, R2&& range2) { return ranges::equal(forward<R1>(range1), forward<R2>(range2), EqualTo<>()); }
+
+  // --- Searching sorted ranges ---
+  // The algorithms that need more than one walk call the iterator forms from begin(range) to the iterator at the end:
+  // end(range), or the iterator walked to it when end(range) is a sentinel (as std::ranges does).
+
+  template<typename R, typename V, typename F> requires isRange<R>
+  BorrowedIterator<R> lowerBound(R&& range, const V& value, F less)
+  {
+    return borrowedPosition<R>(std::lowerBound(begin(range), endIterator(range), value, rangeCallable(less)));
+  }
+
+  template<typename R, typename V> requires isRange<R>
+  BorrowedIterator<R> lowerBound(R&& range, const V& value) { return ranges::lowerBound(forward<R>(range), value, Less<>()); }
+
+  template<typename R, typename V, typename F> requires isRange<R>
+  BorrowedIterator<R> upperBound(R&& range, const V& value, F less)
+  {
+    return borrowedPosition<R>(std::upperBound(begin(range), endIterator(range), value, rangeCallable(less)));
+  }
+
+  template<typename R, typename V> requires isRange<R>
+  BorrowedIterator<R> upperBound(R&& range, const V& value) { return ranges::upperBound(forward<R>(range), value, Less<>()); }
+
+  template<typename R, typename V, typename F> requires isRange<R>
+  bool binarySearch(R&& range, const V& value, F less)
+  {
+    return std::binarySearch(begin(range), endIterator(range), value, rangeCallable(less));
+  }
+
+  template<typename R, typename V> requires isRange<R>
+  bool binarySearch(R&& range, const V& value) { return ranges::binarySearch(forward<R>(range), value, Less<>()); }
+
+  // The elements equivalent to value, as a Subrange (std::ranges::equal_range), or Dangling.
+  template<typename R, typename V, typename F> requires isRange<R>
+  auto equalRange(R&& range, const V& value, F less)
+  {
+    Pair<RangeIterator<R>, RangeIterator<R>> found =
+      std::equalRange(begin(range), endIterator(range), value, rangeCallable(less));
+    if constexpr (isBorrowedRange<R>)
+      return Subrange<RangeIterator<R>>(found.first, found.second);
+    return Dangling();
+  }
+
+  template<typename R, typename V> requires isRange<R>
+  auto equalRange(R&& range, const V& value) { return ranges::equalRange(forward<R>(range), value, Less<>()); }
+
+  // --- Rearranging (each gives the end) ---
+
+  template<typename R, typename F> requires isRange<R>
+  BorrowedIterator<R> sort(R&& range, F less)
+  {
+    RangeIterator<R> last = endIterator(range);
+    std::sort(begin(range), last, rangeCallable(less));
+    return borrowedPosition<R>(last);
+  }
+
+  template<typename R> requires isRange<R>
+  BorrowedIterator<R> sort(R&& range) { return ranges::sort(forward<R>(range), Less<>()); }
+
+  template<typename R, typename F> requires isRange<R>
+  BorrowedIterator<R> stableSort(R&& range, F less)
+  {
+    RangeIterator<R> last = endIterator(range);
+    std::stableSort(begin(range), last, rangeCallable(less));
+    return borrowedPosition<R>(last);
+  }
+
+  template<typename R> requires isRange<R>
+  BorrowedIterator<R> stableSort(R&& range) { return ranges::stableSort(forward<R>(range), Less<>()); }
+
+  template<typename R> requires isRange<R>
+  BorrowedIterator<R> reverse(R&& range)
+  {
+    RangeIterator<R> last = endIterator(range);
+    std::reverse(begin(range), last);
+    return borrowedPosition<R>(last);
+  }
+
+  // --- Writing ---
+
+  template<typename R, typename V> requires isRange<R>
+  BorrowedIterator<R> fill(R&& range, const V& value)
+  {
+    auto first = begin(range);
+    auto last = end(range);
+    for (; first != last; ++first)
+      *first = value;
+    return borrowedPosition<R>(first);
+  }
+
+  template<typename R, typename V> requires isRange<R>
+  BorrowedIterator<R> replace(R&& range, const V& oldValue, const V& newValue)
+  {
+    auto first = begin(range);
+    auto last = end(range);
+    for (; first != last; ++first)
+      if (*first == oldValue)
+        *first = newValue;
+    return borrowedPosition<R>(first);
+  }
+
+  template<typename R, typename F, typename V> requires isRange<R>
+  BorrowedIterator<R> replaceIf(R&& range, F predicate, const V& newValue)
+  {
+    auto first = begin(range);
+    auto last = end(range);
+    for (; first != last; ++first)
+      if (invoke(predicate, *first))
+        *first = newValue;
+    return borrowedPosition<R>(first);
+  }
+
+  // Each element written to out in order; gives the end and the position after the last element written.
+  template<typename R, typename O> requires isRange<R>
+  InOutResult<BorrowedIterator<R>, O> copy(R&& range, O out)
+  {
+    auto first = begin(range);
+    auto last = end(range);
+    for (; first != last; ++first, ++out)
+      *out = *first;
+    return InOutResult<BorrowedIterator<R>, O>{borrowedPosition<R>(first), out};
+  }
+
+  template<typename R, typename O, typename F> requires isRange<R>
+  InOutResult<BorrowedIterator<R>, O> copyIf(R&& range, O out, F predicate)
+  {
+    auto first = begin(range);
+    auto last = end(range);
+    for (; first != last; ++first)
+      if (invoke(predicate, *first))
+      {
+        *out = *first;
+        ++out;
+      }
+    return InOutResult<BorrowedIterator<R>, O>{borrowedPosition<R>(first), out};
+  }
+
+  template<typename R, typename O, typename F> requires isRange<R>
+  InOutResult<BorrowedIterator<R>, O> transform(R&& range, O out, F f)
+  {
+    auto first = begin(range);
+    auto last = end(range);
+    for (; first != last; ++first, ++out)
+      *out = invoke(f, *first);
+    return InOutResult<BorrowedIterator<R>, O>{borrowedPosition<R>(first), out};
+  }
+
+  // --- Iterator steps ---
+
+  // The number of elements: size() when the range has it, else the steps from begin to end.
+  template<typename R> requires isRange<R>
+  i64 distance(R&& range)
+  {
+    if constexpr (requires { range.size(); })
+      return i64(range.size());
+    auto first = begin(range);
+    auto last = end(range);
+    if constexpr (isSame<decltype(first), decltype(last)>)
+      return std::distance(first, last);
+    i64 n = 0;
+    for (; first != last; ++first)
+      ++n;
+    return n;
+  }
+
+  // it moved n steps, but not past bound (std::ranges::next(it, n, bound)): back for a negative n (bidirectional, bound
+  // before it).
+  template<typename It>
+  It next(It it, i64 n, It bound)
+  {
+    if constexpr (isRandomAccessIterator<It>)
+    {
+      i64 room = bound - it;
+      if (n >= 0 ? n >= room : n <= room)
+        return bound;
+      return it + n;
+    }
+    for (; n > 0 && it != bound; --n)
+      ++it;
+    if constexpr (isBidirectionalIterator<It>)
+      for (; n < 0 && it != bound; ++n)
+        --it;
+    else
+      assert(n >= 0, "next of a negative step and a forward iterator");
+    return it;
+  }
+}

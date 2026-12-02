@@ -3897,15 +3897,33 @@
           if ((name == "views" || name == "ranges") && i + 4 < toks.size() && toks[i + 3].is(P::ColonColon) && toks[i + 4].getKind() == TokenKind::Identifier)
           {
             // std::views and std::ranges::subrange are the library's views (Views.kpp, docs/stdlib/views.md);
-            // std::ranges::find and find_if over a whole range its algorithms' range forms (algorithms.md).
+            // std::ranges' algorithms over a whole range, their results and dangling are the library's std::ranges
+            // (Ranges.kpp, algorithms.md), in its names: as in C++, argument-dependent lookup does not find them, so
+            // that a program's own find(v, x) or distance(path) stays the program's (a projection is not in the
+            // library: a call that passes one fits no overload, an error). Its range access is std's.
             static const std::map<std::string, std::string> viewNames = {
               {"views::iota", "std::iotaView"}, {"views::transform", "std::transformView"}, {"views::reverse", "std::reverseView"},
-              {"ranges::subrange", "std::Subrange"}, {"ranges::find", "std::find"}, {"ranges::find_if", "std::findIf"}};
+              {"views::take", "std::takeView"}, {"views::filter", "std::filterView"}, {"ranges::reverse_view", "std::reverseView"},
+              {"ranges::subrange", "std::Subrange"}, {"ranges::find", "std::ranges::find"}, {"ranges::find_if", "std::ranges::findIf"},
+              {"ranges::find_if_not", "std::ranges::findIfNot"}, {"ranges::count", "std::ranges::count"},
+              {"ranges::count_if", "std::ranges::countIf"}, {"ranges::all_of", "std::ranges::allOf"}, {"ranges::any_of", "std::ranges::anyOf"},
+              {"ranges::none_of", "std::ranges::noneOf"}, {"ranges::for_each", "std::ranges::forEach"},
+              {"ranges::min_element", "std::ranges::minElement"}, {"ranges::max_element", "std::ranges::maxElement"},
+              {"ranges::minmax", "std::ranges::minmax"}, {"ranges::equal", "std::ranges::equal"},
+              {"ranges::lower_bound", "std::ranges::lowerBound"}, {"ranges::upper_bound", "std::ranges::upperBound"},
+              {"ranges::equal_range", "std::ranges::equalRange"}, {"ranges::binary_search", "std::ranges::binarySearch"},
+              {"ranges::sort", "std::ranges::sort"}, {"ranges::stable_sort", "std::ranges::stableSort"}, {"ranges::reverse", "std::ranges::reverse"},
+              {"ranges::fill", "std::ranges::fill"}, {"ranges::replace", "std::ranges::replace"}, {"ranges::replace_if", "std::ranges::replaceIf"},
+              {"ranges::copy", "std::ranges::copy"}, {"ranges::copy_if", "std::ranges::copyIf"}, {"ranges::transform", "std::ranges::transform"},
+              {"ranges::distance", "std::ranges::distance"}, {"ranges::next", "std::ranges::next"}, {"ranges::begin", "std::begin"},
+              {"ranges::end", "std::end"}, {"ranges::size", "std::size"}, {"ranges::empty", "std::empty"}, {"ranges::data", "std::data"},
+              {"ranges::dangling", "std::ranges::Dangling"}, {"ranges::in_out_result", "std::ranges::InOutResult"},
+              {"ranges::in_fun_result", "std::ranges::InFunResult"}, {"ranges::min_max_result", "std::ranges::MinMaxResult"}};
             auto v = viewNames.find(name + "::" + std::string(spelling(i + 4)));
             if (v != viewNames.end())
             {
               replace(t.offset, endOffset(i + 4) - t.offset, v->second);
-              counts.add(name == "views" || v->second == "std::Subrange" ? "std::views renamed" : "std::ranges algorithms renamed");
+              counts.add(name == "views" || v->second == "std::Subrange" || v->second == "std::reverseView" ? "std::views renamed" : "std::ranges algorithms renamed");
               i += 4;
               continue;
             }

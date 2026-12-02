@@ -1,0 +1,70 @@
+// spec: the algorithms over a whole range, std::ranges as C++ names them (without projections): count, countIf, allOf, anyOf, noneOf, maxElement, minElement, find and findIf of a container; a pointer to a member function as the predicate (called as std::invoke calls it); minmax's least and greatest by a structured binding; sort, by itself and by a comparator; lowerBound, upperBound and binarySearch; copy into a C array, its result's out and in; reverse; equal of two ranges, and with a function; find, distance and count of a Span and a Vector that calls return; transform into a back inserter; next(it, n, bound) of a Vector's and a List's iterators; forEach's function and end; replace; equalRange; std::minmax(a, b) of two Strings, ranges themselves, is the two values' minmax; clang++ and g++ print the same with std::ranges
+// openttd: 88 calls of std::ranges' algorithms without a projection, besides find and find_if (count_if 16, any_of 12, copy 9, equal 9, next 8, sort 7, lower_bound 3, max_element 3, minmax 2, ...); until 2026-12-02 "'ranges' is not declared"
+struct Goods
+{
+  i32 amount = 0;
+
+  bool hasHistory() const { return this.amount > 0; }
+};
+
+struct Holder
+{
+  std::Vector<i32> items;
+
+  std::Span<const i32> view() const { return std::Span<const i32>(this.items.data(), this.items.size()); }
+  std::Vector<i32> copyOf() const { return this.items; }
+};
+
+i32 main()
+{
+  std::Vector<i32> v = {5, 3, 8, 1, 9, 2};
+  std::String t;
+  t << std::ranges::count(v, 3) << " " << std::ranges::countIf(v, [](i32 x) { return x > 4; }) << " ";
+  t << std::ranges::allOf(v, [](i32 x) { return x > 0; });
+  t << " " << std::ranges::anyOf(v, [](i32 x) { return x == 8; }) << " " << std::ranges::noneOf(v, [](i32 x) { return x > 9; });
+  t << " " << *std::ranges::maxElement(v) << " " << *std::ranges::minElement(v) << " " << *std::ranges::find(v, 8) << " ";
+  t << (std::ranges::find(v, 7) == v.end());
+  std::println(t);
+  std::Vector<Goods> goods = {Goods{0}, Goods{3}, Goods{4}};
+  std::println(std::ranges::countIf(goods, &Goods::hasHistory), " ", std::ranges::findIf(goods, &Goods::hasHistory)->amount);
+  auto [least, greatest] = std::ranges::minmax(v);
+  std::println(least, " ", greatest);
+  std::ranges::sort(v);
+  for (i32 x : v)
+    std::print(x, " ");
+  std::println(*std::ranges::lowerBound(v, 4), " ", std::ranges::binarySearch(v, 8), " ", std::ranges::binarySearch(v, 7), " ",
+               *std::ranges::upperBound(v, 5));
+  std::ranges::sort(v, std::Greater<>());
+  for (i32 x : v)
+    std::print(x, " ");
+  std::println();
+  i32 copied[6];
+  auto r = std::ranges::copy(v, std::begin(copied));
+  std::fill(r.out, std::end(copied), -1);
+  std::println(copied[0], " ", copied[5], " ", r.in == v.end());
+  std::ranges::reverse(v);
+  std::println(v[0], " ", std::ranges::equal(v, std::Vector<i32>{1, 2, 3, 5, 8, 9}), " ",
+               std::ranges::equal(v, v, [](i32 a, i32 b) { return a == b; }));
+  Holder holder;
+  holder.items = std::Vector<i32>{1, 2, 3};
+  std::println(*std::ranges::find(holder.view(), 2), " ", std::ranges::distance(holder.view()), " ",
+               std::ranges::count(holder.copyOf(), 2));
+  std::Vector<i32> squares;
+  std::ranges::transform(holder.items, std::backInserter(squares), [](i32 x) { return x * x; });
+  std::println(squares[2], " ", std::ranges::next(v.begin(), 10, v.end()) == v.end(), " ",
+               *std::ranges::next(v.begin(), 2, v.end()));
+  std::List<i32> list = {4, 5, 6};
+  std::println(*std::ranges::next(list.begin(), 1, list.end()), " ",
+               std::ranges::next(list.begin(), 5, list.end()) == list.end(), " ", std::ranges::distance(list));
+  i32 sum = 0;
+  auto done = std::ranges::forEach(list, [&sum](i32 x) { sum += x; });
+  std::println(sum, " ", done.in == list.end());
+  std::ranges::replace(v, 9, 90);
+  auto found = std::ranges::equalRange(squares, 4);
+  std::println(v[5], " ", found.size());
+  std::String pear = "pear";
+  std::String apple = "apple";
+  auto names = std::minmax(pear, apple);
+  std::println(names.first, " ", names.second);
+  return 0;
+}

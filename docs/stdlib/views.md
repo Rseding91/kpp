@@ -1,4 +1,4 @@
-# Views: Subrange, iotaView, transformView, reverseView
+# Views: Subrange, iotaView, transformView, reverseView, takeView, filterView
 
 A view is a range computed when it is read, from what it views (what std::views and
 std::ranges::subrange convert to). It has `begin()`, `end()`, `empty()` and `size()`, so a
@@ -23,8 +23,21 @@ access; a reverse view's bidirectional).
   the last element (the range not empty; back() of a bidirectional one). Its iterators' `value_type` is
   f's result without its reference and const (an algorithm that keeps an element by value keeps that).
 - `reverseView(range)`: the elements of a bidirectional range from the last to the first
-  (std::views::reverse(range)).
+  (std::views::reverse(range), std::ranges::reverse_view(range)).
+- `takeView(range, n)`: the first n elements, or all of a shorter range (std::views::take(range, n));
+  `range | takeView(n)` is the same. Over a random access range its iterators are the range's own (an
+  element can be written through them); over another its iterators count down what is left to take
+  (forward iterators). n is not negative.
+- `filterView(range, f)`: the elements of range that f accepts, in order (std::views::filter(range,
+  f)), f called as invoke calls it; `range | filterView(f)` is the same. Its iterators are forward
+  iterators, with `*` and `->` of the element; it has `empty()` but no `size()` (std::ranges::distance,
+  `distance(view)`, counts them).
 
-*Differences from C++*: only these four views and the `|` form of transformView; no sentinels, no
-`std::ranges` algorithms; no owning_view (a view of a temporary container is an error). An element of a transformView is f's result with the reference f returns
+`base()` of an iterator of a transformView or a filterView, and of a takeView over a range that is not
+random access (std::counted_iterator's), is the viewed range's iterator at the same element; of a
+reverseView's, the viewed range's iterator one past the element, as std::reverse_iterator's base().
+
+*Differences from C++*: only these six views, and the `|` form of transformView, takeView and
+filterView; a view's end is an iterator of its begin's type (no sentinels); no owning_view (a view of a temporary container is an error). The algorithms
+over a whole range, std::ranges' algorithms without their projections, are in algorithms.md. An element of a transformView is f's result with the reference f returns
 (`&territories.front()` of a view returning `Territory&` is the territory's address).

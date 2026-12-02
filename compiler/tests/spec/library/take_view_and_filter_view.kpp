@@ -1,0 +1,55 @@
+// spec: takeView(range, n) and `range | takeView(n)` are the first n elements, or all of a shorter range, by the range's own iterators over a random access range (written through, for `i32&`) and by counting over a List; filterView(range, f) and `| filterView(f)` are the elements f accepts, in order, a view of a Span a call returns (held by value), with `->` and `*` of its iterator; a takeView piped into a transformView; size() and empty(); clang++ and g++ print the same with std::views::take and std::views::filter
+// openttd: economy.cpp's `c->old_economy | std::views::take(numec) | std::views::transform(...)`, industry_gui.cpp's `cargos | std::views::take(MAX_DISPLAYED_CARGOES)`, script_order.cpp's `v->Orders() | std::views::filter(...)` and ai_scanner.cpp's filter of a map; until 2026-12-02 "'views' is not declared"
+struct Order
+{
+  i32 id = 0;
+  bool implicit = false;
+};
+
+struct Vehicle
+{
+  std::Vector<Order> orders;
+
+  std::Span<const Order> getOrders() const { return std::Span<const Order>(this.orders.data(), this.orders.size()); }
+};
+
+i32 main()
+{
+  std::Vector<i32> v = {5, 6, 7, 8, 9};
+  std::String text;
+  for (i32 x : v | std::takeView(3))
+    text << x << " ";
+  text << "| ";
+  for (i32 x : std::takeView(v, 10))
+    text << x << " ";
+  text << "| ";
+  std::List<i32> list = {1, 2, 3, 4};
+  for (i32 x : list | std::takeView(2))
+    text << x << " ";
+  text << "| ";
+  for (i32 x : v | std::filterView([](i32 x) { return x % 2 == 1; }))
+    text << x << " ";
+  text << "| ";
+  for (i32& x : v | std::takeView(2))
+    x *= 10;
+  text << v[0] << " " << v[1] << " " << v[2];
+  std::println(text);
+  Vehicle vehicle;
+  vehicle.orders.push_back(Order{1, false});
+  vehicle.orders.push_back(Order{2, true});
+  vehicle.orders.push_back(Order{3, false});
+  auto real = vehicle.getOrders() | std::filterView([](const Order& order) { return !order.implicit; });
+  i32 n = 0;
+  for (const Order& order : real)
+    n += order.id;
+  auto it = real.begin();
+  ++it;
+  std::println(n, " ", it->id, " ", (*it).id, " ", real.empty());
+  auto taken = v | std::takeView(3) | std::transformView([](i32 x) { return x / 4.0; });
+  for (f64 d : taken)
+    std::print(d, " ");
+  std::println(taken.size());
+  auto none = v | std::takeView(0);
+  std::println(none.empty(), " ", none.size(), " ", (list | std::takeView(9)).size());
+  return 0;
+}

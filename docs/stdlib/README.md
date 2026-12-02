@@ -24,7 +24,8 @@ Files:
 - [Map, Set, MultiMap, MultiSet](map.md), [FastMap, FastSet](fastmap.md)
 - [HashMap, HashSet, HashMultiMap, HashMultiSet](hashmap.md)
 - [Deque, Queue, Stack](deque.md), [List, ForwardList](list.md), [PriorityQueue](priorityqueue.md)
-- [Algorithms](algorithms.md): sorting and searching ranges.
+- [Algorithms](algorithms.md): sorting and searching ranges, by iterators and over a whole range
+  (std::ranges' algorithms).
 - [UniquePtr, UniqueArray](uniqueptr.md), [SharedPtr, WeakPtr, EnableSharedFromThis](sharedptr.md)
 - [Optional](optional.md), [Function](function.md), [Any](any.md): one value of any copyable type (std::any)
 - [Tuple](tuple.md): Tuple, get, tie, makeTuple, forwardAsTuple, apply, tupleCat, TupleSize, IndexSequence, Pair's
@@ -34,7 +35,8 @@ Files:
 - [Atomic](atomic.md): values that threads share without locks; Atomic<SharedPtr<T>>.
 - [Limits](limits.md): the properties of the arithmetic types (std::numeric_limits), and Endian (std::endian).
 - [Time](time.md): Duration, TimePoint, SteadyClock, SystemClock (std::chrono).
-- [Views](views.md): Subrange, iotaView, transformView, reverseView (std::views, std::ranges::subrange).
+- [Views](views.md): Subrange, iotaView, transformView, reverseView, takeView, filterView (std::views,
+  std::ranges::subrange).
 - [Span](span.md): a view of contiguous elements, of a fixed extent or any length (std::span), and
   Array (std::array).
 - [Bitset](bitset.md): a fixed number of bits (std::bitset).
