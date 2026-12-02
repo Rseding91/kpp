@@ -86,6 +86,9 @@
     // inside an element (a call's argument `f(Holder{T(2)})`, whose temporary dies with the
     // statement). Empty for any other initializer.
     std::vector<const Expr*> extendedElementsOf(Expr* init, const Ty* cls, Node* at);
+    // The braces that make an InitializerList's array, its own (`{1, 2}`) or those of a list naming it
+    // (`InitializerList<i32>{1, 2}`); null for any other initializer.
+    static Expr* listOfInitializerList(Expr* init);
     // While an object is initialised from a list whose elements' temporaries live as long as it
     // (extendedElementsOf): those elements (extendingElements), and how such a temporary of static
     // storage is named (staticName's ".temp<n>", n from count on, thread_local for one per thread:

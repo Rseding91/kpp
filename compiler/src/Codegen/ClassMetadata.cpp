@@ -128,15 +128,22 @@ auto codegen::Emitter::initializerListTemporary(const Ty* listTy, BraceInitExpr*
     n += isPackExpansion(a) ? uint32_t(packElementCount(static_cast<UnaryExpr*>(a)->operand, at)) : 1;
   const Ty* arrayTy = types.array(element, n);
   bool staticArray = !variable.empty() && variable[0] == '@';
+  // A list that an object of static or thread storage holds, a part of it or a thread_local itself (`Holder global = {{1, 2},
+  // 7}`, `thread_local InitializerList<i32> list = {...}`): its array is of static storage too (one per thread for a
+  // thread_local's), as a temporary that the object's initializer extends ([dcl.init.list] 6: the array lives as a reference
+  // bound to it would; staticTemporary). Until 2026-12-02 it was a slot of the initializer's own frame, which the list
+  // pointed at once the initializer returned: a silent wrong answer, the sum of whatever the stack held there.
+  bool extendedStatic = !staticArray && !variable.empty() && !extendingStatic.empty() && extendingElements &&
+                        std::find(extendingElements->begin(), extendingElements->end(), b) != extendingElements->end();
   std::string array;
   if (staticArray)
   {
-    if (needsDestruction(arrayTy, at))
-      unsupported(at, "an InitializerList in static storage of elements that need destruction");
     std::string owner = variable.substr(0, variable.size() - (variable.back() == '"' ? 1 : 0));
     array = owner + ".list." + std::to_string(namedPlaces++) + (variable.back() == '"' ? "\"" : "");
     addOwnedEntry(array + " = internal global " + llType(arrayTy, at) + " zeroinitializer\n");
   }
+  else if (extendedStatic)
+    array = staticTemporary(arrayTy, at); // (destroyed at the program's or the thread's exit, after the object)
   else
     array = newObjectSlot(arrayTy, at);
   uint32_t i = 0;
@@ -163,7 +170,12 @@ auto codegen::Emitter::initializerListTemporary(const Ty* listTy, BraceInitExpr*
         initializeElement(a);
     }
   }
-  if (!variable.empty() && !staticArray && needsDestruction(arrayTy, at))
+  // A variable's own list of static storage: its elements destroyed at the program's exit after the variable, as a
+  // temporary its initializer extends is (staticTemporaries; until 2026-12-02 "an InitializerList in static storage of
+  // elements that need destruction": OpenTTD's airport tile tables, lists of layouts holding a vector).
+  if (staticArray && needsDestruction(arrayTy, at))
+    staticTemporaries.push_back({array, arrayTy});
+  else if (!variable.empty() && !staticArray && !extendedStatic && needsDestruction(arrayTy, at))
     scopes.back().push_back({array, arrayTy}); // destroyed with the variable's scope
   else if (variable.empty() && needsDestruction(arrayTy, at))
     statementTemps.push_back({array, arrayTy});

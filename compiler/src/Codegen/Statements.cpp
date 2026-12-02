@@ -325,6 +325,14 @@ auto codegen::Emitter::extendedElementsOf(Expr* init, const Ty* cls, Node* at) -
   std::vector<const Expr*> elements;
   while (init && init->kind == NodeKind::ParenExpr)
     init = static_cast<ParenExpr*>(init)->inner;
+  // An InitializerList's own braces (`thread_local InitializerList<i32> list = {...}`, `= InitializerList<i32>{...}`): the
+  // array they make lives as long as the list, of static storage for a static's (initializerListTemporary).
+  if (cls && isInitializerListType(types.unqualified(cls)))
+  {
+    if (Expr* braces = listOfInitializerList(init))
+      elements.push_back(braces);
+    return elements;
+  }
   if (init && init->kind == NodeKind::FunctionalCastExpr)
   {
     // A list naming the class (`Holder h = Holder{T(3)}`, `auto h = ...`, `const Holder& r = ...`):
@@ -358,6 +366,11 @@ auto codegen::Emitter::extendedElementsOf(Expr* init, const Ty* cls, Node* at) -
     if (!e)
       return;
     elements.push_back(e);
+    // (and the braces of one naming its InitializerList, `{InitializerList<i32>{1, 2}, 7}`, which make the member's array)
+    if (Expr* braces = e->kind == NodeKind::FunctionalCastExpr && e->ty && isInitializerListType(withCurrentArgs(types.unqualified(types.stripRef(e->ty))))
+                         ? listOfInitializerList(e)
+                         : nullptr)
+      elements.push_back(braces);
     if (e->kind == NodeKind::BraceInitExpr && !static_cast<BraceInitExpr*>(e)->text)
       for (Expr* a : static_cast<BraceInitExpr*>(e)->args)
         self(self, a);
@@ -365,6 +378,18 @@ auto codegen::Emitter::extendedElementsOf(Expr* init, const Ty* cls, Node* at) -
   for (Expr* a : static_cast<BraceInitExpr*>(init)->args)
     collect(collect, a);
   return elements;
+}
+
+auto codegen::Emitter::listOfInitializerList(Expr* init) -> Expr*
+{
+  while (init && init->kind == NodeKind::ParenExpr)
+    init = static_cast<ParenExpr*>(init)->inner;
+  if (init && init->kind == NodeKind::FunctionalCastExpr)
+  {
+    auto* c = static_cast<FunctionalCastExpr*>(init);
+    init = c->braced && c->args.size() == 1 ? c->args[0] : nullptr;
+  }
+  return init && init->kind == NodeKind::BraceInitExpr && !static_cast<BraceInitExpr*>(init)->text ? init : nullptr;
 }
 
 codegen::Emitter::ExtendingScope::ExtendingScope(Emitter& e, const std::vector<const Expr*>& elements, const std::string& staticName, bool threadLocal, uint32_t count)

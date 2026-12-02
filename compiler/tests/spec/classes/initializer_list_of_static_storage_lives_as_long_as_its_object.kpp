@@ -1,0 +1,103 @@
+// spec: the array of an InitializerList that an object of static or thread storage holds lives as long as the object, as a temporary a reference binds does ([dcl.init.list] 6, [class.temporary] 6): a global aggregate's list member (its own braces or a list naming its type, `{InitializerList<i32>{1, 2}, 8}`, in an array of aggregates too), a global list, a static local's and a thread_local's, of elements computed at run time and of elements with a destructor, which are destroyed at the program's exit after the object (a thread_local's at its thread's), the last made first
+// found by the OpenTTD thread (2026-12-02): table/airport_defaults.h's `static const std::initializer_list<AirportTileLayout> _tile_table_country = {...}`, of layouts that hold a vector, was "codegen does not support an InitializerList in static storage of elements that need destruction yet" (11 errors); and the list of a global aggregate or of a thread_local pointed at its initializer's own frame once the initializer returned, a silent wrong answer: `385552305 7 65538` for three such sums where clang prints `6 7 15`
+extern "C" import "stdlib.h";
+
+i32 runtime(i32 x) { return x + i32(getenv("KPP_NO_SUCH_VARIABLE_XYZ") != nullptr); }
+
+class Tracer
+{
+public:
+  Tracer(i32 id) : id(id) { std::println("make ", id); }
+  Tracer(const Tracer& other) : id(other.id + 100) { std::println("copy ", this.id); }
+  ~Tracer() { std::println("drop ", this.id); }
+
+  i32 id = 0;
+};
+
+struct Layout
+{
+  std::Vector<i32> tiles;
+  i32 rotation = 0;
+};
+
+struct Holder
+{
+  std::InitializerList<i32> list;
+  i32 tag = 0;
+};
+
+struct Pack
+{
+  std::InitializerList<Tracer> items;
+  i32 count = 0;
+};
+
+Holder global = { {runtime(1), runtime(2), runtime(3)}, 7 };
+Holder named = { std::InitializerList<i32>{runtime(1), runtime(2)}, 8 };
+Holder rows[2] = { { {runtime(10)}, 1 }, { {runtime(11), runtime(12)}, 2 } };
+thread_local std::InitializerList<i32> perThread = {runtime(4), runtime(5), runtime(6)};
+thread_local std::InitializerList<i32> namedPerThread = std::InitializerList<i32>{runtime(7), runtime(8), runtime(9)};
+const std::InitializerList<Layout> layouts = { {std::Vector<i32>{1, 2}, 1}, {std::Vector<i32>{3}, 2} };
+const std::InitializerList<Tracer> tracers = { Tracer(runtime(1)), Tracer(2) };
+Pack pack = { {Tracer(runtime(30)), Tracer(31)}, 2 };
+thread_local std::InitializerList<Tracer> perThreadTracers = { Tracer(runtime(20)) };
+
+i32 sum(std::InitializerList<i32> list)
+{
+  i32 total = 0;
+  for (i32 x : list)
+    total += x;
+  return total;
+}
+
+i32 noise(i32 a)
+{
+  volatile i32 x[256];
+  for (i32 i = 0; i < 256; ++i)
+    x[i] = a + i;
+  return x[255];
+}
+
+i32 localSum()
+{
+  static Holder local = { {runtime(13), runtime(14)}, 3 };
+  return sum(local.list);
+}
+
+i32 localIds()
+{
+  static const std::InitializerList<Tracer> local = { Tracer(runtime(10)), Tracer(11) };
+  i32 total = 0;
+  for (const Tracer& t : local)
+    total += t.id;
+  return total;
+}
+
+int main()
+{
+  std::println("main ", noise(1));
+  i32 a = sum(global.list);
+  noise(2);
+  i32 b = sum(perThread);
+  i32 first = perThreadTracers.begin()->id;
+  noise(6);
+  i32 c = sum(named.list) + sum(rows[0].list) * 100 + sum(rows[1].list) * 1000;
+  noise(7);
+  i32 d = sum(namedPerThread) + localSum() * 100;
+  noise(8);
+  noise(3);
+  i32 tiles = 0;
+  for (const Layout& l : layouts)
+    tiles += i32(l.tiles.size()) * 10 + l.rotation;
+  noise(4);
+  std::println(a, " ", global.tag, " ", b, " ", tiles);
+  i32 ids = 0;
+  for (const Tracer& t : tracers)
+    ids += t.id;
+  for (const Tracer& t : pack.items)
+    ids += t.id * 10;
+  std::println(ids, " ", localIds(), " ", localIds());
+  noise(5);
+  std::println(first, " ", perThreadTracers.begin()->id, " ", c, " ", d, " ", localSum());
+  return 0;
+}
