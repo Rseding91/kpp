@@ -1,0 +1,16 @@
+// ci.yml's macos_host job (step "Objective-C sources and frameworks"): a C library with a C, an Objective-C
+// and an Objective-C++ file, the two compiled with automatic reference counting (CLibrary::objcArc), and
+// the frameworks the program links, one of them weakly: `objc 42 7 5`. A Mac's project: another
+// platform's build takes no .m or .mm file and links no framework.
+void build(Project& project)
+{
+  CLibrary& cocoa = project.cLibrary("cocoa");
+  cocoa.source("objc");
+  cocoa.include("objc");
+  cocoa.objcArc();
+  Executable& app = project.executable("app", {"src"});
+  app.link("cocoa");
+  app.cInclude("objc");
+  app.framework("Foundation");
+  app.weakFramework("CoreHaptics");
+}

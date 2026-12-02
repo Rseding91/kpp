@@ -5,6 +5,12 @@
 
 namespace projects
 {
+  // A C library's source by its extension: Objective-C (.m) and Objective-C++ (.mm), a Mac build's, beside
+  // C (.c) and C++ (.cc, .cpp). C++ ones (Objective-C++ too) take the library's C++ standard and need the
+  // C++ runtime at the link.
+  static bool isObjectiveC(const fs::path& source) { return source.extension() == ".m" || source.extension() == ".mm"; }
+  static bool isCppSource(const fs::path& source) { return source.extension() != ".c" && source.extension() != ".m"; }
+
   // The platform a program's C libraries are built for: the last --target of build.kpp's arguments and
   // the command line's (as targetPlatform), its triple, and the sysroot kpp links with (the last
   // --sysroot, else the one beside kpp, sysroots\linux-x86_64, linux-arm64 or freebsd-x86_64).
@@ -136,10 +142,14 @@ namespace projects
   // which it reexports), the system's dylib. Nothing for MSVC's Windows or a library of C files only.
   std::vector<std::string> cppRuntimeLibraries(const fs::path& root, const CLibrary& c, const std::string& platform, bool gnu)
   {
+    // (a Mac's Objective-C++ files are C++ files too)
+    std::vector<std::string> cppExtensions = {".cc", ".cpp"};
+    if (platform == "mac")
+      cppExtensions.push_back(".mm");
     if ((platform == "windows" && !gnu) || !forPlatform(c.prebuilt, platform).empty())
       return {};
     for (const std::string& s : forPlatform(c.sources, platform))
-      for (const fs::path& file : collectFiles(rooted(root, s), {".cc", ".cpp"}))
+      for (const fs::path& file : collectFiles(rooted(root, s), cppExtensions))
       {
         (void)file;
         if (platform == "freebsd")
@@ -344,13 +354,19 @@ namespace projects
       std::vector<fs::path> excluded;
       for (const std::string& e : forPlatform(c.excluded, platform))
         excluded.push_back(rooted(root, e));
+      // A build for macOS takes Objective-C and Objective-C++ files too (.m, .mm: SDL3's Cocoa files, a
+      // program's own way into AppKit); for another platform they are no sources, as a .h is none.
+      std::vector<std::string> extensions = {".c", ".cc", ".cpp"};
+      if (platform == "mac")
+        extensions.insert(extensions.end(), {".m", ".mm"});
       for (const std::string& s : sourceEntries)
-        for (const fs::path& file : collectFiles(rooted(root, s), {".c", ".cc", ".cpp"}))
+        for (const fs::path& file : collectFiles(rooted(root, s), extensions))
           if (std::find(excluded.begin(), excluded.end(), fs::absolute(file).lexically_normal()) == excluded.end())
             sources.push_back(fs::absolute(file).lexically_normal());
       if (sources.empty())
       {
-        fprintf(stderr, "error: the C library %s has no .c, .cc or .cpp file in its sources\n", c.name.c_str());
+        fprintf(stderr, "error: the C library %s has no .c, .cc or .cpp file in its sources%s\n", c.name.c_str(),
+                platform == "mac" ? " (nor a .m or .mm one)" : "");
         return false;
       }
       // The flags of every object: Factorio's prebuilt libraries' (/O2 /MT, no stack cookies as in
@@ -398,7 +414,7 @@ namespace projects
       std::string language = c.language.empty() ? std::string("c++17") : c.language;
       std::string cppFlags = gnu ? " -std=" + language : " /EHsc /std:" + language;
       // What the objects are built with: the flags and the compiler (another toolchain's are built again).
-      job.stamp = flags + cppFlags + "\n" + platformClangPath() + (c.precompiled.empty() ? std::string() : "\nprecompiled " + c.precompiled);
+      job.stamp = flags + cppFlags + (c.objcArc ? " -fobjc-arc" : "") + "\n" + platformClangPath() +(c.precompiled.empty() ? std::string() : "\nprecompiled " + c.precompiled);
       bool flagsChanged = readText(job.directory / "flags.txt") != job.stamp;
       // Gone until all of this build's objects are made (written before the archive): a build that
       // fails part way leaves objects of the new flags beside the old ones, which the old flags'
@@ -439,12 +455,12 @@ namespace projects
       int pchIndex[2] = {-1, -1};
       std::vector<char> eligible(sources.size(), 0);
       for (size_t n = 0; n < sources.size(); ++n)
-        eligible[n] = usesHeader(sources[n]);
+        eligible[n] = usesHeader(sources[n]) && !isObjectiveC(sources[n]); // (a C or C++ header's PCH is not Objective-C's)
       for (int l = 0; l < 2; ++l)
       {
         bool any = false;
         for (size_t n = 0; n < sources.size(); ++n)
-          any = any || (eligible[n] && (sources[n].extension() != ".c") == (l == 1));
+          any = any || (eligible[n] && isCppSource(sources[n]) == (l == 1));
         if (!any)
           continue;
         std::string name = l ? "pch-cpp" : "pch-c";
@@ -479,8 +495,10 @@ namespace projects
             ch = '_';
         fs::path object = job.directory / (stem + (target.posix() ? ".o" : ".obj")), dependencies = job.directory / (stem + ".d");
         job.objects.push_back(object);
-        bool cpp = source.extension() != ".c";
+        bool cpp = isCppSource(source);
         int l = cpp ? 1 : 0;
+        // (Objective-C's automatic reference counting, where the library asks for it: CLibrary::objcArc)
+        std::string objc = c.objcArc && isObjectiveC(source) ? " -fobjc-arc" : "";
         bool withPch = eligible[n] && pchIndex[l] >= 0;
         if (!flagsChanged && !(withPch && pchBuilt[l]) && upToDate(object, dependencies, times))
           continue;
@@ -490,7 +508,7 @@ namespace projects
                                                          : " /Yu" + quoteArg(c.precompiled) + " /Fp" + quoteArg(pchFile[l].string());
         // clang-cl is clang in its cl mode (no clang-cl.exe to ship).
         if (gnu)
-          job.commands.push_back(quoteArg(platformClangPath()) + " " + flags + (cpp ? cppFlags : "") + pch + " -MD -MF" + quoteArg(dependencies.string()) +
+          job.commands.push_back(quoteArg(platformClangPath()) + " " + flags + (cpp ? cppFlags : "") + objc + pch + " -MD -MF" + quoteArg(dependencies.string()) +
                                  " -o " + quoteArg(object.string()) + " " + quoteArg(source.string()) + " > " + quoteArg(job.logs.back().string()) + " 2>&1");
         else
           job.commands.push_back(quoteArg(platformClangPath()) + " --driver-mode=cl " + flags + (cpp ? cppFlags : "") + pch +

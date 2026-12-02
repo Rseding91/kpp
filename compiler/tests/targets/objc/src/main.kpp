@@ -1,0 +1,7 @@
+extern "C" import "answer.h";
+
+int main()
+{
+  std::println("objc ", objc_answer(), " ", objcpp_length("factory"), " ", plain_value());
+  return 0;
+}

@@ -142,6 +142,9 @@ namespace projects
       {"resource", InCLibrary, [](Reading& r, const std::string& v) { r.d.cLibraries.back().resources.push_back(v); }},
       {"language", InCLibrary, [](Reading& r, const std::string& v) { r.d.cLibraries.back().language = v; }},
       {"precompiled-header", InCLibrary, [](Reading& r, const std::string& v) { r.d.cLibraries.back().precompiled = v; }},
+      {"objc-arc", InCLibrary, [](Reading& r, const std::string& v) { r.d.cLibraries.back().objcArc = v == "1"; }},
+      {"framework", InProgram, [](Reading& r, const std::string& v) { r.d.programs.back().frameworks.push_back(v); }},
+      {"weak-framework", InProgram, [](Reading& r, const std::string& v) { r.d.programs.back().weakFrameworks.push_back(v); }},
       // kpp measure's (build.kpp's measure()).
       {"measure-target", InMeasure, [](Reading& r, const std::string& v) { r.d.measurement.target = v; }},
       {"measure-configuration", InMeasure, [](Reading& r, const std::string& v) { r.d.measurement.configuration = v; }},

@@ -1338,7 +1338,9 @@ if (Run 'commands')
                         @("  app.step(`"a`").run(`"cmd`", {`"/c`", `"exit`", `"3`"});`n", 'app''s step a failed (exit 3)'),
                         @("  app.step(`"a`").run(`"cmd`", {`"/c`", `"rem`"}).output(`"out/never.txt`");`n", 'app''s step a ran and did not write its output'),
                         @("  app.step(`"a`").run(`"cmd`", {`"/c`", `"rem`"}).input(`"gen/none.in`");`n", 'none.in does not exist'),
-                        @("  app.afterBuild(`"echo x`");`n", 'step(NAME).run(PROGRAM, {ARGUMENTS}) runs a program')))
+                        @("  app.afterBuild(`"echo x`");`n", 'step(NAME).run(PROGRAM, {ARGUMENTS}) runs a program'),
+                        # (a framework's name goes on the link's command line: letters, digits and _)
+                        @("  app.framework(`"Metal,-lother`");`n", 'app: framework(Metal,-lother): a framework''s name is letters, digits and _')))
     {
       Set-Content 'build.kpp' (& $describe $case[0] '')
       $output = (Kpp @('--no-server')) -join "`n"

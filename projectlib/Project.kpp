@@ -227,6 +227,8 @@ struct Executable
   std::Vector<std::String> cIncludes; // directories the C headers are found in (kpp's --cinclude)
   std::Vector<std::String> links;     // the project's C libraries it links (Project::cLibrary), by name
   std::Vector<std::String> systemLibraries; // systemLibrary()'s: NAME, or PLATFORM NAME (windows, linux, freebsd)
+  std::Vector<std::String> frameworks;      // framework()'s: Apple's frameworks a build for macOS links
+  std::Vector<std::String> weakFrameworks;  // weakFramework()'s: those the program also starts without
   std::Vector<std::String> natvisFiles; // natvis()'s: Visual Studio's rules for the program's own types
   std::Deque<Dependency> uses;  // the kpp libraries it uses besides the project's (use())
   std::Vector<std::String> configs;   // config:: constants of this target, NAME=VALUE (kppConfig)
@@ -272,6 +274,11 @@ struct Executable
   // linked once with its libraries' (compiler/src/Project/Build.cpp).
   void systemLibrary(std::StringView name) { this.systemLibraries.push_back(name); }
   void systemLibrary(std::StringView name, Platform platform) { this.systemLibraries.push_back(kppPlatformLibrary(name, platform)); }
+  // One of Apple's frameworks (`framework("Metal")`), which a build for macOS links, and no other build: the
+  // SDK's, found by the linker. weakFramework: the program starts on a system that has none (CoreHaptics on
+  // an older macOS), its symbols null there.
+  void framework(std::StringView name) { this.frameworks.push_back(name); }
+  void weakFramework(std::StringView name) { this.weakFrameworks.push_back(name); }
   // A .natvis file of the program's own (Visual Studio's display rules for its types), relative to the
   // project's directory: linked into the PDB of a --debug-info build for Windows with the rules kpp
   // writes for the standard library (kpp's --natvis; docs/debugging.md, "Values in Visual Studio").
@@ -374,7 +381,8 @@ template <typename C> void configure(C& cell) {}
 struct CLibrary
 {
   std::String name;
-  std::Vector<std::String> sources;   // files, or directories: every .c, .cc and .cpp under them
+  std::Vector<std::String> sources;   // files, or directories: every .c, .cc and .cpp under them, and in a
+                                      // build for macOS every .m and .mm (Objective-C, Objective-C++)
   std::Vector<std::String> excluded;  // files under those directories left out
   std::Vector<std::String> includes;  // its include directories
   std::Vector<std::String> defines;   // NAME or NAME=VALUE
@@ -382,6 +390,7 @@ struct CLibrary
   std::Vector<std::String> resources; // .rc files, compiled into .res files the executables link
   std::String cppStandard;       // a C++ file's standard: c++17 (unset) or c++20
   std::String precompiled;       // its precompiled header, as its sources #include it (precompiledHeader)
+  bool objcArcWanted = false;    // objcArc()
 
   void source(std::StringView path) { this.sources.push_back(path); }
   void exclude(std::StringView path) { this.excluded.push_back(path); }
@@ -395,6 +404,9 @@ struct CLibrary
   // The objects are the same as without it; a source that includes something else first, or has a
   // file of that name of its own beside it, is compiled as it is.
   void precompiledHeader(std::StringView header) { this.precompiled = header; }
+  // Its Objective-C and Objective-C++ files are compiled with automatic reference counting (-fobjc-arc),
+  // as code written for it must be (SDL3's Cocoa files).
+  void objcArc() { this.objcArcWanted = true; }
   // With a platform, only a build for it (`define("_GNU_SOURCE", Platform::Linux)`, its --target), as
   // systemLibrary's: kept as "PLATFORM ENTRY" (compiler/src/Project/CLibraryBuild.cpp, forPlatform).
   void source(std::StringView path, Platform platform) { this.sources.push_back(kppPlatformLibrary(path, platform)); }
@@ -678,6 +690,17 @@ void kppLine(std::String& out, std::StringView key, std::StringView value)
   out << '\n';
 }
 
+// Whether name can be a framework's on the link's command line: letters, digits and _, and not empty.
+bool kppFrameworkName(std::StringView name)
+{
+  if (name.size() == 0)
+    return false;
+  for (char c : name)
+    if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'))
+      return false;
+  return true;
+}
+
 // Whether text fits a line of the description: no line end in it.
 bool kppOneLine(std::StringView text)
 {
@@ -878,6 +901,14 @@ void kppCell(std::String& out, const Project& project, const Executable& target,
   kppLines(out, "library", project.libraries);
   kppLines(out, "library", e.libraries);
   kppLines(out, "system-library", e.systemLibraries);
+  for (const std::String& name : e.frameworks)
+    if (!kppFrameworkName(name))
+      kppLine(out, "error", std::String(e.name) + ": framework(" + name + "): a framework's name is letters, digits and _ (Metal, CoreFoundation)");
+  for (const std::String& name : e.weakFrameworks)
+    if (!kppFrameworkName(name))
+      kppLine(out, "error", std::String(e.name) + ": weakFramework(" + name + "): a framework's name is letters, digits and _ (CoreHaptics)");
+  kppLines(out, "framework", e.frameworks);
+  kppLines(out, "weak-framework", e.weakFrameworks);
   kppLines(out, "natvis", e.natvisFiles);
   kppLines(out, "cinclude", project.cIncludes);
   kppLines(out, "cinclude", e.cIncludes);
@@ -1023,6 +1054,8 @@ std::String describe(const Project& project)
     kppLines(out, "resource", c.resources);
     kppLine(out, "language", c.cppStandard);
     kppLine(out, "precompiled-header", c.precompiled);
+    if (c.objcArcWanted)
+      kppLine(out, "objc-arc", "1");
     out << "end\n";
   }
   for (const Library& l : project.kppLibraries)

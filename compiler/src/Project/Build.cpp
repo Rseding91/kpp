@@ -170,6 +170,15 @@ namespace projects
       }
     for (const std::string& name : systemLibraries)
       args.push_back("--lib"), args.push_back("-l" + name);
+    // Apple's frameworks (Executable::framework, weakFramework): a build for macOS links them, by the
+    // linker's own options (lld's and Apple's linker's alike); no other build does.
+    if (platform == "mac")
+    {
+      for (const std::string& name : p.frameworks)
+        args.push_back("--lib"), args.push_back("-Wl,-framework," + name);
+      for (const std::string& name : p.weakFrameworks)
+        args.push_back("--lib"), args.push_back("-Wl,-weak_framework," + name);
+    }
     for (const std::string& name : p.links)
       if (const CLibrary* c = findLibrary(d, name))
         for (const fs::path& file : libraryFiles(root, *c, libraryFlags(p, request), platform))

@@ -7186,8 +7186,13 @@ everything). kovarex, 2026-11-25, after the options were laid out: "Ok, so do it
   way, thread_locals, ad hoc signing by the linker); a project's C and C++ library archived by llvm-ar links
   with `-lc++`; Apple's clang compiles kpp's IR files and an Objective-C file. LLVM's own `llvm-lto` as the
   finisher of ThinLTO left symbols undefined (it knows nothing of the link's other inputs): not that way.
+- **Objective-C sources and frameworks (2026-12-03):** a C library's `.m` and `.mm` files are sources in a
+  build for macOS (`objcArc()` for automatic reference counting), and a target links frameworks
+  (`framework("Metal")`, `weakFramework("CoreHaptics")`), with either toolchain: docs/build.md, "C and C++
+  libraries". kpp itself reads no Objective-C: what crosses into kpp code is C functions, as for every
+  library.
 - **Not yet:** the default on a Mac (still lld: the option is asked for), `--lto full` and `--via-cpp` with
-  it (errors), `.m` and `.mm` sources and frameworks in build.kpp, an iOS target, Apple's framework headers
+  it (errors), an iOS target, Apple's framework headers
   through the C import (tried with LLVM's clang: mach-o/dyld.h, sys/sysctl.h and objc/runtime.h import;
   CoreFoundation's stop at `#pragma clang arc_cf_code_audited` in kpp's macro pass and CoreServices at
   `#pragma options align=power`).

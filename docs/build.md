@@ -904,6 +904,19 @@ void build(Project& project)
   (tools/sysroot/linux.ps1). Test: tests/targets.ps1's C library project (tests/targets/clibrary,
   a C file, a C++ file and a define per platform), built and run for Windows, built and run under
   WSL for Linux, and built and linked statically for FreeBSD: `42 windows 10`, `42 linux 10`.
+- **Objective-C and frameworks, in a build for macOS (2026-12-03).** A library's `.m` and `.mm` files
+  (Objective-C, Objective-C++) are sources there, beside its `.c`, `.cc` and `.cpp`: under a directory
+  given as a source, or named (`cocoa.source("src/video/cocoa", Platform::Mac)`). In a build for another
+  platform they are no sources, as a header is none. `cocoa.objcArc()` compiles them with automatic
+  reference counting (`-fobjc-arc`), as code written for it needs (SDL3's Cocoa files). A `.mm` file is
+  a C++ file too: the library's C++ standard, and libc++ at the link. A precompiled header is not used
+  for them (it is C's or C++'s). What crosses into kpp is still C functions: a kpp program reaches
+  AppKit or Metal through a `.m` or `.mm` file of its own that exports them. A target links Apple's
+  frameworks by name: `game.framework("Metal")`, and `game.weakFramework("CoreHaptics")` for one the
+  program must also start without (its symbols are null there); both count in a build for macOS only,
+  with lld and with Apple's linker (`--toolchain xcode`) alike. Test: tests/targets/objc (a C, an
+  Objective-C and an Objective-C++ file with ARC, Foundation and a weak CoreHaptics: `objc 42 7 5`),
+  built and run by ci.yml's macos_host job with both toolchains, in debug and release.
 - **A precompiled header (2026-11-07, thread E, from B's whole-build profile: the C libraries were 214
   s of the whole build's 507 s of CPU, SDL 118 s of it, mostly Windows' and SDL's headers).**
   `sdl.precompiledHeader("SDL_internal.h")`: the header, the file the library's include directories

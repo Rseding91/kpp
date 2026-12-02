@@ -105,6 +105,7 @@ namespace projects
     std::vector<std::string> roots, excluded, libraries, cIncludes, links;
     std::vector<std::string> systemLibraries; // NAME or PLATFORM NAME: an executable's own (Executable::systemLibrary), a library's when its tests are built (libraryProgram)
     std::vector<std::string> natvis; // Executable::natvis's files, relative to the project
+    std::vector<std::string> frameworks, weakFrameworks; // Executable::framework's and weakFramework's: a macOS build's
     std::string debugCommand, debugArguments, debugDirectory;
     BuildInfoWanted buildInfo;
     std::vector<BuildStep> steps; // after the build
@@ -137,6 +138,7 @@ namespace projects
   {
     std::string name, language;
     std::string precompiled; // its precompiled header, as its sources #include it ("": none)
+    bool objcArc = false;    // its Objective-C files compile with -fobjc-arc (CLibrary::objcArc)
     std::vector<std::string> sources, excluded, includes, defines, prebuilt, resources;
   };
 

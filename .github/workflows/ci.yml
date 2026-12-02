@@ -1257,6 +1257,28 @@ jobs:
           echo "$out" | grep -q -- "--toolchain xcode does not build with --lto full yet" || { echo "FAIL: --lto full was not refused"; failed=1; }
           exit $failed
 
+      # A C library's Objective-C and Objective-C++ files (.m, .mm: a Mac build's sources, with -fobjc-arc
+      # where the library asks for it) and the frameworks a target links (framework, weakFramework):
+      # tests/targets/objc, with the default toolchain and with Xcode's, in debug and release.
+      - name: Objective-C sources and frameworks
+        run: |
+          kpp="$GITHUB_WORKSPACE/compiler/build/kpp"
+          set +e
+          failed=0
+          for toolchain in "" "--toolchain xcode"; do
+            for configuration in debug release; do
+              rm -rf /tmp/objc && cp -r "$GITHUB_WORKSPACE/compiler/tests/targets/objc" /tmp/objc && cd /tmp/objc
+              out=$("$kpp" "$configuration" $toolchain --no-server --run 2>&1)
+              echo "$out" | tail -n 3
+              what="$configuration $toolchain"
+              [ "$(echo "$out" | tail -n 1)" = "objc 42 7 5" ] || { echo "FAIL $what: not objc 42 7 5"; echo "$out" | tail -n 40; failed=1; }
+              echo "$out" | grep -q "cocoa: compiling 3 of 3 C/C++ files" || { echo "FAIL $what: the library's three files were not compiled"; failed=1; }
+              otool -L "build/$configuration/app" | grep -q "Foundation.framework" || { echo "FAIL $what: Foundation is not linked"; failed=1; }
+              otool -l "build/$configuration/app" | grep -A2 LC_LOAD_WEAK_DYLIB | grep -q "CoreHaptics.framework" || { echo "FAIL $what: CoreHaptics is not linked weakly"; otool -L "build/$configuration/app"; failed=1; }
+            done
+          done
+          exit $failed
+
       # (the server's log is in the user's temporary directory, $TMPDIR on a Mac)
       - name: the compile server
         run: |
