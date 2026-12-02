@@ -7157,14 +7157,39 @@ auto GlobalScope::Impl::Walker::checkAggregateElements(const Ty* t, Span<Expr*> 
       if (const Ty* u = types.unqualified(types.stripRef(a)); u == c || (u->kind == TyKind::Class && impl.isBaseClass(c, u)))
         return; // (a copy or move)
   std::vector<const Ty*> parts;
-  if (!impl.directBases(c, def, parts) || !impl.fieldTypes(c, def, parts))
+  if (!impl.directBases(c, def, parts))
     return;
-  if (def->keyword == Kw::union_ && parts.size() > 1)
+  size_t bases = parts.size();
+  // Its members in order, as fieldTypes gives them, and an anonymous struct or union among them as one member, of its own
+  // class (`struct Agg { int tag; union { int a; i64 b; }; int after; }` takes `{3, {7}, 8}`, and `{4, 6, 9}` with the
+  // union's braces elided), as the interpreter's layout has it.
+  Subst memberArgs = impl.substFor(c);
+  for (Decl* m : membersRead(def))
+  {
+    const Ty* part = nullptr;
+    if (m->kind == NodeKind::ClassDecl && static_cast<ClassDecl*>(m)->name.empty() && static_cast<ClassDecl*>(m)->isDefinition)
+      part = memberArgs.pairs.empty() ? impl.selfType(m) : impl.substitute(impl.selfType(m), memberArgs);
+    else if (m->kind == NodeKind::VariableDecl && !(m->flags & (DF_Static | DF_Typedef)))
+      part = impl.declaredTypeOf(m, memberArgs.pairs.empty() ? nullptr : &memberArgs, 0);
+    else
+      continue;
+    if (!part || !part->isKnown() || types.isDependent(part))
+      return;
+    parts.push_back(part);
+  }
+  bool isUnion = def->keyword == Kw::union_;
+  if (isUnion && parts.size() > 1)
     parts.resize(1); // (a union's first member: the one a list initializes)
   // The elements' types, a pack expansion's by its elements (`T(forward<Args>(args)...)` in an instance: emplace_back's).
-  bool lists = false;
+  // A pack named without one (`Box{args}` in a fold over args) is one value of each element in turn: the first element's
+  // checked here, and no count of values.
+  bool lists = false, foldElement = false;
   for (Expr* e : elements)
+  {
     lists = lists || (e && e->kind == NodeKind::BraceInitExpr);
+    foldElement = foldElement || (e && e->ty && e->ty->kind == TyKind::Pack &&
+                                  !(e->kind == NodeKind::UnaryExpr && static_cast<UnaryExpr*>(e)->postfix && P(static_cast<UnaryExpr*>(e)->op) == P::Ellipsis));
+  }
   std::vector<const Ty*> expanded = lists ? std::vector<const Ty*>() : argTypesOf(elements);
   size_t count = lists ? elements.size() : expanded.size();
   for (size_t i = 0; i < count && i < parts.size(); ++i)
@@ -7201,6 +7226,21 @@ auto GlobalScope::Impl::Walker::checkAggregateElements(const Ty* t, Span<Expr*> 
     }
     checkExplicitCopy(a, part, e->token, e);
   }
+  // More values than the bases and members they go to, none of which takes several (where one may, a brace elision, the
+  // loop has ended): an error, as in C++ ([dcl.init.aggr] 5.3, "excess elements"; `Empty e(7);`, `Point p{1, 2, 3};`).
+  // Until 2026-12-02 code generation built a class without members from any values, which it never evaluated
+  // (`Empty e(bump());` did not call bump), and for another class said it did "not support" the values left over.
+  if (count <= parts.size() || foldElement)
+    return;
+  auto counted = [](size_t n, const char* one, const char* many)
+  { return n == 0 ? std::string("no ") + many : n == 1 ? std::string("a ") + one : std::to_string(n) + " " + many; };
+  std::string given = count == 1 ? std::string("a value") : std::to_string(count) + " values", name = types.toString(c, &symbols);
+  if (isUnion)
+    reportCheck(at, given + " for " + name + ", a union, which takes one, for its first member");
+  else
+    reportCheck(at, given + " for " + name + ", which has " +
+                        (bases ? counted(bases, "base", "bases") + " and " + counted(parts.size() - bases, "member", "members")
+                               : counted(parts.size(), "member", "members")));
 }
 
 auto GlobalScope::Impl::Walker::checkAggregateList(const Ty* t, BraceInitExpr* list, int depth) -> void

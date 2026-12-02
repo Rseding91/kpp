@@ -1,0 +1,96 @@
+// spec: an aggregate given more values than it has bases and members is an error, as in C++ ([dcl.init.aggr] 5.3: clang's "excess elements in struct initializer", g++'s "too many initializers"), in parentheses and in braces: `Empty a(bump());`, `Empty b{7};`, `Empty(1, 2)`, `new Empty(4)`, three values for a Point of two members, a value past a derived class's base, two for a union; where a member is an aggregate or an array, a brace elision takes several values (`Outer o{1, 2, 3}`, `Grid g{1, 2, 3, 4}`), and an anonymous union is one member (`Tagged t{1, {2}, 3}`, `Tagged u{4, 5, 6}`) (until 2026-12-02 a class without members took any values, never evaluated: `Empty a(bump());` did not call bump; for another class code generation said it did "not support" the values left over)
+// error: aggregate_with_more_values_than_members_is_error.kpp:79: error: a value for Empty, which has no members
+// error: aggregate_with_more_values_than_members_is_error.kpp:80: error: a value for Empty, which has no members
+// error: aggregate_with_more_values_than_members_is_error.kpp:81: error: 2 values for Empty, which has no members
+// error: aggregate_with_more_values_than_members_is_error.kpp:82: error: a value for Empty, which has no members
+// error: aggregate_with_more_values_than_members_is_error.kpp:83: error: 3 values for Point, which has 2 members
+// error: aggregate_with_more_values_than_members_is_error.kpp:84: error: 3 values for Point, which has 2 members
+// error: aggregate_with_more_values_than_members_is_error.kpp:85: error: 2 values for Derived, which has a base and no members
+// error: aggregate_with_more_values_than_members_is_error.kpp:86: error: 2 values for Bits, a union, which takes one, for its first member
+// no-warning: aggregate_with_more_values_than_members_is_error.kpp:87
+// no-warning: aggregate_with_more_values_than_members_is_error.kpp:88
+// no-warning: aggregate_with_more_values_than_members_is_error.kpp:89
+// no-warning: aggregate_with_more_values_than_members_is_error.kpp:90
+struct Empty
+{
+};
+
+struct Point
+{
+  i32 x = 0;
+  i32 y = 0;
+};
+
+struct Base
+{
+  i32 id = 0;
+};
+
+struct Derived : Base
+{
+};
+
+union Bits
+{
+  i32 whole;
+  f32 real;
+};
+
+struct Inner
+{
+  i32 a = 0;
+  i32 b = 0;
+};
+
+struct Outer
+{
+  Inner inner;
+  i32 c = 0;
+};
+
+struct Grid
+{
+  i32 cells[4];
+};
+
+struct Tagged
+{
+  i32 tag = 0;
+  union
+  {
+    i32 whole;
+    f32 real;
+  };
+  i32 after = 0;
+};
+
+i32 calls = 0;
+
+i32 bump()
+{
+  calls = calls + 1;
+  return calls;
+}
+
+void take(Empty) {}
+
+i32 main()
+{
+  Empty a(bump());
+  Empty b{7};
+  take(Empty(1, 2));
+  Empty* c = new Empty(4);
+  Point p{1, 2, 3};
+  Point q(1, 2, 3);
+  Derived d{Base{1}, 5};
+  Bits bits{1, 2.0f};
+  Outer o{1, 2, 3};
+  Grid g{1, 2, 3, 4};
+  Tagged t{1, {2}, 3};
+  Tagged u{4, 5, 6};
+  delete c;
+  (void)a;
+  (void)b;
+  (void)bits;
+  return p.x + q.x + d.id + o.inner.b + g.cells[3] + t.after + u.whole;
+}

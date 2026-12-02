@@ -2208,9 +2208,14 @@ auto codegen::Emitter::constructInto(const std::string& addr, const Ty* t, Span<
       }
       if (next >= valueOf.size())
       {
-        if (valueOf.empty())
-          break; // anonymous/incomplete class with no known fields — already zeroed
-        unsupported(at, "more values than " + qualifiedName(c) + " has fields");
+        // More values than members: the checker's error where it types them (checkAggregateElements), shown once. Until
+        // 2026-12-02 a class without members took any values here, never evaluated (`Empty e(bump());`).
+        uint32_t first = at ? at->token : 0, last = first;
+        for (Expr* a : args)
+          if (a)
+            forEachNode(a, [&](Node* n) { first = std::min(first, n->token); last = std::max(last, n->token); });
+        fail(at, "more values than " + qualifiedName(c) + " has members",
+             !(at && currentFile && global.checkerErrorIn(checkerChecked) && global.checkerErrorWithin(currentFile, first, last + 1)));
       }
       if (args[k] && args[k]->kind == NodeKind::DefaultArgumentExpr)
       {
