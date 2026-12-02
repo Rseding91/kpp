@@ -2764,13 +2764,24 @@ As converted, {fmt} (2026-11-30, for OpenTTD; kovarex chose pieces over porting 
 - A `fmt::format` call with a literal format, or `FMT_STRING(literal)`, is `toString(pieces)`, a
   `fmt::print` statement `print(pieces)` (its `FILE*` first where it names one): the format's text
   between its fields as literals (`{{` and `}}` one brace), each field its argument as the piece that
-  writes it. `{}` and `{N}` read the arguments; an argument read twice is written twice only where its
-  text is a name, a member, a literal or a cast, and a field's `{}` width or precision is the argument
-  after the value, as {fmt}'s. `{:x}` `{:X}` `{:o}` are `hex`, `hexUpper` and `octal`, `{:08X}`
-  `hexUpper(x, 8)`, `{:#x}` `"0x", hex(x)`; `{:02}` is `zeroPadded(x, 2)`, `{:4.1f}`
-  `alignRight(fixed(x, 1), 4)`; `{:e}`, `{:g}` and a float's `{:.3}` are `scientific` and `significant`,
-  `{:+}` `withSign`, `{:<4}` and `{:>4}` `alignLeft` and `alignRight` with the fill; with no alignment
-  a number goes right and text left, as in {fmt}.
+  writes it. A format of literals and the string macros among them is the text they join, as a
+  printf's is (OpenTTD's `NBSP "{}B"`, `LRM "] {}"`; until 2026-12-02 a call in code with one stayed,
+  cppinput fmt_format_of_string_macros_and_literals). `{}` and `{N}` read the arguments, each argument
+  where its fields read it, every argument by one at least (its evaluation would go with it); an
+  argument read twice is written twice only where its text is a name, a member, a literal, a cast or a
+  condition choosing between them (`suspendable ? "@" : ""`), and a field's `{}` width or precision is
+  the argument after the value, as {fmt}'s. Each argument is evaluated once, in the pieces' order (C++
+  leaves the order of a call's arguments unspecified). A call in code whose fields read the
+  arguments out of order, or one twice, is written whole once the rewrites inside its arguments are
+  known, each argument's text where a field reads it, and stays where an argument holds a macro's or a
+  variant's use, which are written after it (until 2026-12-02 every such call in code stayed, an error;
+  cppinput fmt_fields_read_out_of_order_or_twice). `{:x}` `{:X}` `{:o}` are `hex`, `hexUpper` and
+  `octal`, `{:08X}` `hexUpper(x, 8)`, `{:#x}` `"0x", hex(x)`; of a char, and its `{:d}`, they are its
+  number as an unsigned char, as {fmt} writes a char (`{:02X}` of '\xC3' `hexUpper(u8(c), 2)`, C3; until
+  2026-12-02 such a call stayed, cppinput fmt_integer_field_of_a_char_is_its_unsigned_number); `{:02}`
+  is `zeroPadded(x, 2)`, `{:4.1f}` `alignRight(fixed(x, 1), 4)`; `{:e}`, `{:g}` and a float's `{:.3}` are
+  `scientific` and `significant`, `{:+}` `withSign`, `{:<4}` and `{:>4}` `alignLeft` and `alignRight`
+  with the fill; with no alignment a number goes right and text left, as in {fmt}.
 - An enumeration's field is its number, `u8(x)` by its underlying type, as OpenTTD's formatter
   (core/format.hpp) writes it (164 fields). A value whose type the converter does not know (members
   of classes it does not resolve, calls' results, a class template's parameter) is `fmtText(x)` where
@@ -2812,8 +2823,9 @@ As converted, {fmt} (2026-11-30, for OpenTTD; kovarex chose pieces over porting 
   string). A call the pieces do not write has its format written `fmt::runtime(format)`, a compile
   error, where the function taking a Text would print the format's braces: no silent wrong text (4
   in OpenTTD: a chrono field, `{:02X}` of a char, a format of a macro and a literal, `{0}` read
-  twice). 3 functions and 158 calls written (OpenTTD 5bf68af4); errors after the fix passes 3,652 to
-  3,507. cppinput fmt_format_functions_take_text.
+  twice; the chrono field's alone since 2026-12-02). 3 functions and 158 calls written (OpenTTD
+  5bf68af4; 161 since 2026-12-02); errors after the fix passes 3,652 to 3,507. cppinput
+  fmt_format_functions_take_text.
 - The program's formatters (OpenTTD's core/format.hpp: `struct fmt::formatter<T, Char> :
   fmt::formatter<typename T::BaseType>` for each type of its concept ConvertibleThroughBase, and
   `fmt::formatter<E, Char>` for every enumeration) are their types' text. One that writes a member's value

@@ -1,0 +1,25 @@
+// cppinput: a {fmt} format of literals and string macros (OpenTTD's string_type.h `#define NBSP "\u00a0"` and `#define
+// LRM "\u200e"`; strings.cpp's `fmt::format_to(builder.back_inserter(), NBSP "{}B", ...)`, console_gui.cpp's
+// `IConsolePrint(CC_COMMAND, LRM "] {}", ...)`) is the text they join, as a printf's format is. Until 2026-12-02 such a
+// call was left as it is (a format chosen at run time), and a call of the program's format functions had its format
+// written fmt::runtime(format), an error in kpp.
+
+private const auto NBSP = "\u00a0";
+private const auto LRM = "\u200e";
+private const auto UNIT = "B";
+
+void format_append(std::String &out, std::Text text) { out << text; }
+
+i32 main()
+{
+	i32 failures = 0;
+	if (std::toString(12, "\u00a0", "Ki", "B") != "12\u00a0KiB") ++failures;
+	if (std::toString("\u200e] ", "help") != "\u200e] help") ++failures;
+	std::String line;
+	format_append(line, "\u200e] ", "help");
+	if (line != "\u200e] help") ++failures;
+	std::String built;
+	std::formatTo(std::backInserter(built), "\u00a0", "Mi", "B");
+	if (built != "\u00a0MiB") ++failures;
+	return failures;
+}
