@@ -1,0 +1,100 @@
+// spec: a member alias or typedef of a class template named in a pack expansion's pattern has the class's packs whole, as its own expansion expands them ([temp.variadic] 5): in Lookup<bool, i64, i16>, `using VariantType = Variant<Ts...>;` named in `{ &Caller<Ts, VariantType>::load... }` is Variant<bool, i64, i16> for each element, in a static constexpr array of function pointers (Unreal's TVariantLoadFromArchiveLookup), a constexpr fold, a static constexpr array of values, a type's expansion `List<Pair<Ts, VariantType>...>`, and through a typedef, a member alias template `With<Ts>` and an alias local to the function; clang and g++ print the same
+// found by thread UE (2026-12-02): Unreal's CookMetadata, whose TVariant<bool, FString> is read from an FArchive: each element took the alias with the packs bound to that element alone, Variant<bool>, ..., so the constant chose Caller<bool, Variant<bool>>::load, 101 for 103, silently, and TVariantLoadFromArchiveLookup's Loaders, whose function type names the alias, was no constant
+template <typename... Ts>
+struct Variant
+{
+  static constexpr i32 count = i32(sizeof...(Ts));
+};
+
+template <typename T, typename V>
+struct Caller
+{
+  static constexpr i32 load() { return i32(sizeof(T)) * 100 + V::count; }
+  static void loadInto(i32& out, V&) { out = This::load(); }
+};
+
+template <typename T, typename V>
+struct Pair
+{
+  static constexpr i32 value = i32(sizeof(T)) * 100 + V::count;
+};
+
+template <typename... Ps>
+struct List
+{
+  static i32 sum() { return (Ps::value + ... + 0); }
+};
+
+template <typename... Ts>
+struct Lookup
+{
+  using VariantType = Variant<Ts...>;
+  typedef Variant<Ts...> VariantTypedef;
+  template <typename U>
+  using With = Variant<U, Ts...>;
+
+  static i32 pointers(usize index)
+  {
+    static constexpr i32 (*loaders[])() = { &Caller<Ts, VariantType>::load... };
+    return loaders[index]();
+  }
+
+  static i32 typedPointers(usize index)
+  {
+    static constexpr void (*loaders[])(i32&, VariantType&) = { &Caller<Ts, VariantType>::loadInto... };
+    VariantType variant;
+    i32 out = 0;
+    loaders[index](out, variant);
+    return out;
+  }
+
+  static i32 fold()
+  {
+    constexpr i32 total = (Caller<Ts, VariantType>::load() + ...);
+    return total;
+  }
+
+  static i32 values(usize index)
+  {
+    static constexpr i32 all[] = { Caller<Ts, VariantType>::load()... };
+    return all[index];
+  }
+
+  static i32 throughTypedef(usize index)
+  {
+    static constexpr i32 (*loaders[])() = { &Caller<Ts, VariantTypedef>::load... };
+    return loaders[index]();
+  }
+
+  static i32 throughAliasTemplate(usize index)
+  {
+    static constexpr i32 (*loaders[])() = { &Caller<Ts, With<Ts>>::load... };
+    return loaders[index]();
+  }
+
+  static i32 throughLocalAlias(usize index)
+  {
+    using Local = Variant<Ts...>;
+    static constexpr i32 (*loaders[])() = { &Caller<Ts, Local>::load... };
+    return loaders[index]();
+  }
+
+  static i32 types() { return List<Pair<Ts, VariantType>...>::sum(); }
+  static i32 atRunTime(usize index)
+  {
+    i32 (*loaders[])() = { &Caller<Ts, VariantType>::load... };
+    return loaders[index]();
+  }
+};
+
+i32 main()
+{
+  using L = Lookup<bool, i64, i16>;
+  std::println(L::pointers(0), " ", L::pointers(1), " ", L::pointers(2));
+  std::println(L::typedPointers(0), " ", L::typedPointers(1), " ", L::typedPointers(2));
+  std::println(L::fold(), " ", L::values(0), " ", L::values(1), " ", L::values(2));
+  std::println(L::throughTypedef(0), " ", L::throughTypedef(1), " ", L::throughAliasTemplate(0), " ", L::throughAliasTemplate(2));
+  std::println(L::throughLocalAlias(0), " ", L::throughLocalAlias(1));
+  std::println(L::types(), " ", L::atRunTime(0), " ", L::atRunTime(2));
+  return 0;
+}
