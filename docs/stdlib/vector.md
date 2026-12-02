@@ -42,7 +42,7 @@ Access (precondition: the index is in [0, size()); `front`/`back` need a non-emp
   `rbegin()`, `rend()`.
 
 Size and capacity:
-- `size()`, `empty()`, `capacity()`.
+- `size()`, `empty()`, `capacity()`; `max_size()` is maxContainerSize, the most a container holds (common.md).
 - A new block receives the elements as std::vector's reallocation does. For an append
   (push_back, emplace_back, an insert at the end), `reserve` and `shrink_to_fit` (the strong
   exception guarantee) it is by move_if_noexcept: an element is moved when its move constructor
