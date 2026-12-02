@@ -453,8 +453,11 @@ auto GlobalScope::Impl::ensureUsing(Scope* ns, int depth) -> void
     std::vector<Scope*> scopes;
     for (UsingDirectiveDecl* u : ns->usingDirectives)
     {
+      // Each namespace once, where its first directive puts it: a namespace reopened in many headers, each writing
+      // `using namespace UE::Math;` in it (Unreal's GeometryCore, UE::Geometry), was searched once per directive by
+      // every lookup that reached it (converting Unreal's Core with GeometryCore: 331 s, of it 314 s resolving; 24 s).
       Lookup l = lookupQualified(u->name, lexicalScopeOf(u), nullptr, depth + 1);
-      if (l.scope && l.scope != ns)
+      if (l.scope && l.scope != ns && std::find(scopes.begin(), scopes.end(), l.scope) == scopes.end())
         scopes.push_back(l.scope);
     }
     ns->usingScopes = std::move(scopes);
