@@ -1,0 +1,44 @@
+// spec: HashMultiSet (std::unordered_multiset) keeps every value however often it is inserted: count and equal_range give the values equal to one, erase(value) removes them all and erase(position) one; an iteration visits equal values together; sets with the same values as often are equal in any order, merge takes every value; until 2026-12-02 'unordered_multiset' was not declared
+struct Tile
+{
+  i32 x = 0;
+  i32 y = 0;
+};
+
+usize hashOf(const Tile& tile) { return std::hashOf(tile.x * 1000 + tile.y); }
+
+i32 main()
+{
+  std::HashMultiSet<std::String> words = {"to", "be", "or", "not", "to", "be"};
+  words.insert("to");
+  words.emplace("be");
+  auto bes = words.equal_range("be");
+  std::println(words.size(), " ", words.count("to"), " ", words.count("be"), " ", words.count("or"), " ", words.count("is"), " ", std::distance(bes.first, bes.second), " ",
+               *words.find("not"), " ", words.find("is") == words.end(), " ", words.contains("or"));
+
+  // Equal values together: as many runs as distinct values.
+  i32 runs = 0;
+  const std::String* last = nullptr;
+  for (const std::String& word : words)
+  {
+    if (!last || *last != word)
+      ++runs;
+    last = &word;
+  }
+  std::HashMultiSet<std::String> same = {"be", "be", "be", "to", "to", "to", "or", "not"};
+  std::HashMultiSet<std::String> fewer = {"be", "be", "to", "to", "to", "to", "or", "not"};
+  std::println(runs, " ", same == words, " ", fewer == words);
+
+  // erase(position) removes one value, erase(value) every equal one.
+  auto next = words.erase(words.find("to"));
+  std::println(words.count("to"), " ", *next, " ", words.erase("be"), " ", words.erase("be"), " ", words.size());
+  words.erase(words.find("or"));
+  std::println(words.contains("or"), " ", words.size(), " ", std::distance(words.begin(), words.end()));
+
+  // A class with its own hashOf; merge moves every value.
+  std::HashMultiSet<Tile> tiles = {Tile(1, 2), Tile(3, 4), Tile(1, 2)};
+  std::HashMultiSet<Tile> more = {Tile(1, 2), Tile(5, 6)};
+  tiles.merge(more);
+  std::println(tiles.size(), " ", tiles.count(Tile(1, 2)), " ", tiles.count(Tile(5, 6)), " ", more.size(), " ", more.empty());
+  return 0;
+}

@@ -46,6 +46,8 @@ template <typename T, typename C = std::Less<T>> using Set = std::Set<T, C>;
 template <typename T, typename C = std::Less<T>> using MultiSet = std::MultiSet<T, C>;
 template <typename K, typename V, typename H = std::Hash<K>, typename E = std::EqualTo<K>> using HashMap = std::HashMap<K, V, H, E>;
 template <typename T, typename H = std::Hash<T>, typename E = std::EqualTo<T>> using HashSet = std::HashSet<T, H, E>;
+template <typename K, typename V, typename H = std::Hash<K>, typename E = std::EqualTo<K>> using HashMultiMap = std::HashMultiMap<K, V, H, E>;
+template <typename T, typename H = std::Hash<T>, typename E = std::EqualTo<T>> using HashMultiSet = std::HashMultiSet<T, H, E>;
 template <typename T, typename C = std::Deque<T>> using Stack = std::Stack<T, C>;
 template <typename T, typename C = std::Deque<T>> using Queue = std::Queue<T, C>;
 template <typename T, typename C = std::Vector<T>, typename L = std::Less<T>> using PriorityQueue = std::PriorityQueue<T, C, L>;

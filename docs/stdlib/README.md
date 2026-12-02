@@ -22,7 +22,7 @@ Files:
 - [Common rules](common.md): sizes, element requirements, invalidation, complexity, errors.
 - [Vector](vector.md), [String](string.md), [UTF-8](utf8.md): validating, decoding and encoding UTF-8 text
 - [Map, Set, MultiMap, MultiSet](map.md), [FastMap, FastSet](fastmap.md)
-- [HashMap, HashSet](hashmap.md)
+- [HashMap, HashSet, HashMultiMap, HashMultiSet](hashmap.md)
 - [Deque, Queue, Stack](deque.md), [List, ForwardList](list.md), [PriorityQueue](priorityqueue.md)
 - [Algorithms](algorithms.md): sorting and searching ranges.
 - [UniquePtr, UniqueArray](uniqueptr.md), [SharedPtr, WeakPtr, EnableSharedFromThis](sharedptr.md)

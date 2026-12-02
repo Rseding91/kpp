@@ -1,9 +1,10 @@
-# HashMap<K, V, Hasher, KeyEqual>, HashSet<T, Hasher, KeyEqual>
+# HashMap<K, V, Hasher, KeyEqual>, HashSet<T, Hasher, KeyEqual>, HashMultiMap<K, V, Hasher, KeyEqual>, HashMultiSet<T, Hasher, KeyEqual>
 
 Unordered associative containers with unique keys, found through the hasher and the key equality,
 `Hash<K>` (`hashOf(key)`) and `EqualTo<K>` (`==`) unless given (see common.md). **HashMap** holds
 entries `Pair<K, V>`, **HashSet** values. Iteration visits every entry once, in an unspecified
-order that may change with any insertion.
+order that may change with any insertion. **HashMultiMap** and **HashMultiSet** allow equal keys
+(their section below).
 
 Every entry lives at a fixed address from insertion until it is erased: inserting other entries,
 even when the table grows, does not move it.
@@ -85,3 +86,45 @@ returns a key's bits nearly unchanged spreads the keys as well as `hashOf` does.
 *Differences from C++*: there is no bucket interface (bucket_count, load_factor) beside rehash, no
 heterogeneous lookup through a transparent hasher, and no allocator parameter; HashMap's fifth
 template parameter is `bool stable` (false is FastHashMap), where C++ has the allocator.
+
+## HashMultiMap<K, V, Hasher, KeyEqual>, HashMultiSet<T, Hasher, KeyEqual>
+
+Unordered containers whose keys may repeat (std::unordered_multimap and std::unordered_multiset):
+every insertion inserts. The entries of equal keys are kept together, in the order they were
+inserted, so an iteration visits a key's entries one after another, in that order, and they are a
+range of it. Every entry lives at a fixed address from insertion until it is erased. Invalidation is
+HashMap's (the table above): an insertion that grows the table invalidates iterators except for
+dereferencing, and no pointer or reference; erase invalidates only the erased entries'.
+
+Complexity: find, contains, count, equal_range, and inserting or erasing one entry: O(1) on average,
+as HashMap's lookups. erase(key): O(1 + the number erased). Iterating over all entries: O(number of
+buckets + n).
+
+Members (HashMultiMap; HashMultiSet is the same with values for entries, its iterators const):
+
+- `HashMultiMap()`; `HashMultiMap(n)`, `HashMultiMap(n, hasher)`, `HashMultiMap(n, hasher, keyEqual)`:
+  empty, with room for n entries before the table grows; `HashMultiMap({{k1, v1}, ...})` (every listed
+  entry); `HashMultiMap(first, last)` (the entries of a range, as insert(first, last)); copy, and move,
+  which leaves the source empty. `= {...}` replaces the entries with the listed ones.
+- `hash_function()`, `key_eq()`; types `key_type`, `mapped_type` (HashMultiMap), `value_type`, `hasher`,
+  `key_equal`.
+- `size()`, `empty()`, `begin()`, `end()` (forward iterators; `*it` is the entry; its key must not be
+  changed).
+- `find(key)`: the first entry of key, or `end()`. `contains(key)`; `count(key)`: the number of entries
+  of key.
+- `equal_range(key)`: the entries of key, a `Pair` of iterators (both `end()` when there is none).
+- `insert(entry)`, `emplace(args...)`: insert after the entries of the same key and return the new
+  entry's position; emplace builds the entry in its node, neither copied nor moved. `insert(hint,
+  entry)`, `emplace_hint(hint, args...)`: the same (the hint is accepted and not needed).
+  `insert(first, last)`, `insert({...})`: each entry, one by one.
+- `erase(key)`: removes every entry of key and returns their number; `erase(position)`: removes one and
+  returns the position of the next (the next of its key, else the first of the next key);
+  `erase(first, last)`: removes the range and returns last.
+- `merge(other)`: moves every entry of other into this container, after the entries of the same key,
+  node and all (pointers and references stay valid and now refer into this container); other ends up
+  empty.
+- `==`: the same keys, each with equal entries as often, in any order (common.md).
+- `swap(other)`, `clear()`, `reserve(n)`, `rehash(n)`, as HashMap's.
+
+*Differences from C++*: HashMap's (above), and a key's entries keep the order they were inserted in,
+which C++ leaves unspecified (libstdc++ visits the newest first).
