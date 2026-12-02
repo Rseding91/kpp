@@ -3660,7 +3660,13 @@ kovarex, 2026-11-07:
   in a static constexpr function a silent wrong constant (FSHAHash::GetStringLen's
   `(sizeof(UEArrayCountHelper(this.Hash)) - 1) * 2` was -2, not 40). Specs
   kpp/required_this_data_member_in_a_static_or_friend_function_is_named_by_its_class,
-  kpp/this_in_a_static_or_friend_function_is_error.
+  kpp/this_in_a_static_or_friend_function_is_error. A name of static and non-static member functions named bare is
+  `this.f` where it is called, which calls either (kpp/bare_member_of_a_mixed_overload_set), and `This::f` where it is
+  a value, not called (an argument, an initializer, `&f`): C++ makes no value of a non-static member function's bare
+  name, so the value is a static one's, the one of the type wanted ([over.over]). Until 2026-12-02 the fix said
+  `this.f` there too, the error "is a member function, not a value: call it" once written (Unreal's uLangCore,
+  `: CAllocatorInstance(Allocate, Reallocate, Deallocate)` beside a member `void * Allocate(uint32_t)`). Spec
+  kpp/bare_member_of_a_mixed_overload_set_as_a_value_is_error.
 - **Nested types and enumerators** stay bare; `This::State` works too.
 - **A bare name is a local, a parameter or a global, never a member** (Q10: "required this is the point of
   this, to make it very clear what is meant by saying just speed"). `void setX(i32 x) { this.x = x; }` is

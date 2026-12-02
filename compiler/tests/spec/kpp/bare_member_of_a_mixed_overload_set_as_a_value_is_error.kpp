@@ -1,0 +1,26 @@
+// spec: a bare name of an overload set with static and non-static member functions that is a value, not called (a member's initializer, a returned value, `&f`), is its static functions' ([over.over]: C++ makes no value of a non-static member function's bare name): the checker's fix is `This::f`, never `this.f`, which of a set must be called; a call stays `this.f` (design.md 23c)
+// found by thread UE (2026-12-02): Unreal's uLangCore, `: CAllocatorInstance(Allocate, Reallocate, Deallocate)` beside a member `void * Allocate(uint32_t)`, got `write this.Allocate`, which, once the conversion's fix pass wrote it, is the error "'Allocate' of CArenaAllocator is a member function, not a value: call it"
+// error: bare_member_of_a_mixed_overload_set_as_a_value_is_error.kpp:11: error: allocate is a static member: write `This::allocate`, not `allocate` (design.md 23c)
+// error: bare_member_of_a_mixed_overload_set_as_a_value_is_error.kpp:15: error: allocate is a static member: write `This::allocate`, not `allocate` (design.md 23c)
+// error: bare_member_of_a_mixed_overload_set_as_a_value_is_error.kpp:16: error: allocate is a static member: write `This::allocate`, not `allocate` (design.md 23c)
+// error: bare_member_of_a_mixed_overload_set_as_a_value_is_error.kpp:17: error: allocate is a member function: write `this.allocate`, not `allocate` (design.md 23c)
+using Allocate = void* (*)(usize);
+class Pool
+{
+public:
+  Pool() : held(allocate) {}
+
+  void* allocate(u32) const { return nullptr; }
+  static void* allocate(usize) { return nullptr; }
+  Allocate use() const { return allocate; }
+  Allocate address() const { return &allocate; }
+  void* call() const { return allocate(u32(4)); }
+
+  Allocate held;
+};
+
+i32 main()
+{
+  Pool pool;
+  return pool.use() == pool.address() && pool.call() == nullptr && pool.held == pool.use() ? 0 : 1;
+}

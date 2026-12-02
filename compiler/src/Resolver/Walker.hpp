@@ -584,8 +584,9 @@
     // --this-warnings (design.md 23c): an unqualified name that finds a data member or a member function
     // of a class, which required `this.` writes `this.x` (a static one `This::x`). One beside a name of its
     // spelling around the class says so: a bare name will be that one.
-    void noteImplicitMember(const Node* n, const QualifiedName& qualified, const Lookup& l);
-    std::string bareMemberQualifier(const Decl* d, const Lookup& l, bool& isStatic);
+    // called: the name is a call's, not a value (a value of a set with a static function is the static's: `This::f`).
+    void noteImplicitMember(const Node* n, const QualifiedName& qualified, const Lookup& l, bool called);
+    std::string bareMemberQualifier(const Decl* d, const Lookup& l, bool& isStatic, bool called = true);
     // A bare name no scope around reaches that is a member of a base a class template's instance derives from through its
     // parameters: the bare member rule's message, with its fix; empty for none.
     std::string memberThroughBaseInstances(uint32_t symbol);
@@ -594,7 +595,7 @@
     // class around the code is looked up again outside every class around it: what that finds is the name (Q10, no
     // error), and nothing is the error "x is a data member: write `this.x`, not `x`" (a static's `This::x`). Types,
     // enumerators and nested classes stay bare. l as it was when the rule does not apply.
-    Lookup bareMemberRule(const Node* n, const QualifiedName& qualified, const Lookup& l);
+    Lookup bareMemberRule(const Node* n, const QualifiedName& qualified, const Lookup& l, bool called);
     // --this-reference-warnings (design.md 23d): what e does with `this` that changes once it is a reference,
     // noted before e's operands are walked; a `this` no parent claimed is its address (noteThisAddress).
     void noteThisUse(Expr* e);
