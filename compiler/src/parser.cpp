@@ -1158,14 +1158,16 @@ namespace
       size_t savedDiagnosticsForArg = out.diagnostics.size();
       if (Type* t = parseType())
       {
-        if (at(P::Comma) || at(P::Greater) || at(P::Shr) || at(P::GreaterEq) || at(P::ShrAssign) || at(P::Ellipsis))
+        // (Not at `>=`, which ends no list: a type followed by it is the start of a comparison, `Flag<N >= 2>`,
+        // `BoolType<IsConst<CT>::Value >= IsConst<T>::Value>` (RapidJSON's meta.h), read as an expression below.)
+        if (at(P::Comma) || at(P::Greater) || at(P::Shr) || at(P::ShrAssign) || at(P::Ellipsis))
           return t;
         if (at(P::LParen))
         {
           // Function type `R(Args...)`.
           Declarator d;
           parseFunctionSuffix(d);
-          if (!inRecovery && (at(P::Comma) || at(P::Greater) || at(P::Shr) || at(P::GreaterEq) || at(P::ShrAssign)))
+          if (!inRecovery && (at(P::Comma) || at(P::Greater) || at(P::Shr) || at(P::ShrAssign)))
           {
             FunctionType* f = node<FunctionType>(t->token);
             f->result = t;
@@ -1206,7 +1208,7 @@ namespace
           // is a constant (as `gcd(N, M)` is a call for one).
           size_t savedDiagnostics = out.diagnostics.size();
           Type* array = parseArraySuffixes(t);
-          if (!inRecovery && (at(P::Comma) || at(P::Greater) || at(P::Shr) || at(P::GreaterEq) || at(P::ShrAssign) || at(P::Ellipsis)))
+          if (!inRecovery && (at(P::Comma) || at(P::Greater) || at(P::Shr) || at(P::ShrAssign) || at(P::Ellipsis)))
           {
             uint32_t after = pos;
             std::vector<std::pair<uint32_t, Token>> typeSplits = splitsFrom(save);

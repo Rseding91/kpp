@@ -1,0 +1,61 @@
+// spec: in a template argument list `>=` is an operator after a name too, as in C++, where only `>` and `>>` end the list: an argument that begins as a type (a template parameter's `N`, a qualified `Num<3>::value`, a call's `twice(N)`, an index's `squares[I]`) and goes on with `>=` is a comparison, in an expression, an alias's `std::Conditional<N >= 8, i64, i32>` and a class's base (`true false true 8 4 true false true false 2`, as clang and g++ print)
+// unreal: RapidJSON's internal/meta.h, which Unreal's Json includes, `struct IsMoreConst : AndExpr<IsSame<...>, BoolType<IsConst<CT>::Value >= IsConst<T>::Value> >::Type {};` was "expected '{' in class (at '>')", and its conversion "a comparison of a comparison needs parentheses": the argument was taken as the type `IsConst<CT>::Value` at `>=`, which closed no list
+template<bool B>
+struct Flag
+{
+  static constexpr bool value = B;
+};
+
+template<i32 N>
+struct Num
+{
+  static constexpr i32 value = N;
+};
+
+template<typename A, typename B>
+struct Both
+{
+  static constexpr i32 count = 2;
+};
+
+struct Hold : Both<i32, Flag<Num<3>::value >= Num<2>::value>>
+{
+};
+
+i32 twice(i32 x) { return 2 * x; }
+
+constexpr i32 squares[3] = {1, 4, 9};
+
+template<i32 N>
+bool atLeastTwo()
+{
+  return Flag<N >= 2>::value;
+}
+
+template<i32 N>
+i32 widthOf()
+{
+  using Wide = std::Conditional<N >= 8, i64, i32>;
+  return i32(sizeof(Wide));
+}
+
+template<i32 N>
+bool twiceAtLeastFour()
+{
+  return Flag<twice(N) >= 4>::value;
+}
+
+template<i32 I>
+bool entryAtLeastFour()
+{
+  return Flag<squares[I] >= 4>::value;
+}
+
+i32 main()
+{
+  bool qualified = Flag<Num<3>::value >= Num<2>::value>::value;
+  std::println(atLeastTwo<3>(), " ", atLeastTwo<1>(), " ", qualified, " ", widthOf<8>(), " ", widthOf<4>(), " ",
+               twiceAtLeastFour<2>(), " ", twiceAtLeastFour<1>(), " ", entryAtLeastFour<1>(), " ", entryAtLeastFour<0>(), " ",
+               Hold::count);
+  return 0;
+}
