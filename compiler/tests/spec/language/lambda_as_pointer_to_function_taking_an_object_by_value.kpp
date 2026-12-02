@@ -1,0 +1,81 @@
+// spec: a lambda without captures given as a pointer to a function taking an object with a destructor by value: a call through the pointer hands the argument to the lambda's call operator, which destroys it at its end as every kpp function does its parameters, once; a prvalue argument is built in the parameter, an lvalue copied and an xvalue moved, and the parameter is destroyed as an exception leaves the lambda (`12 0 3`, `10 5 1 1`, `10 0 1 1`, `caught -4 1`, `4 3`, as clang and g++ print)
+// unreal: CADKernel's ParametricFaceMesher, `TFunction<void(TArray<FTopologicalEdge*>)> TransfereCuttingPointsFromMeshedEdges = [](TArray<FTopologicalEdge*> Edges) { ... }` (TFunction keeps a lambda without captures as a pointer to function): until 2026-12-02 "codegen does not support a lambda used as a pointer to function taking an object with a destructor by value yet"
+class Tracked
+{
+public:
+  Tracked(i32 value) : value(value)
+  {
+    This::alive += 1;
+    This::made += 1;
+  }
+
+  Tracked(const Tracked& other) : value(other.value)
+  {
+    This::alive += 1;
+    This::made += 1;
+    This::copies += 1;
+  }
+
+  Tracked(Tracked&& other) : value(other.value)
+  {
+    other.value = 0;
+    This::alive += 1;
+    This::made += 1;
+    This::moves += 1;
+  }
+
+  ~Tracked() { This::alive -= 1; }
+
+  static i32 alive = 0;
+  static i32 made = 0;
+  static i32 copies = 0;
+  static i32 moves = 0;
+
+  i32 value = 0;
+};
+
+using Visit = i32 (*)(Tracked);
+using Count = usize (*)(std::Vector<i32>);
+
+i32 sum(Visit visit, i32 count)
+{
+  i32 total = 0;
+  for (i32 i = 1; i <= count; ++i)
+    total += visit(Tracked(i));
+  return total;
+}
+
+i32 main()
+{
+  Visit twice = [](Tracked t) { return t.value * 2; };
+  i32 total = sum(twice, 3);
+  std::println(total, " ", Tracked::alive, " ", Tracked::made);
+  Tracked kept(5);
+  i32 copied = twice(kept);
+  std::println(copied, " ", kept.value, " ", Tracked::alive, " ", Tracked::copies);
+  i32 moved = twice(std::move(kept));
+  std::println(moved, " ", kept.value, " ", Tracked::alive, " ", Tracked::moves);
+  Visit check = [](Tracked t) -> i32
+  {
+    if (t.value < 0)
+      throw t.value;
+    return t.value;
+  };
+  try
+  {
+    check(Tracked(-4));
+  }
+  catch (i32 code)
+  {
+    std::println("caught ", code, " ", Tracked::alive);
+  }
+  Count count = [](std::Vector<i32> v)
+  {
+    v.push_back(4);
+    return v.size();
+  };
+  std::Vector<i32> values = {1, 2, 3};
+  usize counted = count(values);
+  std::println(counted, " ", values.size());
+  return 0;
+}

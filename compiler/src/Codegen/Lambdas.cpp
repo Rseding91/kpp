@@ -1286,12 +1286,9 @@ auto codegen::Emitter::lambdaThunk(const Ty* t, const Ty* fnTy, Node* at) -> std
   if (!same)
     fail(at, "a lambda converts only to a pointer to its own function, " + types.toString(types.withNoexcept(callTy, false), &symbols) +
                  "*, not to " + types.toString(fnTy, &symbols) + "* ([expr.prim.lambda.closure] 8)");
-  for (size_t i = 0; i < fnTy->args.size(); ++i)
-  {
-    const Ty* pt = fnTy->args[i];
-    if (isClass(pt) && needsDestruction(pt, at))
-      unsupported(at, "a lambda used as a pointer to function taking an object with a destructor by value");
-  }
+  // An object with a destructor taken by value is handed on as every parameter is, by its address: the caller built it
+  // (handOverArguments) and the call operator destroys it at its end, as every kpp function does its parameters, so the
+  // thunk does neither. Until 2026-12-02 such a pointer was refused (CADKernel's TFunction of a lambda taking a TArray).
   std::string name = "@\"" + irString(t) + "::thunk" + suffix + "\"";
   {
     auto lock = sharedLock();
