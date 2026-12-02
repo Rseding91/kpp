@@ -4743,25 +4743,40 @@ auto GlobalScope::Impl::Walker::withUsingOverloads(const Lookup& l, const Ty* t,
   // without arguments reaches.
   InstanceArgs found;
   found.entry.assign(merged->size(), -1);
+  // The instance whose class declares the using-declarations (t's, or a base's on the way to it), and so the arguments
+  // their qualifiers are read with (usingQualifierIn) and its own functions' types are taken in (hidden).
+  const Ty* owner = !t || !cls ? nullptr : l.foundIn == cls ? t : instantiationOfBase(t, cls, l.foundIn, 0);
   // The class's own function hides the base's of the same parameter types and qualifiers
-  // (C++ [namespace.udecl] 15): ArtilleryTurret's `getInventory(uint8) override` beside `using
-  // super::getInventory;` is one candidate. Only where both are plain functions whose parameter
-  // types name no template parameter.
-  auto hidden = [&](FunctionDecl* base)
+  // (C++ [namespace.udecl] 14): ArtilleryTurret's `getInventory(uint8) override` beside `using
+  // super::getInventory;` is one candidate. Only where both are plain functions. A type that names
+  // a template parameter is compared in the instance, as C++ instantiates both declarations:
+  // TargeterWithCallback<T>'s `operator=(T*)` hides Targeter<TargetType>'s `operator=(TargetType*)`,
+  // and Derived<T>'s `g(T)` the base's `g(i32)` in Derived<i32> only (until 2026-11-30 such types
+  // were never the same, and a call of either function was ambiguous:
+  // classes/using_declaration_of_a_dependent_base_hidden_in_the_instance).
+  Subst ownArgs = owner ? impl.substFor(owner) : t && cls ? Subst{} : instanceArgs;
+  auto inInstance = [&](FunctionDecl* f, const Subst* args)
+  {
+    const Ty* ft = impl.declaredTypeOf(f, nullptr, 0);
+    if (ft && ft->kind == TyKind::Function && args && !args->pairs.empty() && types.isDependent(ft))
+      ft = impl.declaredTypeOf(f, args, 0);
+    return ft && ft->kind == TyKind::Function ? ft : nullptr;
+  };
+  auto hidden = [&](FunctionDecl* base, const Subst* baseSubst)
   {
     const uint32_t quals = DF_Const | DF_Volatile | DF_RefQual | DF_Static | DF_Variadic;
     if (!base->templateParams.empty())
       return false;
-    const Ty* bt = impl.declaredTypeOf(base, nullptr, 0);
-    if (!bt || bt->kind != TyKind::Function || types.isDependent(bt))
-      return false;
+    const Ty* bt = nullptr; // (computed for the first own function that could hide it)
     for (size_t i = 0; i < ownCount; ++i)
     {
       auto* own = static_cast<FunctionDecl*>((*merged)[i].decl);
       if (!own->templateParams.empty() || (own->flags & quals) != (base->flags & quals) || own->refQualifier != base->refQualifier || own->params.size() != base->params.size())
         continue;
-      const Ty* ot = impl.declaredTypeOf(own, nullptr, 0);
-      if (!ot || ot->kind != TyKind::Function || ot->args.size() != bt->args.size())
+      if (!bt && !(bt = inInstance(base, baseSubst)))
+        return false;
+      const Ty* ot = inInstance(own, &ownArgs);
+      if (!ot || ot->args.size() != bt->args.size())
         continue;
       bool same = true;
       for (size_t a = 0; a < ot->args.size() && same; ++a)
@@ -4771,9 +4786,6 @@ auto GlobalScope::Impl::Walker::withUsingOverloads(const Lookup& l, const Ty* t,
     }
     return false;
   };
-  // The instance whose class declares the using-declarations (t's, or a base's on the way to it), and so the arguments
-  // their qualifiers are read with (usingQualifierIn).
-  const Ty* owner = !t || !cls ? nullptr : l.foundIn == cls ? t : instantiationOfBase(t, cls, l.foundIn, 0);
   for (const Entry& e : *l.overloads)
   {
     if (!isUsing(e.decl))
@@ -4806,24 +4818,33 @@ auto GlobalScope::Impl::Walker::withUsingOverloads(const Lookup& l, const Ty* t,
         found.classes.push_back(base);
         if (m.overloads)
           for (size_t k = 0; k < m.overloads->size(); ++k)
-            if (const Entry& te = (*m.overloads)[k]; te.decl && te.decl->kind == NodeKind::FunctionDecl && !hidden(static_cast<FunctionDecl*>(te.decl)))
+          {
+            const Entry& te = (*m.overloads)[k];
+            if (!te.decl || te.decl->kind != NodeKind::FunctionDecl)
+              continue;
+            // (an entry the base's own using-declarations bring from two instances of its own: theirs, which its type is
+            // taken in to be compared with the class's own functions too)
+            int32_t ownIndex = m.instances && k < m.instances->entry.size() ? m.instances->entry[k] : -1;
+            Subst both;
+            if (ownIndex >= 0)
             {
-              merged->push_back(te);
-              // (an entry the base's own using-declarations bring from two instances of its own: theirs)
-              const Subst* own = m.instances && k < m.instances->entry.size() && m.instances->entry[k] >= 0 ? &m.instances->substs[m.instances->entry[k]] : nullptr;
-              if (own)
-              {
-                Subst both = *own;
-                for (const Subst::Pair& p : m.subst.pairs)
-                  if (!both.find(p.param))
-                    both.pairs.push_back(p);
-                found.entry.push_back(int32_t(found.substs.size()));
-                found.substs.push_back(std::move(both));
-                found.classes.push_back(m.instances->entry[k] < int32_t(m.instances->classes.size()) ? m.instances->classes[m.instances->entry[k]] : base);
-              }
-              else
-                found.entry.push_back(index);
+              both = m.instances->substs[ownIndex];
+              for (const Subst::Pair& p : m.subst.pairs)
+                if (!both.find(p.param))
+                  both.pairs.push_back(p);
             }
+            if (hidden(static_cast<FunctionDecl*>(te.decl), ownIndex >= 0 ? &both : &m.subst))
+              continue;
+            merged->push_back(te);
+            if (ownIndex >= 0)
+            {
+              found.entry.push_back(int32_t(found.substs.size()));
+              found.substs.push_back(std::move(both));
+              found.classes.push_back(ownIndex < int32_t(m.instances->classes.size()) ? m.instances->classes[ownIndex] : base);
+            }
+            else
+              found.entry.push_back(index);
+          }
         for (const Subst::Pair& p : m.subst.pairs)
           if (!baseArgs.find(p.param))
             baseArgs.pairs.push_back(p);
@@ -4831,6 +4852,12 @@ auto GlobalScope::Impl::Walker::withUsingOverloads(const Lookup& l, const Ty* t,
       continue;
     }
     Lookup target = impl.lookupQualified(static_cast<UsingNameDecl*>(e.decl)->name, l.foundIn, nullptr, 0);
+    // The instance's arguments of the base the using-declaration names (Targeter<T>'s, as the instance
+    // makes T), for its functions' types.
+    Subst targetArgs;
+    if (t && cls && target.foundIn && target.foundIn != l.foundIn && target.foundIn->kind == ScopeKind::Class)
+      if (const Ty* base = instantiationOfBase(t, cls, target.foundIn, 0))
+        targetArgs = impl.substFor(base);
     // What the base's own using-declarations bring in too (`using B::g;` where B has `using A::g;`
     // beside its g(long): A's g(char) and g(unsigned) as well, [namespace.udecl] 1; until 2026-11-08
     // only B's own, so `c.g(4u)` called g(long)).
@@ -4845,23 +4872,21 @@ auto GlobalScope::Impl::Walker::withUsingOverloads(const Lookup& l, const Ty* t,
     if (nested)
     {
       for (const Entry& te : *nested)
-        if (te.decl && te.decl->kind == NodeKind::FunctionDecl && !hidden(static_cast<FunctionDecl*>(te.decl)))
+        if (te.decl && te.decl->kind == NodeKind::FunctionDecl && !hidden(static_cast<FunctionDecl*>(te.decl), &targetArgs))
           merged->push_back(te);
     }
     else if (target.overloads)
     {
       for (const Entry& te : *target.overloads)
-        if (te.decl && te.decl->kind == NodeKind::FunctionDecl && !hidden(static_cast<FunctionDecl*>(te.decl)))
+        if (te.decl && te.decl->kind == NodeKind::FunctionDecl && !hidden(static_cast<FunctionDecl*>(te.decl), &targetArgs))
           merged->push_back(te);
     }
-    else if (target.decl && target.decl->kind == NodeKind::FunctionDecl && !hidden(static_cast<FunctionDecl*>(target.decl)))
+    else if (target.decl && target.decl->kind == NodeKind::FunctionDecl && !hidden(static_cast<FunctionDecl*>(target.decl), &targetArgs))
       merged->push_back(Entry{target.decl, nullptr});
     found.entry.resize(merged->size(), -1);
-    if (t && cls && target.foundIn && target.foundIn != l.foundIn && target.foundIn->kind == ScopeKind::Class)
-      if (const Ty* base = instantiationOfBase(t, cls, target.foundIn, 0))
-        for (const Subst::Pair& p : impl.substFor(base).pairs)
-          if (!baseArgs.find(p.param))
-            baseArgs.pairs.push_back(p);
+    for (const Subst::Pair& p : targetArgs.pairs)
+      if (!baseArgs.find(p.param))
+        baseArgs.pairs.push_back(p);
   }
   if (merged->empty())
     return nullptr; // (nothing the using-declarations name: the lookup's own answer)
@@ -5436,6 +5461,31 @@ auto GlobalScope::Impl::Walker::reportAmbiguousCall(CallExpr* c, const NamePart&
   for (size_t i = 1; i < candidates.size(); ++i)
     message += (i + 1 == candidates.size() ? " and " : ", ") + candidates[i];
   impl.reportCheckerError(file, c->token, message);
+}
+
+auto GlobalScope::Impl::Walker::reportAmbiguousOperator(uint32_t token, P op, const std::vector<const Ty*>& operands, const std::vector<FunctionDecl*>& tied, const Subst* classSubst) -> void
+{
+  if (!Impl::ambiguousCallsAreErrors || tied.size() < 2 || inGenericTemplate() || probing)
+    return;
+  for (const Ty* a : operands)
+    if (!a || !a->isKnown() || types.isDependent(a) || Impl::mentionsUnknown(a))
+      return;
+  std::vector<std::string> candidates;
+  for (FunctionDecl* f : tied)
+  {
+    const Ty* ft = impl.declaredTypeOf(f, classSubst, 0);
+    if (!ft || (types.isDependent(ft) && f->templateParams.empty()))
+      return;
+    candidates.push_back(types.toString(ft, &impl.symbols) + " (" + Impl::locationOf(f->file, f->token) + ")");
+  }
+  std::sort(candidates.begin(), candidates.end());
+  std::string message = "the operator " + std::string(op == P::LBracket ? "[]" : op < P::Count ? punctuatorSpelling(op) : "?") + " on ";
+  for (size_t i = 0; i < operands.size(); ++i)
+    message += (i ? " and " : "") + types.toString(types.unqualified(types.stripRef(operands[i])), &impl.symbols);
+  message += " is ambiguous between " + candidates[0];
+  for (size_t i = 1; i < candidates.size(); ++i)
+    message += (i + 1 == candidates.size() ? " and " : ", ") + candidates[i];
+  impl.reportCheckerError(file, token, message);
 }
 
 auto GlobalScope::Impl::Walker::alignValType() -> const Ty*
@@ -11149,11 +11199,10 @@ auto GlobalScope::Impl::Walker::callResultOfValue(const Ty* t, CallExpr* c, cons
           recordObjectOperator(c, c->callOperator, ambiguous ? nullptr : f);
         // A closure base's call operator (`using Ts::operator()...;`, the overload-set idiom): the
         // lambda's call, as on the closure itself. Two that take the arguments alike (`[](int)
-        // {...}` twice) are an ambiguous call, as in C++, never the first one's.
-        bool closureTied = false;
-        for (FunctionDecl* g : tied)
-          closureTied = closureTied || impl.closureCallOf(g);
-        if (ambiguous && closureTied)
+        // {...}` twice) are an ambiguous call, as in C++, never the first one's; and so are two of a
+        // class's own (`c(size)` of a u64 with operator()(i32) and operator()(i64): until 2026-11-30 the
+        // first one declared was called, a closure's ties alone were the error).
+        if (ambiguous)
         {
           NamePart callOperator;
           callOperator.special = 2;
@@ -11277,6 +11326,7 @@ auto GlobalScope::Impl::Walker::operatorFunction(P op, const Ty* lhs, const Ty* 
   Subst violationSubst;
   FunctionDecl* member = nullptr; // the class's own operator that takes the operands
   Subst memberSubst;
+  std::vector<FunctionDecl*> memberTied; // the class's own operators that take them equally well, member among them
   uint32_t symbol = impl.opSymbols[uint32_t(op)];
   const Ty* l = types.stripRef(lhs);
   isMember = false;
@@ -11293,7 +11343,8 @@ auto GlobalScope::Impl::Walker::operatorFunction(P op, const Ty* lhs, const Ty* 
       std::vector<const Ty*> argTypes;
       if (arity == 2)
         argTypes.push_back(rhs);
-      FunctionDecl* f = pickOverload(r.decl, r.overloads, argTypes, &r.subst, object ? object : lhs, ambiguous);
+      std::vector<FunctionDecl*> tied;
+      FunctionDecl* f = pickOverload(r.decl, r.overloads, argTypes, &r.subst, object ? object : lhs, ambiguous, nullptr, {}, &tied);
       // `a = b` of a class that declares no operator= of its own: its implicit copy or move
       // assignment, which hides every base's operator= (C++ [class.copy.assign]; a using-declaration
       // brings one in: BoolConfigItem's `using StorageConfigItem<bool>::operator=;`). Not the base's, which would leave the class's own members as they
@@ -11308,6 +11359,7 @@ auto GlobalScope::Impl::Walker::operatorFunction(P op, const Ty* lhs, const Ty* 
         {
           member = f;
           memberSubst = r.subst;
+          memberTied = std::move(tied);
         }
         else
         {
@@ -11325,6 +11377,7 @@ auto GlobalScope::Impl::Walker::operatorFunction(P op, const Ty* lhs, const Ty* 
   std::vector<const Ty*> argTypes{lhs};
   if (arity == 2)
     argTypes.push_back(rhs);
+  std::vector<FunctionDecl*> freeTied; // the free operators that take the operands equally well, the one found among them
   auto findFree = [&](bool quiet, Subst& out) -> FunctionDecl*
   {
     Subst friendArgs;
@@ -11339,8 +11392,9 @@ auto GlobalScope::Impl::Walker::operatorFunction(P op, const Ty* lhs, const Ty* 
     auto pick = [&](const Lookup& look) -> FunctionDecl*
     {
       bool ambiguous;
+      std::vector<FunctionDecl*> tied;
       EntrySubsts entrySubsts;
-      FunctionDecl* f = pickOverload(look.decl, look.overloads, argTypes, friendArgs.empty() ? nullptr : &friendArgs, nullptr, ambiguous, nullptr, {}, nullptr,
+      FunctionDecl* f = pickOverload(look.decl, look.overloads, argTypes, friendArgs.empty() ? nullptr : &friendArgs, nullptr, ambiguous, nullptr, {}, &tied,
                                      entrySubsts.build(allInstances.empty() ? nullptr : &allInstances, &friendArgs));
       if (!f)
         return nullptr;
@@ -11363,6 +11417,7 @@ auto GlobalScope::Impl::Walker::operatorFunction(P op, const Ty* lhs, const Ty* 
         }
       if ((f->flags & DF_Friend) && classArgs)
         out = *classArgs;
+      freeTied = std::move(tied);
       return f;
     };
     std::vector<Scope*> places;
@@ -11456,22 +11511,32 @@ auto GlobalScope::Impl::Walker::operatorFunction(P op, const Ty* lhs, const Ty* 
       if (better == 1)
       {
         subst = freeSubst;
+        reportAmbiguousOperator(token, op, argTypes, freeTied, freeSubst.pairs.empty() ? nullptr : &freeSubst);
         return free;
       }
       // Neither takes the operands better: ambiguous, as in C++ (`m + 1` with M::operator+(long)
       // beside operator+(const M&, unsigned); the member was taken).
       if (better == 0 && !probing)
+      {
         reportHere(token, "the operator " + std::string(op < P::Count ? punctuatorSpelling(op) : "?") + " on " +
                             types.toString(types.unqualified(types.stripRef(lhs)), &symbols) + " and " +
                             types.toString(types.unqualified(types.stripRef(rhs)), &symbols) + " is ambiguous: the class's member operator" +
                             std::string(op < P::Count ? punctuatorSpelling(op) : "?") + " and a free one take the operands equally well");
+        memberTied.clear(); // (said once)
+      }
     }
     subst = memberSubst;
     isMember = true;
+    // (the class's own operators, two or more tied: `m << size` with operator<<(i32) and operator<<(i64))
+    reportAmbiguousOperator(token, op, argTypes, memberTied, &memberSubst);
     return member;
   }
   if (FunctionDecl* free = findFree(false, subst))
+  {
+    // (free ones tied: `std::cerr << size` of a usize with operator<<(StderrStream&, i32), (.., i64) and (.., u32))
+    reportAmbiguousOperator(token, op, argTypes, freeTied, subst.pairs.empty() ? nullptr : &subst);
     return free;
+  }
   // (A requirement's probe: none, as no operator takes a const object by a non-const member; `requires(const T& t, U u)
   // { t = u; }` was met by T::operator=(U).)
   if (constViolation && !probing)
@@ -16281,11 +16346,16 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
         if (r.decl && r.decl->kind == NodeKind::FunctionDecl)
         {
           bool ambiguous;
-          std::vector<const Ty*> argTypes = argTypesOf(i->args);
-          if (leftToInstances(r.decl, r.overloads, argTypes))
+          std::vector<FunctionDecl*> tied;
+          std::vector<const Ty*> indexTypes = argTypesOf(i->args);
+          if (leftToInstances(r.decl, r.overloads, indexTypes))
             return record(e, unknown(Why::None));
-          if (FunctionDecl* f = pickOverload(r.decl, r.overloads, argTypes, &r.subst, objectOperand(i->base, b), ambiguous))
+          if (FunctionDecl* f = pickOverload(r.decl, r.overloads, indexTypes, &r.subst, objectOperand(i->base, b), ambiguous, nullptr, {}, &tied))
           {
+            // (two or more tied: `v[size]` of a u64 with operator[](i32) and operator[](i64))
+            std::vector<const Ty*> operands{b};
+            operands.insert(operands.end(), indexTypes.begin(), indexTypes.end());
+            reportAmbiguousOperator(i->token, P::LBracket, operands, tied, &r.subst);
             checkConstObjectCall(f, base, i->token); // (`o[0]` of a const or volatile o by a member without the qualifier)
             recordObjectOperator(i, i->callee, ambiguous ? nullptr : f);
             return record(e, returnTypeOfCall(f, &r.subst, i->args, nullptr));

@@ -195,12 +195,17 @@
 
   // Whether a parameter's type is the class itself: 1 `const C&`, 2 `C&`, 3 `C&&`, 4 `C`; 0 not.
   int selfParameter(Decl* p, ClassDecl* def);
+  // Whether a parameter that selfParameter takes for the class names an instance of its template other than of
+  // (`const End<i32>&` in End<T>, for End<u8>): a copy or move one of that instance only, not of of's.
+  bool namesAnotherInstance(Decl* p, const Ty* of);
   // A constructor that is never a conversion: a default one (callable with no argument), a copy or a move one.
   bool neverConversion(FunctionDecl* f);
 
   // of: the class type def defines, whose arguments decide its members' requires clauses: one they fail is none of its
   // special members (Unreal's TOptional<T> declares each assignment three times, constrained by T's traits).
-  SpecialMembers specialMembersOf(ClassDecl* def, const Ty* of = nullptr);
+  // instance: the instance of def's template whose own special members are asked for, whatever their requires
+  // clauses: none whose parameter names another instance (namesAnotherInstance).
+  SpecialMembers specialMembersOf(ClassDecl* def, const Ty* of = nullptr, const Ty* instance = nullptr);
   // The destructor of class def's type `of`: the first whose requires clause its arguments satisfy (a prospective
   // destructor is selected so, [class.dtor] 4), or null where it declares none. Until 2026-11-30 the traits took any
   // destructor written: TOptional<int32>'s `~TOptional() requires (!isTriviallyDestructible<T>)` made it not trivially
