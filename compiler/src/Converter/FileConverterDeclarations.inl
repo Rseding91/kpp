@@ -806,7 +806,14 @@
     // it into an object, and so is it written.
     bool objectOfMacroArguments(FunctionDecl* f)
     {
-      if (in.c || f->objectArgs.empty() || f->body || !f->returnType || f->name.empty() || (objectMacros.empty() && valueMacros.empty()))
+      // (and the C library's value macros, which kpp's library declares as constants, clib/CLimits.kpp and CMath.kpp:
+      // OpenTTD's `static const OverflowSafeInt64 INVALID_DATAPOINT(INT64_MAX);`, until 2026-12-02 "'INT64_MAX' is a
+      // variable, not a type")
+      static const std::set<std::string> libraryValueMacros = {
+        "INT8_MIN",  "INT8_MAX",  "UINT8_MAX", "INT16_MIN", "INT16_MAX", "UINT16_MAX", "INT32_MIN", "INT32_MAX", "UINT32_MAX",
+        "INT64_MIN", "INT64_MAX", "UINT64_MAX", "SIZE_MAX", "INT_MIN",   "INT_MAX",    "UINT_MAX",  "LLONG_MIN", "LLONG_MAX",
+        "ULLONG_MAX", "CHAR_BIT", "INFINITY",  "HUGE_VAL",  "NAN"};
+      if (in.c || f->objectArgs.empty() || f->body || !f->returnType || f->name.empty())
         return false;
       // (one value is enough: a literal is no parameter's type; the other names, BUILD_VERSION, are
       // then values too. A macro whose body is a value, which the conversion makes a constant, as well:
@@ -832,6 +839,8 @@
               !isAliasMacro(macro->first, macro->second) && !namesType(macro->second))
             value = true;
           if (valueMacros.count(name) && macroHoldsAt(name, toks[a->token].offset))
+            value = true;
+          if (libraryValueMacros.count(name) && objectMacros.find(name) == objectMacros.end() && !isTypeName(name))
             value = true;
         }
       if (!value)
