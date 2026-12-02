@@ -1,0 +1,33 @@
+// spec: a C-style cast to a type with template arguments casts the lambda that follows it (`(std::Function<i32(i32, i32)>)[](i32 w, i32 h) -> i32 { return w * h; }`), as C++'s cast-expression does: parameters, a capture, no parameters, in a template; a parenthesised member of a template's instance subscripted, then called or compared, stays a subscript (`(Table<i32>::steps)[i](4)`, `(Table<i32>::limits)[i] < 5`)
+// found 2026-12-02 converting Unreal's GeometryCore: FitOrientedBox2.h's `(TFunctionRef<RealType(RealType, RealType)>)[](RealType W, RealType H) -> RealType { return W * H; }` was read as a subscript of the parenthesised type, then a call: "expected ')' after arguments (at 'W')" (12 errors)
+i32 twice(i32 x) { return 2 * x; }
+i32 thrice(i32 x) { return 3 * x; }
+
+template<typename T>
+struct Table
+{
+  static std::Array<T, 3> limits = {T(1), T(2), T(3)};
+  static std::Array<T (*)(T), 2> steps = {&twice, &thrice};
+};
+
+i32 measure(i32 w, i32 h, const std::Function<i32(i32, i32)>& by) { return by(w, h); }
+
+template<typename T>
+T perimeter(T w, T h)
+{
+  std::Function<T(T, T)> by = (std::Function<T(T, T)>)[](T a, T b) -> T { return 2 * (a + b); };
+  return by(w, h);
+}
+
+i32 main()
+{
+  i32 area = measure(3, 4, (std::Function<i32(i32, i32)>)[](i32 w, i32 h) -> i32 { return w * h; });
+  i32 factor = 2;
+  auto scaled = (std::Function<i32(i32)>)[factor](i32 x) { return x * factor; };
+  auto constant = (std::Function<i32()>)[] { return 7; };
+  i32 i = 1;
+  bool below = (Table<i32>::limits)[i] < 5;
+  i32 stepped = (Table<i32>::steps)[i](4);
+  std::println(area, " ", perimeter(1.5, 2.0), " ", scaled(5), " ", constant(), " ", below, " ", stepped);
+  return 0;
+}

@@ -8386,10 +8386,70 @@ namespace
         return atIdent() || at(TokenKind::Number) || at(TokenKind::String) || at(TokenKind::Char) || at(P::LParen) ||
                at(P::Minus) || at(P::Plus) || at(P::Bang) || at(P::Tilde) || at(P::Star) || at(P::Amp) ||
                at(P::PlusPlus) || at(P::MinusMinus) || at(TokenKind::Keyword) || at(P::ColonColon) || at(P::LBracket);
+      // (a type with template arguments that a lambda follows is cast too: `(TFunctionRef<R(R, R)>)[](R W, R H) -> R { ... }`,
+      // Unreal's FitOrientedBox2.h; a name alone could be an array whose element is called, `(handlers)[i](x)`)
       return atIdent() || at(TokenKind::Number) || at(TokenKind::String) || at(TokenKind::Char) || at(P::Bang) ||
              at(P::Tilde) || at(Kw::this_) || at(Kw::sizeof_) || at(Kw::new_) || at(Kw::true_) || at(Kw::false_) ||
              at(Kw::nullptr_) || at(P::ColonColon) || at(Kw::static_cast_) || at(Kw::reinterpret_cast_) ||
-             at(Kw::const_cast_) || at(Kw::dynamic_cast_) || startsTypeOperand();
+             at(Kw::const_cast_) || at(Kw::dynamic_cast_) || startsTypeOperand() || (hasTemplateArguments(t) && lambdaAhead());
+    }
+
+    static bool hasTemplateArguments(const Type* t)
+    {
+      if (t->kind != NodeKind::NamedType)
+        return false;
+      const QualifiedName& name = static_cast<const NamedType*>(t)->name;
+      for (size_t i = 0; i < name.parts.size(); ++i)
+        if (name.parts[i].hasTemplateArgs)
+          return true;
+      return false;
+    }
+
+    // At `[`: a lambda's introducer, its `]` followed by the lambda's body, its template parameters, or its parameters and
+    // then its body, `->`, `mutable`, `constexpr`, `consteval`, `noexcept`, `static`, `requires` or an attribute
+    // (`[](i32 w, i32 h) -> i32 { ... }`, `[factor](i32 x) { ... }`, `[] { ... }`, `[]<typename T>(T x) { ... }`). Not a
+    // subscript, called or compared: `[i](x);`, `[i] < limit`.
+    bool lambdaAhead() const
+    {
+      if (!at(P::LBracket) || at(P::LBracket, 1))
+        return false;
+      int close = closingOf(0);
+      if (close < 0 || !at(P::RBracket, close))
+        return false;
+      if (at(P::LBrace, close + 1))
+        return true;
+      if (at(P::Less, close + 1))
+        return at(Kw::typename_, close + 2) || at(Kw::class_, close + 2) || at(Kw::auto_, close + 2);
+      if (!at(P::LParen, close + 1))
+        return false;
+      int parameters = closingOf(close + 1);
+      if (parameters < 0 || !at(P::RParen, parameters))
+        return false;
+      int next = parameters + 1;
+      return at(P::LBrace, next) || at(P::Arrow, next) || at(Kw::mutable_, next) || at(Kw::constexpr_, next) ||
+             at(Kw::consteval_, next) || at(Kw::noexcept_, next) || at(Kw::static_, next) || at(Kw::requires_, next) ||
+             (at(P::LBracket, next) && at(P::LBracket, next + 1));
+    }
+
+    // The token that closes the bracket, parenthesis or brace at `ahead` (any kind closes any: the caller checks it),
+    // -1 when a `;` or the end comes first.
+    int closingOf(int ahead) const
+    {
+      int depth = 0;
+      for (int i = ahead; pos + size_t(i) < toks.size(); ++i)
+      {
+        const Token& t = tok(i);
+        if (t.is(P::LBracket) || t.is(P::LParen) || t.is(P::LBrace))
+          ++depth;
+        else if (t.is(P::RBracket) || t.is(P::RParen) || t.is(P::RBrace))
+        {
+          if (--depth == 0)
+            return i;
+        }
+        else if (t.is(P::Semi) && depth <= 1)
+          return -1;
+      }
+      return -1;
     }
 
     // A builtin type, `decltype(...)` or `typename X::Y` after `(T)` (a functional cast or brace

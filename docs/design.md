@@ -3404,6 +3404,11 @@ name lookup" (kovarex, 2026-11-04).
   with a postfix operator: `(Counter)(count)++` incremented a Counter made of count, C++ count itself.
   The converter writes C++'s reading out, `(T)((x)->m)` (Unreal's TraceLog, from lz4), after casts one
   after another too, `(T)(U)((x)->m)` (until 2026-12-02 it wrote them as they were).
+  A parenthesised type with template arguments before a lambda casts the lambda,
+  `(std::Function<i32(i32, i32)>)[](i32 w, i32 h) -> i32 { ... }` (Unreal's GeometryCore, a TFunctionRef), as C++
+  does: there a `[` starts a lambda when its `]` is followed by the lambda's body, its template parameters, or its
+  parameters and then its body, `->` or a specifier; otherwise it is a subscript, `(Table<i32>::steps)[i](4)`,
+  `(Table<i32>::limits)[i] < 5` (2026-12-02).
 
 Specs: language/statement_type_star_name_is_declaration, statement_variable_star_name_is_error,
 base_naming_a_variable_is_error, type_naming_a_variable_is_error,
@@ -3412,6 +3417,7 @@ chained_comparison_is_error, template_arguments_by_the_token_after, most_vexing_
 namespace_scope_parentheses_declare_a_function, call_of_a_call_stays_a_call,
 parenthesised_type_before_a_postfix_expression_is_error, chained_casts_of_parenthesised_type_names,
 casts_one_after_another_before_a_postfix_expression(_is_error);
+expressions/c_cast_of_a_lambda_to_a_template_type;
 classes/struct_deriving_through_a_base_declared_later_is_error; tests/cppinput
 macro_naming_a_class_is_an_alias, cast_of_a_postfix_expression, casts_one_after_another_of_a_postfix_expression.
 
