@@ -2903,6 +2903,12 @@ As converted (thread C, 2026-11-02; the C libraries' harnesses byte-identical):
 - Not yet: declarations the converter's parse does not read (zstd_compress.c's
   ZSTD_encodeSequences family, after a parse error at `FSE_CTable const*`), which keep their
   `static`.
+- A source file's own declaration of a function that the program defines nowhere with its parameters, and that the
+  file never names again, goes (2026-12-02): C++ sees it in that translation unit only, where nothing calls it (a call
+  would not link), and in kpp every file would see it beside the program's function of its name. OpenTTD's
+  dedicated_v.cpp declares `extern bool SafeLoad(..., struct LoadFilter *lf = nullptr);`, which openttd.cpp defines
+  with a std::shared_ptr<LoadFilter>: openttd.cpp's two calls were ambiguous between the two. One the file names
+  stays, as before.
 
 ### 16. Library scopes: qualified by default, a library may be unscoped (decided 2026-11-01)
 

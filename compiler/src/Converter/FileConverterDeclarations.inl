@@ -486,6 +486,19 @@
                 counts.add("forward declarations removed");
                 break;
               }
+              // A source file's own declaration of a function that the program defines nowhere with its parameters, and
+              // that the file never names again: C++ sees it in that translation unit only, where nothing calls it (a call
+              // would not link), and in kpp every file would see it, beside the program's function of its name. (OpenTTD's
+              // dedicated_v.cpp declares `extern bool SafeLoad(..., struct LoadFilter *lf = nullptr);`, which openttd.cpp
+              // defines with a std::shared_ptr<LoadFilter>: openttd.cpp's two calls were ambiguous between the two.)
+              else if ((!def || def == f) && !isHeader() && f->templateParams.empty() && f->name.parts.size() == 1 &&
+                       f->name.last().symbol != UINT32_MAX && f->name.last().special == 0 &&
+                       !namedOutside(symbols.name(f->name.last().symbol), declStart(d), endOffset(d->endToken - 1)))
+              {
+                removeDecl(d);
+                counts.add("declarations in a source file of functions defined nowhere with their parameters, never named in the file, removed");
+                break;
+              }
             }
             if (f->body && carriedTemplateDefaults)
               if (auto cd = carriedTemplateDefaults->find(f); cd != carriedTemplateDefaults->end())
@@ -2150,6 +2163,15 @@
       return true;
     }
 
+    // Whether the file's text spells name as a word outside [begin, end): in code, a comment or a macro's body.
+    bool namedOutside(std::string_view name, uint32_t begin, uint32_t end) const
+    {
+      auto word = [](char c) { return std::isalnum((unsigned char)c) || c == '_'; };
+      for (size_t at = text.find(name); !name.empty() && at != std::string_view::npos; at = text.find(name, at + 1))
+        if ((at < begin || at >= end) && (at == 0 || !word(text[at - 1])) && (at + name.size() >= text.size() || !word(text[at + name.size()])))
+          return true;
+      return false;
+    }
     void removeDecl(Decl* d)
     {
       uint32_t start = declStart(d);
