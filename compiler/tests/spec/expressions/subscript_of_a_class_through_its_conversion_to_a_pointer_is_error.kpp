@@ -1,0 +1,37 @@
+// spec: the built-in subscript of a class through its conversion to a pointer is C++'s error where no candidate is best or none takes the object: two conversion operators to two pointer types, neither better for the object (an int* and a char*, an int* and a const int* both non-const), and a const object whose class converts to a pointer by a non-const operator alone
+// found 2026-12-02 with expressions/subscript_of_a_class_through_its_conversion_to_a_pointer (clang: "use of overloaded operator '[]' is ambiguous", "no viable overloaded operator[]")
+// error: subscript_of_a_class_through_its_conversion_to_a_pointer_is_error.kpp:36: error: the built-in subscript of Two is ambiguous: it converts to two pointer types by two conversion operators, neither better for it ([over.match.oper] 3.3, [over.ics.rank] 3.3)
+// error: subscript_of_a_class_through_its_conversion_to_a_pointer_is_error.kpp:36: error: the built-in subscript of Both is ambiguous: it converts to two pointer types by two conversion operators, neither better for it ([over.match.oper] 3.3, [over.ics.rank] 3.3)
+// error: subscript_of_a_class_through_its_conversion_to_a_pointer_is_error.kpp:36: error: the built-in subscript takes a const Mutable only by its conversion operator to int32*, which is not const ([over.match.funcs] 4)
+class Two
+{
+public:
+  implicit operator int*() { return this.values; }
+  implicit operator char*() { return this.text; }
+
+  int values[2] = {1, 2};
+  char text[2] = {'a', 'b'};
+};
+class Both
+{
+public:
+  implicit operator int*() { return this.values; }
+  implicit operator const int*() { return this.values; }
+
+  int values[2] = {1, 2};
+};
+class Mutable
+{
+public:
+  implicit operator int*() { return this.values; }
+
+  int values[2] = {1, 2};
+};
+int main()
+{
+  Two two;
+  Both both;
+  Mutable m;
+  const Mutable& c = m;
+  return two[1] + both[1] + c[1];
+}

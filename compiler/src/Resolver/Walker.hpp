@@ -1271,6 +1271,9 @@
 
     const Ty* promote(const Ty* t);
     bool reversedSubscript(const Ty* b, const Ty* base); // an operand of type b (base, as written) before a pointer's `[`
+    // Whether a built-in subscript takes an index of type t beside a pointer, as std::ptrdiff_t ([over.built] 14): an
+    // integral type or an unscoped enumeration, or a class converting to one (builtinOperand).
+    bool subscriptIndexType(const Ty* t);
     // An arithmetic operand e's type t, a bit-field's promoted by its width (Impl::bitFieldPromotion:
     // `u3 - 2` with an `unsigned u3 : 3` is an int); promote and arithmetic then do the rest.
     const Ty* operandType(Expr* e, const Ty* t);

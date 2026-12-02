@@ -2112,7 +2112,26 @@
         return false;
       Decl* last = f->params[f->params.size() - 1];
       return last->kind == NodeKind::ParamDecl && static_cast<ParamDecl*>(last)->name != UINT32_MAX &&
-             symbols.name(static_cast<ParamDecl*>(last)->name) == "format";
+             symbols.name(static_cast<ParamDecl*>(last)->name) == "format" && formatsThroughVssprintf(f);
+    }
+    // Whether a format function's definition, where the conversion has one, gives its format to vssprintf, as each of the
+    // game's does (convertFormatFunction's `vssprintf(format, args)`). Another code's function of such a name and shape is no
+    // format function of the game's but a C-variadic one as written: Unreal Navmesh's rcContext::log, `(const rcLogCategory
+    // category, const char* format, ...)` formatting through FCStringAnsi::GetVarArgs (until 2026-12-02 a Text, its body a
+    // todo: "'ap' is not declared").
+    bool formatsThroughVssprintf(FunctionDecl* f) const
+    {
+      Decl* definition = f->body ? f : global.definitionOf(f);
+      auto* d = definition && definition->kind == NodeKind::FunctionDecl ? static_cast<FunctionDecl*>(definition) : nullptr;
+      if (!d || !d->body || !d->file || !d->file->tokens)
+        return true; // (no definition here: as its name and parameters say)
+      const std::vector<Token>& tokens = *d->file->tokens;
+      auto spelled = [&](uint32_t k) { return d->file->text.substr(tokens[k].offset, tokens[k].length); };
+      for (uint32_t k = d->body->token; k + 2 < d->endToken && k + 2 < tokens.size(); ++k)
+        if (tokens[k].getKind() == TokenKind::Identifier && spelled(k) == "vssprintf" && tokens[k + 1].is(P::LParen) &&
+            tokens[k + 2].getKind() == TokenKind::Identifier && spelled(k + 2) == "format")
+          return true;
+      return false;
     }
     // A format function's declaration or definition (isFormatFunction): `const char* format, ...` is
     // `Text text`, and its body's `va_list args; va_start(args, format); X = vssprintf(format, args);

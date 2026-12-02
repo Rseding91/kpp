@@ -11018,6 +11018,18 @@ auto GlobalScope::Impl::Walker::reversedSubscript(const Ty* b, const Ty* base) -
   return impl.conversionRank(base, types.intType(64)) < Impl::NotViable; // (`oi[arr]`, through its conversion to an integer)
 }
 
+auto GlobalScope::Impl::Walker::subscriptIndexType(const Ty* t) -> bool
+{
+  t = t ? types.unqualified(types.stripRef(t)) : nullptr;
+  if (t && t->kind == TyKind::Class)
+    t = builtinOperand(t) ? types.unqualified(types.stripRef(builtinOperand(t))) : nullptr; // (`scoped[oi]`)
+  if (!t || !t->isKnown())
+    return false;
+  if (t->kind == TyKind::Enum)
+    return t->decl && t->decl->kind == NodeKind::EnumDecl && !static_cast<EnumDecl*>(t->decl)->isClass && !static_cast<EnumDecl*>(t->decl)->isExplicitType;
+  return t->kind == TyKind::Int || t->kind == TyKind::Char || t->kind == TyKind::Bool;
+}
+
 auto GlobalScope::Impl::Walker::promote(const Ty* t) -> const Ty*
 {
   t = types.unqualified(types.stripRef(t));
@@ -15882,6 +15894,20 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
         }
         return record(e, types.lref(pointer->inner));
       }
+      // `2[scoped]`: the same of a class that converts to a pointer (subscriptPointerOf; no member candidate where the
+      // left operand is no class, [over.match.oper] 3.1). Its object, then its conversion, after the index, as written.
+      if (const Ty* object = firstIndex && i->args.size() == 1 ? types.stripRef(firstIndex) : nullptr;
+          object && object->kind == TyKind::Class && reversedSubscript(b, base) && subscriptIndexType(b))
+        if (const Ty* pointer = impl.subscriptPointerOf(impl.conversionObject(argumentType(i->args[0], firstIndex, types)), nullptr))
+        {
+          later.judged = true;
+          if (ownsNodes())
+          {
+            std::swap(i->base, i->args[0]);
+            i->indexFirst = !i->indexFirst;
+          }
+          return record(e, types.lref(pointer->inner));
+        }
       if (b->kind == TyKind::Pointer || b->kind == TyKind::Array)
       {
         later.judged = true;
@@ -16019,6 +16045,27 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
         if (const Ty* index = firstIndex && i->args.size() == 1 ? types.unqualified(types.stripRef(firstIndex)) : nullptr;
             !r.decl && index && (index->kind == TyKind::Pointer || index->kind == TyKind::Array))
           reportUnmarkedOperand(b, "[]", i->token);
+        // `scoped[i]` of a class with no operator[] that takes the index: the built-in subscript of the pointer its implicit
+        // conversion operator gives ([over.match.oper] 3.3, [over.built] 14; subscriptPointerOf). Recast's rcScopedDelete and
+        // dtFixedArray, `implicit operator T*()`: until 2026-12-02 typed unknown, and codegen said "rcScopedDelete has no
+        // operator[]".
+        else if (i->args.size() == 1 && subscriptIndexType(firstIndex))
+        {
+          bool ambiguous = false;
+          if (const Ty* pointer = impl.subscriptPointerOf(impl.conversionObject(argumentType(i->base, base, types)), &ambiguous))
+            return record(e, types.lref(pointer->inner));
+          std::string shown = types.toString(types.unqualified(b), &symbols);
+          if (ambiguous && !probing)
+            reportHere(i->token, "the built-in subscript of " + shown + " is ambiguous: it converts to two pointer types by two conversion "
+                                 "operators, neither better for it ([over.match.oper] 3.3, [over.ics.rank] 3.3)");
+          else if (!reportUnmarkedOperand(b, "[]", i->token) && !probing)
+            // (`c[1]` of a const object whose class converts to a pointer by a non-const operator alone: C++'s "no viable
+            // operator[]", codegen's "has no operator[]")
+            if (const Ty* pointer = impl.subscriptPointerOf(types.lref(types.unqualified(b)), nullptr))
+              reportHere(i->token, std::string("the built-in subscript takes ") + (b->isConst ? "a const " : "an rvalue ") + shown +
+                                       " only by its conversion operator to " + types.toString(pointer, &symbols) + ", which " +
+                                       (b->isConst ? "is not const" : "takes an lvalue") + " ([over.match.funcs] 4)");
+        }
         return record(e, unknown(Why::Operator));
       }
       return record(e, unknown(Why::Operator));

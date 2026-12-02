@@ -836,7 +836,12 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
         return isClass(altTy) ? Value{addr, altTy, false} : load(addr, altTy, e);
       }
       if (isClass(base.ty))
-        return callRvalue(operatorCall(base, operatorName(P::LBracket), i->args, e, true), e);
+      {
+        std::optional<Value> pointer = subscriptPointer(base, i, e); // (`scoped[i]` of a class with no operator[])
+        if (!pointer)
+          return callRvalue(operatorCall(base, operatorName(P::LBracket), i->args, e, true), e);
+        base = *pointer;
+      }
       Value index = i->indexFirst ? written : subscriptIndex(i, e);
       if (base.ty->kind != TyKind::Pointer)
         unsupported(e, "indexing a non-pointer");
