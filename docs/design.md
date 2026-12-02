@@ -2772,12 +2772,17 @@ As converted, {fmt} (2026-11-30, for OpenTTD; kovarex chose pieces over porting 
   `{:+}` `withSign`, `{:<4}` and `{:>4}` `alignLeft` and `alignRight` with the fill; with no alignment
   a number goes right and text left, as in {fmt}.
 - An enumeration's field is its number, `u8(x)` by its underlying type, as OpenTTD's formatter
-  (core/format.hpp) writes it (164 fields). Written as they are, each counted in the conversion
-  report: a value whose type the converter does not know (248 fields: members of classes it does not
-  resolve, calls' results), where an enumeration among them prints its name; `{:x}` of a signed value
-  or one of unknown type, `hex(x)`, whose negative value prints its bits where {fmt} wrote `-ff` (28);
-  a floating `{}`, the library's shortest text, positional to 1e16, where {fmt} chose the shorter
-  form (none in OpenTTD).
+  (core/format.hpp) writes it (164 fields). A value whose type the converter does not know (members
+  of classes it does not resolve, calls' results, a class template's parameter) is `fmtText(x)` where
+  the program has that formatter of every enumeration, which the conversion writes in the formatter's
+  place: an enumeration's number, any other value as it is (OpenTTD: 268 fields, none of them an
+  enumeration in the code generated so far). Until 2026-12-02 such a value was written as it is, and an
+  enumeration among them printed its name where {fmt} wrote its number, silently (cppinput
+  fmt_field_of_unknown_type_is_an_enumerations_number: `slot Fresh` for {fmt}'s `slot 1`); without
+  that formatter {fmt} formats no enumeration, and such a value stays as it is. Written as they are,
+  each counted in the conversion report: `{:x}` of a signed value or one of unknown type, `hex(x)`,
+  whose negative value prints its bits where {fmt} wrote `-ff` (28); a floating `{}`, the library's
+  shortest text, positional to 1e16, where {fmt} chose the shorter form (none in OpenTTD).
 - The calls in a macro's expansion (OpenTTD's Debug, GrfMsg, UserError, FatalError and ShowInfo) are
   rewritten in the expansion's text, the arguments' types taken from the macro use's arguments.
 - Counts (OpenTTD 5bf68af4, Linux dedicated server, kovarex/OpenTTD's kpp/run.sh): 939 calls in
@@ -2820,8 +2825,8 @@ As converted, {fmt} (2026-11-30, for OpenTTD; kovarex chose pieces over porting 
   whose result is a number, or a type a parameter of the class gives, a number in each instance the
   program names: {fmt} wrote an enumeration's value by its formatter, as its number, where kpp's text
   writes its name). A class with no such function, or an appendTo of its own, gets none. The formatter
-  goes once it gave a class its appendTo, the enumerations' one always (their fields are their numbers,
-  above); one of another shape stays, an error ("'fmt' is not declared"). OpenTTD (kovarex/OpenTTD
+  goes once it gave a class its appendTo; the enumerations' one always becomes fmtText (their fields are
+  their numbers, above); one of another shape stays, an error ("'fmt' is not declared"). OpenTTD (kovarex/OpenTTD
   7eb88e32's run.sh with md5 and Monocypher): both formatters, and the appendTo of StrongType::Typedef,
   PoolID, BaseBitSet, OverflowSafeInt and DestinationID; errors after the fix passes 554 to 502.
   cppinput fmt_formatter_of_a_type_as_its_append_to. A field of such a class whose options are more than

@@ -126,6 +126,23 @@
           counts.add("aliases of a kpp number type by its own name removed (`typedef uint8_t u8;`)");
           continue;
         }
+        if (d == fmtEnumerationsFormatter && d->endToken > d->token && d->endToken <= toks.size())
+        {
+          // `template <typename E, typename Char> requires std::is_enum_v<E> struct fmt::formatter<E, Char> : ...`
+          // (OpenTTD's core/format.hpp), which writes an enumeration as its underlying type's value: what a field of a
+          // value whose type the fmt rewrite does not know calls (fmtPiece), an enumeration's number
+          uint32_t start = declStart(d);
+          uint32_t last = d->endToken < toks.size() && toks[d->endToken].is(P::Semi) ? d->endToken : d->endToken - 1; // (its `;`)
+          replace(start, endOffset(last) - start,
+                  "// {fmt}'s formatter of every enumeration: a field of a value whose type the conversion did not know is\n"
+                  "// fmtText(value), an enumeration's number, as the formatter wrote it, any other value as it is.\n"
+                  "template <typename T> requires (std::isEnum<T>)\n"
+                  "std::UnderlyingType<T> fmtText(T value) { return static_cast<std::UnderlyingType<T>>(value); }\n"
+                  "template <typename T> requires (!std::isEnum<T>)\n"
+                  "const T &fmtText(const T &value) { return value; }");
+          counts.add("{fmt}'s formatter of every enumeration written fmtText, which a field of a value of unknown type calls");
+          continue;
+        }
         if (fmtFormatters && fmtFormatters->count(d))
         {
           // `struct fmt::formatter<T, Char> : fmt::formatter<typename T::BaseType> { ... };` (OpenTTD's core/format.hpp):

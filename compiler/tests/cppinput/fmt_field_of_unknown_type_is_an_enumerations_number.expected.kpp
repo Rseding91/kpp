@@ -1,0 +1,40 @@
+// cppinput: a {fmt} field of a value whose type the converter does not know is fmtText(value) where the program has a
+// formatter of every enumeration (OpenTTD's core/format.hpp), which the conversion writes in that formatter's place: an
+// enumeration's number, as the formatter writes it through its underlying type's, any other value as it is. A member
+// function of a class template that returns its parameter (`slot.base()` of a Slot<Legacy>) is such a value. Until
+// 2026-12-02 the field was the value as it is, and kpp printed an enumeration's name ("slot Fresh" where {fmt} wrote
+// "slot 1").
+
+// {fmt}'s formatter of every enumeration: a field of a value whose type the conversion did not know is
+// fmtText(value), an enumeration's number, as the formatter wrote it, any other value as it is.
+template <typename T> requires (std::isEnum<T>)
+std::UnderlyingType<T> fmtText(T value) { return static_cast<std::UnderlyingType<T>>(value); }
+template <typename T> requires (!std::isEnum<T>)
+const T &fmtText(const T &value) { return value; }
+
+enum Legacy { Old, Fresh };
+enum class Kind : u8 { Rail, Road, Water };
+
+template <typename T>
+struct Slot {
+	T value{};
+
+	T base() const { return this->value; }
+};
+
+i32 main()
+{
+	Slot<Legacy> slot;
+	slot.value = Fresh;
+	Slot<Kind> kind;
+	kind.value = Kind::Water;
+	Slot<std::String> label;
+	label.value = "depot";
+	Slot<i32> count;
+	count.value = -7;
+	i32 failures = 0;
+	if (std::toString("slot ", fmtText(slot.base())) != "slot 1") ++failures;
+	if (std::toString(fmtText(label.base()), " ", fmtText(kind.base()), " ", fmtText(count.base())) != "depot 2 -7") ++failures;
+	if (std::toString(std::alignRight(fmtText(kind.base()), 3), "|", fmtText(slot.base())) != "  2|1") ++failures;
+	return failures;
+}

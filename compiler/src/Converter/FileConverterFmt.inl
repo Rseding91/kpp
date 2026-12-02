@@ -6,7 +6,9 @@
     // between its replacement fields as literals (`{{` and `}}` its braces), each field its argument as the piece that
     // writes it so (`{:08X}` hexUpper(x, 8), `{:4.1f}` alignRight(fixed(x, 1), 4), `{:->{}}` alignRight(x, width,
     // '-')). An enumeration's `{}` is its number, as OpenTTD's formatter for enumerations writes it (core/format.hpp),
-    // where the declarations give its type. A field the pieces do not write leaves the call as it is (counted):
+    // where the declarations give its type; where they do not, and the program has that formatter, the field is
+    // fmtText(x), which the conversion writes in its place: an enumeration's number, any other value as it is (until
+    // 2026-12-02 the value as it is, an enumeration's name). A field the pieces do not write leaves the call as it is (counted):
     // chrono's (`{:%Y-%m-%d}`), binary, a text's precision, `^`, a space or `L`, a width on a value of unknown type.
     struct FmtField
     {
@@ -623,7 +625,11 @@
     };
     void countFmtFields(const FmtFieldCounts& fields)
     {
-      if (fields.unknown)
+      if (fields.unknown && fmtEnumerationsFormatter)
+        counts.add("fmt fields of a value whose type the converter does not know written fmtText(x) (an enumeration's number, as the program's "
+                   "formatter for enumerations writes it)",
+                   fields.unknown);
+      else if (fields.unknown)
         counts.add("fmt {} of a value whose type the converter does not know written as it is (an enumeration's name where fmt wrote its number)",
                    fields.unknown);
       if (fields.bits)
@@ -702,12 +708,16 @@
     // argument's and \x03 the precision argument's; prefix a literal piece before it (`{:#x}`'s 0x). False where no
     // piece writes it (unsupported names it). member: the member function whose value the field is, of kind (a class
     // whose formatter writes it, fmtThroughMember), called on the argument as it is where postfix, else in parentheses.
+    // enumerationsText: the program has a formatter of every enumeration (fmtEnumerationsFormatter), and a value of
+    // unknown type is fmtText(value), its number where it is an enumeration.
     static bool fmtPiece(const FmtField& f, FmtKind kind, const std::string& underlying, const std::string& member, bool postfix,
-                         std::string& piece, std::string& prefix, std::string& unsupported)
+                         bool enumerationsText, std::string& piece, std::string& prefix, std::string& unsupported)
     {
       std::string value = "\x01";
       if (!member.empty())
         value = (postfix ? value : "(" + value + ")") + "." + member + "()";
+      else if (kind == FmtKind::Unknown && enumerationsText)
+        value = "fmtText(" + value + ")";
       std::string width = f.widthArg != SIZE_MAX ? std::string("\x02") : f.width >= 0 ? std::to_string(f.width) : std::string();
       std::string precision = f.precisionArg != SIZE_MAX ? std::string("\x03") : f.precision >= 0 ? std::to_string(f.precision) : std::string();
       if (kind == FmtKind::Enumeration)
@@ -1200,7 +1210,8 @@
           if (auto found = fmtMacroArguments.find(values[f.arg]); found != fmtMacroArguments.end())
             kind = fmtKindOrMember(found->second.first, found->second.second, underlying, fmtValueOptions(f) ? &member : nullptr);
         std::string piece, prefix;
-        if (!fmtPiece(f, kind, underlying, member, member.empty() || fmtPostfix(values[f.arg]), piece, prefix, unsupported))
+        if (!fmtPiece(f, kind, underlying, member, member.empty() || fmtPostfix(values[f.arg]), fmtEnumerationsFormatter != nullptr, piece,
+                      prefix, unsupported))
         {
           counts.add(left + unsupported + ")");
           return std::string();
@@ -1393,7 +1404,8 @@
         for (uint32_t t = ranges[f.arg].first; !member.empty() && t < ranges[f.arg].second; ++t)
           argument += std::string(spelling(t)) + " ";
         std::string piece, prefix;
-        if (!fmtPiece(f, kind, underlying, member, member.empty() || fmtPostfix(argument), piece, prefix, unsupported))
+        if (!fmtPiece(f, kind, underlying, member, member.empty() || fmtPostfix(argument), fmtEnumerationsFormatter != nullptr, piece, prefix,
+                      unsupported))
         {
           counts.add(left + unsupported + ")");
           return false;
@@ -2099,3 +2111,6 @@
     // formatters it writes so, which go.
     const std::map<const Decl*, std::string>* fmtTextMembers = nullptr;
     const std::set<const Decl*>* fmtFormatters = nullptr;
+    // The program's formatter of every enumeration (`requires std::is_enum_v<E>`, OpenTTD's core/format.hpp), which
+    // becomes fmtText (FileConverterDeclarations), or null.
+    const Decl* fmtEnumerationsFormatter = nullptr;
