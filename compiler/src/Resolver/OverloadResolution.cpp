@@ -1350,13 +1350,14 @@ auto GlobalScope::Impl::conversionRank(const Ty* arg, const Ty* param, int depth
       }
       // A typed union from a value of an alternative's type, references and const removed
       // (design.md 8.5): a user-defined conversion, as through a converting constructor. Two
-      // alternatives of that type make it ambiguous, which the code generator reports.
+      // alternatives of that type make it ambiguous, which the code generator reports. A function's value is its
+      // pointer (typedUnionValueType).
       if (p->decl && p->decl->kind == NodeKind::ClassDecl && static_cast<ClassDecl*>(p->decl)->isTypedUnion)
       {
         auto* u = static_cast<ClassDecl*>(p->decl);
         Subst s = substFor(p);
         for (Decl* alt : u->alternatives)
-          if (types.unqualified(declaredTypeOf(alt, s.pairs.empty() ? nullptr : &s, 0)) == types.unqualified(a))
+          if (types.unqualified(declaredTypeOf(alt, s.pairs.empty() ? nullptr : &s, 0)) == types.typedUnionValueType(a))
             return 4;
         // Otherwise as any class: a converting constructor of the union's own, or a conversion operator of a's
         // (the game's CustomTestInputHandler's `implicit operator InputAction()`; until 2026-11-16 nothing else made one).

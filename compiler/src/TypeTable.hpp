@@ -138,6 +138,10 @@ public:
 
   // Reference and top-level qualifier removal, as for `auto` deduction.
   const Ty* decay(const Ty* t);
+  // The type a typed union's value picks its alternative by (design.md 8.5): its own, references and const
+  // removed, and a function's pointer (no alternative is a function, and a function as a value is its
+  // address, as `auto` takes it and std::variant's converting constructor does).
+  const Ty* typedUnionValueType(const Ty* t);
   // Reference removal only.
   const Ty* stripRef(const Ty* t) const { return t && t->isReference() ? t->inner : t; }
 

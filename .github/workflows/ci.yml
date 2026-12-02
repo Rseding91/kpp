@@ -881,6 +881,25 @@ jobs:
           grep -q "crashed in build 1: signal 11" "$log"
           grep -q "kppServerCrashForTest" "$log"
 
+      # An interrupted build on Linux: a build cut short once a module's new object is written, before its hash file
+      # (KPP_TEST_STOP_AFTER_OBJECT=1 ends it there, as Ctrl+C or a crash would), leaves no object under another
+      # text's hash: the program, an edit's build cut short, the edit undone and built again prints what its source
+      # says (until 2026-12-02 it printed the undone edit's "two").
+      - name: an interrupted build
+        run: |
+          mkdir -p /tmp/interrupted && cd /tmp/interrupted
+          kpp="$GITHUB_WORKSPACE/compiler/build/kpp"
+          write() { printf 'i32 main()\n{\n  std::println("%s");\n  return 0;\n}\n' "$1" > main.kpp; }
+          write one
+          "$kpp" --quiet --modules 2 --exe app main.kpp
+          [ "$(./app)" = "one" ]
+          write two
+          if KPP_TEST_STOP_AFTER_OBJECT=1 "$kpp" --quiet --modules 2 --exe app main.kpp; then echo "the cut build exited 0"; exit 1; fi
+          write one
+          "$kpp" --quiet --modules 2 --exe app main.kpp
+          echo "built again after the cut build: $(./app)"
+          [ "$(./app)" = "one" ]
+
       # The language server on Linux (tests/lsp_smoke.py): an error published at its place, none once
       # the file is fixed, shutdown and exit.
       - name: the language server

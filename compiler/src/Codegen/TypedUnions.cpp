@@ -199,7 +199,7 @@ auto codegen::Emitter::destroyBoxed(ClassDecl* c, const Ty* t, const std::string
 
 auto codegen::Emitter::alternativeForValue(ClassDecl* c, const Ty* t, const Ty* valueTy, Node* at) -> size_t
 {
-  const Ty* v = types.unqualified(types.stripRef(valueTy));
+  const Ty* v = types.typedUnionValueType(valueTy); // (references and const removed, a function's pointer: design.md 8.5)
   std::vector<size_t> found;
   for (size_t i = 0; i < c->alternatives.size(); ++i)
     if (types.unqualified(alternativeType(c, t, i, at)) == v)

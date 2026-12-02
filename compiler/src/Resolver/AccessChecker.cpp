@@ -181,8 +181,11 @@ auto GlobalScope::Impl::accessOf(Decl* used, FunctionDecl* fn, const std::vector
       if (isBaseScope(owner->ownScope, s))
         return a;
       // A base reached through a class template's instance, which the scopes do not link
-      // (`class ConditionDragPane : public DragPaneWidget<...>` naming Widget's members): as types.
-      if (s->owner && s->owner->kind == NodeKind::ClassDecl && s->owner->templateParams.empty() && owner->templateParams.empty() &&
+      // (`class ConditionDragPane : public DragPaneWidget<...>` naming Widget's members): as types. The member's class a
+      // template too (any instance of it), as one a template's parameter names: `class CYapfT : public Ttypes::PfBase`,
+      // PfBase CYapfBaseT<...>, whose protected members CYapfShip, derived from CYapfT<...>, names (OpenTTD's yapf_ship;
+      // until 2026-12-02 only a class that is no template was looked for so).
+      if (s->owner && s->owner->kind == NodeKind::ClassDecl && s->owner->templateParams.empty() &&
           isBaseClass(types.classType(owner, {}), types.classType(s->owner, {})))
         return a;
     }

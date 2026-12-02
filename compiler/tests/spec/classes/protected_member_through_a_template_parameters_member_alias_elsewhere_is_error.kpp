@@ -1,0 +1,51 @@
+// spec: a class whose base a template's parameter names (`class Middle : public Ttypes::PfBase`) derives from what that alias names and no more: NotDerived, deriving from Middle<Unrelated> (Unrelated::PfBase a Holder), names Base's protected member through a Derived (Middle<Plain>, Plain::PfBase Base<Plain>) only as an error, as clang's and g++'s
+// error: protected_member_through_a_template_parameters_member_alias_elsewhere_is_error.kpp:41: error: Base::nodes is protected, named in NotDerived::poke
+template<typename Types>
+class Base
+{
+public:
+  i32 get() const { return this.nodes; }
+
+protected:
+  i32 nodes = 0;
+};
+
+struct Plain
+{
+  using PfBase = Base<Plain>;
+};
+
+class Holder
+{
+public:
+  i32 held = 0;
+};
+
+struct Unrelated
+{
+  using PfBase = Holder;
+};
+
+template<typename Ttypes>
+class Middle : public Ttypes::PfBase
+{
+};
+
+struct Derived : Middle<Plain>
+{
+  Derived(i32 n) { this.nodes = n; }
+};
+
+struct NotDerived : Middle<Unrelated>
+{
+  void poke(Derived& d) { d.nodes = 1; }
+};
+
+i32 main()
+{
+  Derived d(5);
+  NotDerived n;
+  n.poke(d);
+  std::println(d.get());
+  return 0;
+}

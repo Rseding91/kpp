@@ -1,0 +1,35 @@
+// spec: a Span views a String's or a StringView's characters, as std::span's constructor of a contiguous range takes a std::string's or a std::string_view's: a String's as char or const char, a const String's and a StringView's as const char, deduced so (`Span(text)` of a String a Span<char>, of a StringView a Span<const char>), and a fixed extent's explicitly (`hello 5 / Hello / llo 3 / abc 3 / HEllo 2`); until 2026-12-02 "a std::StringView does not convert to std::Span<const char, -1>"
+// openttd: core/string_builder.hpp's `void Put(std::string_view str) { this->PutBuffer(str); }` with `virtual void PutBuffer(std::span<const char> str)`, and saveload.h's `std::span span{collection};` of a std::string
+private void print(std::Span<const char> chars)
+{
+  std::String out;
+  for (char c : chars)
+    out << c;
+  std::println(out, " ", chars.size());
+}
+
+private void capitalize(std::Span<char> chars)
+{
+  if (!chars.empty())
+    chars[0] = char(chars[0] - 'a' + 'A');
+}
+
+i32 main()
+{
+  std::String text = "hello";
+  print(text);
+  capitalize(text);
+  std::println(text);
+  std::StringView view = text;
+  print(view.substr(2));
+  const std::String constant = "abc";
+  print(constant);
+  std::Span fromString(text);
+  fromString[1] = 'E';
+  std::Span fromView(view);
+  static_assert(std::isSame<decltype(fromString), std::Span<char>>);
+  static_assert(std::isSame<decltype(fromView), std::Span<const char>>);
+  std::Span<const char, 2> two(std::StringView("ok"));
+  std::println(text, " ", two.size());
+  return 0;
+}
