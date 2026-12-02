@@ -471,21 +471,13 @@ builds win less unless machine code is cached per function.
     member before it, has C's meaning: `sizeof` ends where the array starts (rounded up to the
     alignment), offsetof gives its start, and the elements are past the struct, indexed through a
     pointer or a reference. Errors (C's and clang's): one before another data member, alone, in a
-    base, or held by value in another class; `sizeof` of the member, a range-for over it and a value
-    for it in an aggregate's braces (it has no length). The struct's default constructor makes none
-    of its elements, of a class type too (`std::Atomic<Bucket*> buckets[];`), as clang has it in
-    C++: they are made by whoever puts them there (2026-11-29; until then "has no default
-    constructor", Unreal's ParkingLot.cpp). In a union, an array without a length, `T data[0]` (the
-    zero-length array clang, g++ and MSVC take in a union) or `T data[]` (clang's), stands beside the
-    union's other members: it adds no size of its own, its alignment counts, and its elements are the
-    union's storage from its start and what follows the union (Unreal's FNameEntry reads and writes
-    its names through `uint8 NameData[0]`); sizeof of a `[0]` one is 0 and a range-for over it takes
-    no element, as C++'s zero-length array. Alone in a union it is an error (C++ makes that union one
-    of no size, where every kpp object has one), and so is a member length that is no constant the
-    compiler could evaluate, never taken for 0 (2026-12-01; until then every such array in a union
-    was an error). Specs language/flexible_array_member, flexible_array_member_placement_is_error,
-    flexible_array_member_without_length_is_error,
-    flexible_array_member_of_a_class_type_default_constructed and zero_length_array_in_a_union.
+    union, in a base, or held by value in another class; `sizeof` of the member, a range-for over it
+    and a value for it in an aggregate's braces (it has no length). The struct's default constructor
+    makes none of its elements, of a class type too (`std::Atomic<Bucket*> buckets[];`), as clang has
+    it in C++: they are made by whoever puts them there (2026-11-29; until then "has no default
+    constructor", Unreal's ParkingLot.cpp). Specs language/flexible_array_member,
+    flexible_array_member_placement_is_error, flexible_array_member_without_length_is_error and
+    flexible_array_member_of_a_class_type_default_constructed.
   - **alloca.** `alloca` (imported with malloc.h) and `_alloca` allocate stack memory, aligned to 16,
     that lasts until the calling function returns, in a loop or an ended block too. A compile-time
     evaluation that reaches either is no constant. Spec language/alloca.
@@ -7502,6 +7494,14 @@ and before a body's `{` it keeps that brace on its own line under `braces = end-
   symbols tagged with the file, as a private template's instances are), or the difference kept and the
   converter leaving such operators global. Pending
   kpp/private_operator_of_a_global_class_in_an_instance_made_in_its_file.
+
+- **A zero-length array in a union** (Unreal thread, asked 2026-12-01; flexible array members above): Unreal's
+  FNameEntry reads and writes its names through `uint8 NameData[0]` in a union, which clang, g++ and MSVC take
+  (a `[0]` member adds no size and its elements are the union's storage), and kpp lays out in an imported C
+  header but refuses in kpp source, "an array without a length in a union" (87 of Core's code generation errors
+  in the cloud). Options: kpp takes it in a union as clang lays it out (commit 5e138f43, reverted on 2026-12-02
+  so that the rest of pull request #107 could land without the answer), the Unreal fork edits FNameEntry instead,
+  or the error stays.
 
 ## Roadmap
 
