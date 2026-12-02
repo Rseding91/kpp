@@ -1,0 +1,62 @@
+// spec: a call given as a constant template argument (`Holder<std::size(values)>`, which the parser also reads as a function type) is a constant when its reference parameter refers to a function's local array it reads nothing of, as `std::size(values)` is in a static assertion: for a class template, one with specializations (std::Array), a function template, a member template, a constant function of the program's, and in a function template's instance (`T items[5];`, its static assertion too); a class's value built from a local constant (`xOf<Point(x)>`) and a function type (`Arity<Point(Getter)>`) stay as they were; clang and g++ print the same (`3 4 2 6 102 5 7 1`); until 2026-12-02 "Holder<<unknown>>: the argument for N is a constant the compiler could not evaluate"
+// openttd: tgp.cpp's `std::array<Height, std::size(curve_maps)> ht{};` of a local `const std::span<const ControlPoint> curve_maps[]`: "std::Array<int16, <unknown>>: the argument for N, which picks among Array's specializations, is a constant the compiler could not evaluate"
+template<usize N>
+struct Holder
+{
+  usize count() const { return N; }
+};
+
+template<usize N>
+usize twice() { return 2 * N; }
+
+struct Getter
+{
+  template<usize N>
+  usize get() const { return N + 100; }
+};
+
+struct Point
+{
+  i32 x = 0;
+  i32 y = 0;
+};
+
+template<Point P>
+i32 xOf() { return P.x; }
+
+template<typename F>
+struct Arity
+{
+  static constexpr usize count = 0;
+};
+
+template<typename R, typename A>
+struct Arity<R(A)>
+{
+  static constexpr usize count = 1;
+};
+
+private constexpr usize countOf(const i32 (&items)[3]) { return std::size(items) + 1; }
+
+template<typename T>
+usize copied()
+{
+  T items[5] = {};
+  static_assert(std::size(items) == 5);
+  std::Array<T, std::size(items)> copy{};
+  return copy.size();
+}
+
+i32 main()
+{
+  i32 values[] = { 1, 2, 3 };
+  const std::Span<const i32> spans[] = { std::Span<const i32>(values), std::Span<const i32>(values) };
+  constexpr i32 x = 7;
+  Holder<std::size(values)> holder;
+  Holder<countOf(values)> counted;
+  std::Array<i16, std::size(spans)> heights{};
+  Getter getter;
+  std::println(holder.count(), " ", counted.count(), " ", heights.size(), " ", twice<std::size(values)>(), " ",
+               getter.get<std::size(spans)>(), " ", copied<f64>(), " ", xOf<Point(x)>(), " ", Arity<Point(Getter)>::count);
+  return 0;
+}

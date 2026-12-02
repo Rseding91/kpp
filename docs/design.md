@@ -220,6 +220,14 @@ builds win less unless machine code is cached per function.
   partial specializations that both match and neither more specialized than the other are
   ambiguous, a compile error where the type is named (templates/ambiguous_partial_specializations_are_error;
   the first declared was taken).
+- A template argument that reads both as a function type and as a call (`Holder<std::size(values)>`;
+  the parser keeps both, as it cannot tell a function from a type) is the call where a name of the
+  type reading is no type (a function, a variable, an enumerator, a constant parameter), as in C++
+  ([temp.arg] 2 prefers the type only where both readings are valid): the walk checks it as the
+  expression it is, its names resolved and typed (2026-12-02). Until then no walk took it, and
+  `std::size` of a function's local array, which its reference parameter refers to and reads
+  nothing of, made no constant (OpenTTD's `std::array<Height, std::size(curve_maps)>`). Spec
+  templates/template_argument_call_given_a_local_array_is_a_constant.
 - An argument the compiler cannot evaluate (2026-11-30): a class template with specializations named
   with a value argument that is no constant the compiler could evaluate (a C function's result;
   Unreal's `__is_pod` until kpp had std::isPod) names none of its classes, since which one the argument

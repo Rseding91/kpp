@@ -449,7 +449,7 @@ class HoursMinutesSeconds
 public:
   static constexpr i32 fractional_width = hmsFractionalWidth(D::period::den);
   using precision = Duration<typename Conditional<isFloatingPoint<typename D::rep>, typename D::rep, i64>::Type,
-                             Ratio<1, hmsPowerOfTen(fractional_width)>>;
+                             Ratio<1, hmsPowerOfTen(This::fractional_width)>>;
 
   constexpr HoursMinutesSeconds() : HoursMinutesSeconds(D()) {}
 
