@@ -3098,9 +3098,11 @@ namespace
       {
         skipAttributes();
         if (at(Kw::const_) && (at(Kw::static_, 1) || at(Kw::inline_, 1) || at(Kw::constexpr_, 1) || at(Kw::extern_, 1) ||
-                              at(Kw::thread_local_, 1) || at(Kw::mutable_, 1)))
+                              at(Kw::thread_local_, 1) || at(Kw::mutable_, 1) || at(Kw::virtual_, 1)))
         {
-          advance(); // `const static int x`: the const belongs to the type, read after the specifiers
+          // `const static int x`: the const belongs to the type, read after the specifiers (`const virtual bool f() const`
+          // too: until 2026-12-02 "expected declaration", spec classes/const_before_virtual_is_the_return_type)
+          advance();
           pendingConst = true;
         }
         else if (accept(Kw::static_)) flags |= DF_Static;
