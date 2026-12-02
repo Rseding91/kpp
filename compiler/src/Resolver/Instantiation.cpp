@@ -4182,10 +4182,35 @@ auto GlobalScope::Impl::deduce(const Ty* pattern, const Ty* arg, Subst& out, int
       }
       return;
     }
-    if (p->kind != TyKind::Class || p->decl != arg->decl)
+    if (p->kind != TyKind::Class || p->decl != arg->decl || p->args.size() != 1 || arg->args.size() != 1)
       return;
-    if (p->args.size() == 1 && arg->args.size() == 1)
-      deduce(p->args[0], types.decay(arg->args[0]), out, depth + 1);
+    // P from each element as from a by-value parameter's argument, all of them alike: a list whose elements deduce two
+    // types deduces nothing ([temp.deduct.call] 1: `Pair e{5, i64(6)}` takes no `template<class O> Pair(InitializerList<O>)`,
+    // which until 2026-12-02 took O from the first element alone), and an element that is a list itself deduces nothing.
+    const Ty* elements = arg->inner && arg->inner->kind == TyKind::Pack ? arg->inner : nullptr;
+    if (!elements || elements->args.empty())
+    {
+      deduce(p->args[0], types.decay(arg->args[0]), out, depth + 1); // (elements not known one by one: the first's type)
+      return;
+    }
+    Subst all;
+    for (const Ty* e : elements->args)
+    {
+      if (!e || types.stripRef(e)->isBraceList())
+        continue;
+      Subst each;
+      deduce(p->args[0], types.decay(e), each, depth + 1);
+      if (each.failed)
+        return;
+      for (const Subst::Pair& q : each.pairs)
+        if (const Ty* had = all.find(q.param); had && had != q.type)
+          return;
+        else if (!had)
+          all.pairs.push_back(q);
+    }
+    for (const Subst::Pair& q : all.pairs)
+      if (!out.find(q.param))
+        out.pairs.push_back(q);
     return;
   }
   if (pattern->kind == TyKind::Param && !pattern->args.empty())

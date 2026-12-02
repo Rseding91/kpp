@@ -418,6 +418,156 @@ auto GlobalScope::Impl::chooseConstructor(const Ty* classType, const std::vector
   return chosen;
 }
 
+auto GlobalScope::Impl::isListConstructor(FunctionDecl* f, const Subst& s) -> bool
+{
+  if (f->params.empty() || static_cast<ParamDecl*>(f->params[0])->isPack)
+    return false;
+  size_t packs = 0;
+  for (size_t i = 1; i < f->params.size(); ++i)
+  {
+    auto* pd = static_cast<ParamDecl*>(f->params[i]);
+    if (pd->isPack)
+    {
+      if (!expandsEnclosingPack(pd))
+        return false;
+      ++packs;
+    }
+    else if (!pd->defaultValue)
+      return false;
+  }
+  const Ty* ft = declaredTypeOf(f, s.empty() ? nullptr : &s, 0);
+  if (!ft || ft->kind != TyKind::Function || ft->args.empty() || !ft->args[0] || !isInitializerList(types.unqualified(types.stripRef(ft->args[0]))))
+    return false;
+  // (the instance's own type expands each pack of its class's with that pack's elements: none, when every one is empty)
+  return packs == 0 || ft->args.size() + packs == f->params.size();
+}
+
+// [over.match.list] 1.1, the one rule for codegen, the interpreter and the checker (GlobalScope::chooseListConstructor). Until
+// 2026-12-02 each took the first constructor whose first parameter was an InitializerList and whose others were defaulted,
+// no template, when the elements converted to its element type: `Array<i32> a{5}` of a class template with a pack after its
+// list (uLang's TArrayG) took Array(i32 count) silently, a constructor template's `InitializerList<O>` was never taken (`Pair
+// d{5, 6}` took Pair(i32, i32), 11 where C++ has 1002), nor one inherited by `using Base::Base;`, and two were never ranked
+// (`Ranked f{5}` took InitializerList<i64> over the template's identity; spec classes/initializer_list_constructor_chosen_as_cpp_chooses).
+auto GlobalScope::Impl::chooseListConstructor(const Ty* classType, const Ty* list, const Ty** inheritedFrom, bool* ambiguousOut,
+                                              const Ty** elementOut) -> FunctionDecl*
+{
+  if (inheritedFrom)
+    *inheritedFrom = nullptr;
+  if (ambiguousOut)
+    *ambiguousOut = false;
+  if (elementOut)
+    *elementOut = nullptr;
+  const Ty* p = classType ? types.unqualified(types.stripRef(classType)) : nullptr;
+  ClassDecl* def = p && p->kind == TyKind::Class && !p->isBraceList() && !isInitializerList(p) ? classDefinition(p) : nullptr;
+  if (!def || types.isDependent(p) || def->isTypedUnion || !list || !list->isBraceList() || TypeTable::designatorsOf(list))
+    return nullptr; // (a list naming members is an aggregate's, [over.ics.list] 2)
+  auto parameterTypes = [&](FunctionDecl* f, const Subst& s)
+  {
+    std::vector<const Ty*> out;
+    for (Decl* param : f->params)
+      out.push_back(declaredTypeOf(param, s.empty() ? nullptr : &s, 0));
+    return out;
+  };
+  Subst all = substFor(p); // the class's arguments, then each base's whose constructors it inherits
+  std::vector<const Ty*> inherited;
+  inheritedConstructorSources(def, p, inherited, 0);
+  std::vector<FunctionDecl*> candidates;
+  std::vector<const Ty*> declaringBase;
+  std::vector<std::vector<const Ty*>> ownParameters; // (an own constructor hides an inherited one with its parameters)
+  for (Decl* m : membersRead(def))
+    if (m->kind == NodeKind::FunctionDecl && (m->flags & DF_Constructor))
+    {
+      auto* f = static_cast<FunctionDecl*>(m);
+      if (!inherited.empty() && f->templateParams.empty())
+        ownParameters.push_back(parameterTypes(f, all));
+      if (isListConstructor(f, all))
+      {
+        candidates.push_back(f);
+        declaringBase.push_back(nullptr);
+      }
+    }
+  // `{}` takes no inherited one: the class has a default constructor of its own beside them (implicit, [class.default.ctor]
+  // 1: a using-declaration inherits none, [namespace.udecl] 16), so the list value-initializes it ([dcl.init.list] 3.5), as
+  // `mapped_type {}` of the game's FlatMap does its TransitionalRequestSources, which inherits std::Vector's.
+  bool emptyList = list->inner && list->inner->kind == TyKind::Pack && list->inner->args.empty();
+  for (const Ty* bt : emptyList ? std::vector<const Ty*>{} : inherited)
+  {
+    ClassDecl* bd = classDefinition(bt);
+    if (!bd)
+      continue;
+    Subst bs = substFor(bt);
+    for (Decl* m : membersRead(bd))
+    {
+      if (m->kind != NodeKind::FunctionDecl || !(m->flags & DF_Constructor))
+        continue;
+      auto* f = static_cast<FunctionDecl*>(m);
+      if (!isListConstructor(f, bs))
+        continue;
+      if (f->templateParams.empty())
+        if (std::vector<const Ty*> params = parameterTypes(f, bs); std::find(ownParameters.begin(), ownParameters.end(), params) != ownParameters.end())
+          continue;
+      candidates.push_back(f);
+      declaringBase.push_back(bt);
+    }
+    for (const Subst::Pair& pair : bs.pairs)
+      all.pairs.push_back(pair);
+  }
+  // A candidate's E, a template's as the elements deduce it (`template<class O> Pair(InitializerList<O>)` given `{5, 6}`:
+  // i32); null where not known.
+  auto elementOf = [&](FunctionDecl* f, const Ty* declaring) -> const Ty*
+  {
+    Subst own = declaring ? substFor(declaring) : substFor(p);
+    if (!f->templateParams.empty())
+    {
+      if (const Ty* ft = declaredTypeOf(f, own.empty() ? nullptr : &own, 0); ft && ft->kind == TyKind::Function)
+        deduceCall(f, ft, {list}, own);
+      fillDefaultTemplateArgs(f, own);
+    }
+    const Ty* first = declaredTypeOf(f->params[0], own.empty() ? nullptr : &own, 0);
+    first = first ? types.unqualified(types.stripRef(first)) : nullptr;
+    if (!first || !isInitializerList(first) || first->args.empty() || !first->args[0] || !first->args[0]->isKnown() || types.isDependent(first->args[0]))
+      return nullptr;
+    return first->args[0];
+  };
+  // Each element as it converts to a candidate's E on its own, judged from the top: as the one argument the list is to
+  // overload resolution, a list nested in an element runs out of conversionRank's depth and reads as viable, and
+  // `Vector<Pair<i32, bool>> v{{{1, false}, {2, true}}}` would take one Pair from the two lists (spec
+  // classes/nested_brace_list_is_the_initializer_list: the element list is the InitializerList, in the second phase).
+  const Ty* each = list->inner && list->inner->kind == TyKind::Pack ? list->inner : nullptr;
+  if (each)
+    for (size_t i = 0; i < candidates.size();)
+    {
+      const Ty* element = elementOf(candidates[i], declaringBase[i]);
+      bool converts = true;
+      for (const Ty* e : element ? each->args : Span<const Ty*>{})
+        converts = converts && (!e || conversionRank(e, element) < NotViable);
+      if (converts)
+        ++i;
+      else
+      {
+        candidates.erase(candidates.begin() + ptrdiff_t(i));
+        declaringBase.erase(declaringBase.begin() + ptrdiff_t(i));
+      }
+    }
+  if (candidates.empty())
+    return nullptr;
+  bool ambiguous = false;
+  FunctionDecl* chosen = chooseAmong(candidates, {list}, all.empty() ? nullptr : &all, nullptr, ambiguous);
+  if (ambiguousOut)
+    *ambiguousOut = ambiguous;
+  if (!chosen || ambiguous)
+    return nullptr;
+  const Ty* declaring = nullptr;
+  for (size_t i = 0; i < candidates.size(); ++i)
+    if (candidates[i] == chosen)
+      declaring = declaringBase[i];
+  if (inheritedFrom)
+    *inheritedFrom = declaring;
+  if (elementOut)
+    *elementOut = elementOf(chosen, declaring);
+  return chosen;
+}
+
 auto GlobalScope::Impl::hasConversionOperator(const Ty* k, int level) -> bool
 {
   ClassDecl* kd = k && k->kind == TyKind::Class ? classDefinition(k) : nullptr;

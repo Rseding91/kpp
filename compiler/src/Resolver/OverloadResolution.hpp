@@ -76,6 +76,15 @@
   // The one rule for which constructor a construction runs (design.md 24; GlobalScope::chooseConstructor).
   FunctionDecl* chooseConstructor(const Ty* classType, const std::vector<const Ty*>& argTypes, const std::vector<bool>* nullConstants,
                                   const Ty** inheritedFrom, bool implicitOnly = false, bool* ambiguous = nullptr);
+  // [over.match.list] 1.1: the InitializerList constructor a list-initialization runs (GlobalScope::chooseListConstructor).
+  FunctionDecl* chooseListConstructor(const Ty* classType, const Ty* list, const Ty** inheritedFrom = nullptr, bool* ambiguous = nullptr,
+                                      const Ty** element = nullptr);
+  // [dcl.init.list] 2: whether constructor f, of a class whose arguments s gives, is an InitializerList constructor: its first
+  // parameter an InitializerList<E> or a reference to one, and each other one defaulted or a pack of its class template's
+  // that this instance leaves empty (the instance C++ makes declares no parameter for it: uLang's `TArrayG(std::
+  // initializer_list<InElementType>, RawAllocatorArgsType&&...)` of a TArray); a pack of a constructor template's own is
+  // none, as clang and g++ have it.
+  bool isListConstructor(FunctionDecl* f, const Subst& s);
   // A class with a conversion operator, its own or a base's (any: it may make the class a construction takes).
   bool hasConversionOperator(const Ty* k, int level = 0);
   // Whether a value of type `from` copy-initialises class `to` by an ambiguous conversion ([over.match.copy] 1.1,

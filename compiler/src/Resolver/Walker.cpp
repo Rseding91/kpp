@@ -7296,25 +7296,26 @@ auto GlobalScope::Impl::Walker::checkListConstruction(const Ty* c, Span<Expr*> e
     if (const Ty* u = types.unqualified(types.stripRef(argTypes[0]));
         u == c || (u->kind == TyKind::Class && !u->isBraceList() && (impl.isBaseClass(c, u) || impl.hasConversionOperator(u))))
       return;
-  Subst s = impl.substFor(c);
-  // (an InitializerList constructor the elements convert to, `std::Vector<i32> v{5};`, as checkExplicitListCopy finds it)
-  for (Decl* m : membersRead(def))
+  // (the InitializerList constructor the list chooses, `std::Vector<i32> v{5};`, as code generation and the interpreter
+  // choose it: each element copy-initialises an element of the list)
+  const Ty* list = nullptr;
+  const Ty* element = nullptr;
+  const Ty* inheritedFrom = nullptr;
+  bool ambiguousList = false;
+  if (FunctionDecl* f = listConstructorFor(c, elements, token, &list, &element, &inheritedFrom, &ambiguousList))
   {
-    auto* f = m->kind == NodeKind::FunctionDecl && (m->flags & DF_Constructor) ? static_cast<FunctionDecl*>(m) : nullptr;
-    const Ty* first = f && !f->params.empty() ? impl.declaredTypeOf(f->params[0], s.empty() ? nullptr : &s, 0) : nullptr;
-    const Ty* list = first ? types.unqualified(types.stripRef(first)) : nullptr;
-    if (!list || !impl.isInitializerList(list) || list->args.empty() || !impl.takesArgumentCount(f, 1))
-      continue;
-    bool converts = true;
-    for (const Ty* a : argTypes)
-      converts = converts && impl.conversionRank(a, list->args[0], 0) < NotViable;
-    if (!converts)
-      continue;
-    for (size_t i = 0; i < elements.size(); ++i)
-      if (elements[i]->kind != NodeKind::BraceInitExpr)
-        checkCopyAmbiguity(argTypes[i], list->args[0], elements[i]->token, elements[i]); // each element is copy-initialised
-    if (f->templateParams.empty())
-      demandConstructor(c, f, {});
+    if (element)
+      for (size_t i = 0; i < elements.size(); ++i)
+        if (elements[i]->kind != NodeKind::BraceInitExpr)
+          checkCopyAmbiguity(argTypes[i], element, elements[i]->token, elements[i]);
+    if (!inheritedFrom)
+      demandConstructor(c, f, {list});
+    return;
+  }
+  if (ambiguousList)
+  {
+    reportCheck(token, "the list (" + listedArguments(elements, argTypes) + ") initializing " + types.toString(c, &symbols) +
+                         " is taken as well by more than one of its InitializerList constructors (ambiguous)");
     return;
   }
   bool ambiguous = false;
@@ -7327,6 +7328,29 @@ auto GlobalScope::Impl::Walker::checkListConstruction(const Ty* c, Span<Expr*> e
   }
   demandConstructor(c, chosen, argTypes);
   checkArgumentCopies(c, def, chosen, elements, argTypes, depth); // each element is its parameter's: `Holder h{5};`, `Wrapper w{{5}};`
+}
+
+auto GlobalScope::Impl::Walker::listConstructorFor(const Ty* c, Span<Expr*> elements, uint32_t token, const Ty** list, const Ty** element,
+                                                   const Ty** inheritedFrom, bool* ambiguous) -> FunctionDecl*
+{
+  BraceInitExpr written{};
+  written.kind = NodeKind::BraceInitExpr;
+  written.token = token;
+  written.args = elements;
+  const Ty* typed = braceListType(&written, impl.initializerListDecl(), types);
+  if (list)
+    *list = typed;
+  if (!typed)
+  {
+    if (element)
+      *element = nullptr;
+    if (inheritedFrom)
+      *inheritedFrom = nullptr;
+    if (ambiguous)
+      *ambiguous = false;
+    return nullptr;
+  }
+  return impl.chooseListConstructor(c, typed, inheritedFrom, ambiguous, element);
 }
 
 // The arguments the constructor chosen for class c takes (one of its own and no template: an inherited one's parameters
@@ -7621,26 +7645,27 @@ auto GlobalScope::Impl::Walker::checkUnmarkedListElements(BraceInitExpr* b, cons
       return;
     argTypes.push_back(argumentType(a, a->ty, types));
   }
-  // The InitializerList constructor C++ tries first ([over.match.list] 1.1): its element type, and whether every value
-  // converts to it.
+  // The InitializerList constructors C++ tries first ([over.match.list] 1.1): one that takes the list (chooseListConstructor)
+  // takes it; else an InitializerList constructor's element type, whose conversions are the error.
+  bool ambiguousList = false;
+  if (listConstructorFor(t, b->args, b->token, nullptr, nullptr, nullptr, &ambiguousList) || ambiguousList)
+    return;
   Subst s = impl.substFor(t);
   const Ty* element = nullptr;
   for (Decl* m : membersRead(def))
   {
     auto* f = m->kind == NodeKind::FunctionDecl && (m->flags & DF_Constructor) ? static_cast<FunctionDecl*>(m) : nullptr;
-    const Ty* first = f && !f->params.empty() ? impl.declaredTypeOf(f->params[0], s.empty() ? nullptr : &s, 0) : nullptr;
+    const Ty* first = f && f->templateParams.empty() && impl.isListConstructor(f, s) ? impl.declaredTypeOf(f->params[0], s.empty() ? nullptr : &s, 0)
+                                                                                     : nullptr;
     const Ty* list = first ? types.unqualified(types.stripRef(first)) : nullptr;
-    if (list && impl.isInitializerList(list) && !list->args.empty() && impl.takesArgumentCount(f, 1))
+    if (list && !list->args.empty() && !element)
       element = list->args[0];
   }
   if (!element)
     return;
-  bool converts = true;
-  for (const Ty* a : argTypes)
-    converts = converts && impl.conversionRank(a, element, 0) < NotViable;
   bool ambiguous = false;
-  if (converts || impl.chooseConstructor(t, argTypes, nullptr, nullptr, false, &ambiguous) || ambiguous)
-    return; // (taken: by the InitializerList, or by a constructor of the values)
+  if (impl.chooseConstructor(t, argTypes, nullptr, nullptr, false, &ambiguous) || ambiguous)
+    return; // (taken by a constructor of the values)
   // `Box<Strict> b = {5, 6};`: no constructor takes the values, the InitializerList's for want of each element's
   // conversion; that conversion is the error, as C++'s for an explicit Strict(int) (it was codegen's "a constructor
   // taking 2 arguments").
@@ -7697,22 +7722,11 @@ auto GlobalScope::Impl::Walker::checkExplicitListCopy(BraceInitExpr* b, const Ty
   if (argTypes.size() == 1 && types.unqualified(types.stripRef(argTypes[0])) == t)
     return; // a copy or move of an object of the class itself
   Subst s = impl.substFor(t);
-  // [over.match.list]'s first phase: an InitializerList constructor the elements convert to is the
-  // one chosen (`Vector<int> v = {9};`), not one taking the elements as its arguments.
-  if (ClassDecl* def = impl.classDefinition(t))
-    for (Decl* m : membersRead(def))
-    {
-      auto* f = m->kind == NodeKind::FunctionDecl && (m->flags & DF_Constructor) ? static_cast<FunctionDecl*>(m) : nullptr;
-      const Ty* first = f && !f->params.empty() ? impl.declaredTypeOf(f->params[0], s.empty() ? nullptr : &s, 0) : nullptr;
-      const Ty* list = first ? types.unqualified(types.stripRef(first)) : nullptr;
-      if (!list || !impl.isInitializerList(list) || list->args.empty() || !impl.takesArgumentCount(f, 1))
-        continue;
-      bool converts = true;
-      for (const Ty* a : argTypes)
-        converts = converts && impl.conversionRank(a, list->args[0], 0) < NotViable;
-      if (converts)
-        return;
-    }
+  // [over.match.list]'s first phase: the InitializerList constructor the list chooses (chooseListConstructor) is the one
+  // (`Vector<int> v = {9};`), not one taking the elements as its arguments.
+  bool ambiguousList = false;
+  if (listConstructorFor(t, b->args, b->token, nullptr, nullptr, nullptr, &ambiguousList) || ambiguousList)
+    return;
   bool ambiguous = false;
   FunctionDecl* ctor = impl.chooseConstructor(t, argTypes, nullptr, nullptr, false, &ambiguous);
   if (!ctor || ambiguous || (ctor->explicitCondition && !ctor->templateParams.empty()) || !impl.isExplicit(ctor, s.empty() ? nullptr : &s))
@@ -8013,22 +8027,14 @@ auto GlobalScope::Impl::Walker::checkListNarrowing(Span<Expr*> elements, const T
   }
   if (argTypes.size() == 1 && types.unqualified(types.stripRef(argTypes[0])) == t)
     return; // a copy or a move
-  for (Decl* m : membersRead(def))
+  const Ty* listElement = nullptr;
+  bool ambiguousList = false;
+  if (listConstructorFor(t, elements, elements.empty() ? 0 : elements[0]->token, nullptr, &listElement, nullptr, &ambiguousList) || ambiguousList)
   {
-    auto* f = m->kind == NodeKind::FunctionDecl && (m->flags & DF_Constructor) ? static_cast<FunctionDecl*>(m) : nullptr;
-    const Ty* first = f && !f->params.empty() ? impl.declaredTypeOf(f->params[0], sp, 0) : nullptr;
-    const Ty* list = first ? types.unqualified(types.stripRef(first)) : nullptr;
-    if (!list || !impl.isInitializerList(list) || list->args.empty() || !impl.takesArgumentCount(f, 1))
-      continue;
-    bool converts = true;
-    for (const Ty* a : argTypes)
-      converts = converts && impl.conversionRank(a, list->args[0], 0) < NotViable;
-    if (converts)
-    {
+    if (listElement)
       for (Expr* e : elements)
-        element(e, list->args[0]);
-      return;
-    }
+        element(e, listElement);
+    return;
   }
   bool ambiguous = false;
   FunctionDecl* ctor = impl.chooseConstructor(t, argTypes, nullptr, nullptr, false, &ambiguous);

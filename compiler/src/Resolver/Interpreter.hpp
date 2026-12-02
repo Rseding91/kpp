@@ -772,10 +772,11 @@
   // (InitializerList.kpp keeps them first); an empty list's pointer is null.
   std::optional<ConstValue> constInitializerList(const Ty* u, const std::vector<ConstValue>& elements, int depth);
 
-  // `Flags f = {A, B};`: the object a class's constructor taking an InitializerList (its other
-  // parameters defaulted) makes of the elements; nullopt when the class has none, or the elements
-  // do not convert to its element type (the other constructors are tried then).
-  std::optional<ConstValue> constByInitializerList(const Ty* u, const std::vector<ConstValue>& elements, int depth, const ConstPlace* target = nullptr);
+  // `Flags f = {A, B};`: the object of class u the InitializerList constructor the list chooses (chooseListConstructor,
+  // [over.match.list] 1.1) makes of the elements (written: as written, where given, by which the walk typed them), nullopt
+  // inside for no constant; nothing when none takes the list, whose elements then choose a constructor (1.2).
+  std::optional<std::optional<ConstValue>> constByInitializerList(const Ty* u, const std::vector<ConstValue>& elements, int depth,
+                                                                  const ConstPlace* target = nullptr, const Span<Expr*>* written = nullptr);
 
   // ---- step 4: addresses of declarations and member pointers ----
 

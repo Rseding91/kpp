@@ -1,0 +1,112 @@
+// spec: a list-initialization's first phase ([over.match.list] 1.1) chooses among the class's InitializerList constructors as C++ does, at run time and at compile time: one whose first parameter is an InitializerList and whose others are a pack of its class template's that is empty in this instance is one (`Array<i32> a{5}` and `Array<i32> b = {5, 6}` take the list, 1001 and 1002; `Array<i32, i64> c{5, 8}`, whose pack is not empty, takes the count, 5), a constructor template taking an InitializerList<O> is one, O deduced from every element alike (`Pair d{5, 6}` takes the list, 1002; `Pair e{5, i64(6)}`, whose elements deduce two types, takes the two values, 11), the candidates are ranked by the worst conversion of an element, a template losing only a tie (`Ranked f{5}` 2001 by the template's identity over InitializerList<i64>, `Ranked g{i64(5)}` 3001), and a constructor template with a pack of its own after the list is none (`Trailing h{5}` 5); `Refs<Ref<Base>> x{derived}` takes the template, whose elements need no conversion, 100, and `y{base, base}` the tie's non-template, 20; and one a class inherits by `using super::super;` is one (`Counts i{5}` 1001, `Counts j = {5, 6}` 1002) (`1001 1002 5`, `1002 11 2001 3001 5`, `100 20 300`, `100 1001 1002 2001`, `1001 1002`, as clang and g++ print)
+// unreal: uLang's TArrayG (VerseCompiler), `TArrayG(std::initializer_list<InElementType> InitList, RawAllocatorArgsType&&... RawAllocatorArgs)` beside its template taking an initializer_list<OtherElementType> and its deleted `TArrayG(bool, const ElementType& = ElementType(), RawAllocatorArgsType&&...)`: kpp took no InitializerList constructor with a pack after the list nor any template, so `TArray<CSymbol> Names = {A, B, C, D, E}` had no constructor (31 errors such as "constructing TArrayG<...> with a deleted constructor"); and here the list went to another constructor, silently, in a, d, f, i and the constants (`5`, `11 11 3001 3001 5`, `5 11 3001`, `5`), and b, j, x, y and z had none ("no constructor of Refs takes (Ref<Derived>)")
+template<typename E, typename... RawArgs>
+class Array
+{
+public:
+  constexpr Array(i32 count, RawArgs&&...) : n(count) {}
+  constexpr implicit Array(std::InitializerList<E> list, RawArgs&&...) : n(1000 + i32(list.size())) {}
+
+  i32 n = 0;
+};
+
+class Pair
+{
+public:
+  constexpr Pair(i32 x, i32 y) : n(x + y) {}
+  template<typename O>
+  constexpr implicit Pair(std::InitializerList<O> list) : n(1000 + i32(list.size())) {}
+
+  i32 n = 0;
+};
+
+class Ranked
+{
+public:
+  constexpr Ranked(i32 count) : n(count) {}
+  template<typename O>
+  constexpr implicit Ranked(std::InitializerList<O> list) : n(2000 + i32(list.size())) {}
+  constexpr implicit Ranked(std::InitializerList<i64> list) : n(3000 + i32(list.size())) {}
+
+  i32 n = 0;
+};
+
+class Trailing
+{
+public:
+  constexpr Trailing(i32 count) : n(count) {}
+  template<typename... Extra>
+  constexpr implicit Trailing(std::InitializerList<i32> list, Extra&&...) : n(1000 + i32(list.size())) {}
+
+  i32 n = 0;
+};
+
+class Counts : public Array<i32>
+{
+public:
+  using super::super;
+};
+
+template<typename T>
+class Ref
+{
+public:
+  Ref(T* p) : p(p) {}
+  template<typename U>
+  implicit Ref(const Ref<U>& other) : p(other.p) {}
+
+  T* p = nullptr;
+};
+
+struct Base
+{
+  i32 v = 1;
+};
+
+struct Derived : Base
+{
+};
+
+template<typename E, typename... RawArgs>
+class Refs
+{
+public:
+  Refs(i32 count, RawArgs&&...) : n(count) {}
+  implicit Refs(std::InitializerList<E> list, RawArgs&&...) : n(i32(list.size()) * 10) {}
+  template<typename O>
+  implicit Refs(std::InitializerList<O> list, RawArgs&&...) : n(i32(list.size()) * 100) {}
+
+  i32 n = 0;
+};
+
+constexpr Array<i32> constantArray{5};
+constexpr Pair constantPair{5, 6};
+constexpr Ranked constantRanked{5};
+static_assert(constantArray.n == 1001 && constantPair.n == 1002 && constantRanked.n == 2001);
+
+int main()
+{
+  Array<i32> a{5};
+  Array<i32> b = {5, 6};
+  Array<i32, i64> c{5, 8};
+  std::println(a.n, " ", b.n, " ", c.n);
+  Pair d{5, 6};
+  Pair e{5, i64(6)};
+  Ranked f{5};
+  Ranked g{i64(5)};
+  Trailing h{5};
+  std::println(d.n, " ", e.n, " ", f.n, " ", g.n, " ", h.n);
+  Derived object;
+  Ref<Derived> derived(&object);
+  Ref<Base> base(&object);
+  Refs<Ref<Base>> x{derived};
+  Refs<Ref<Base>> y{base, base};
+  Refs<Ref<Base>> z = {derived, derived, derived};
+  std::println(x.n, " ", y.n, " ", z.n);
+  z = {derived};
+  std::println(z.n, " ", constantArray.n, " ", constantPair.n, " ", constantRanked.n);
+  Counts i{5};
+  Counts j = {5, 6};
+  std::println(i.n, " ", j.n);
+  return 0;
+}

@@ -853,6 +853,17 @@ public:
   // constructor (under explicit by default: none not marked implicit) makes.
   FunctionDecl* chooseConstructor(const Ty* classType, const std::vector<const Ty*>& argTypes,
                                   const std::vector<bool>* nullConstants = nullptr, const Ty** inheritedFrom = nullptr, bool implicitOnly = false);
+  // [over.match.list] 1.1: the InitializerList constructor of class classType that a list-initialization by brace list `list`
+  // (braceListType's) runs, the one rule for codegen, the interpreter and the checker. The candidates are the class's
+  // InitializerList constructors ([dcl.init.list] 2: the first parameter an InitializerList<E> or a reference to one, each
+  // other one defaulted or a pack of the class template's that this instance leaves empty), its own and those it inherits by
+  // `using Base::Base;` (one an own constructor's parameters hide aside), a constructor template among them with its E
+  // deduced from every element alike; overload resolution chooses among them as for one argument, the list, each ranked by
+  // the worst conversion of an element to its E ([over.ics.list] 5), a template losing a tie. Null if none takes the list,
+  // whose elements then choose among all the constructors (1.2). inheritedFrom: as chooseConstructor's; ambiguous, when given:
+  // whether two took it as well (null then); element, when given: the chosen one's E, as the elements deduce a template's.
+  FunctionDecl* chooseListConstructor(const Ty* classType, const Ty* list, const Ty** inheritedFrom = nullptr, bool* ambiguous = nullptr,
+                                      const Ty** element = nullptr);
   // Class classType's using-declaration that brings it the constructors of declaring (chooseConstructor's inheritedFrom):
   // one naming that base (`using Base::Base;`, through an alias `using BaseType::TFutureBase;`), or a base inheriting them
   // from it in turn (`using D::D;` for a constructor D inherits from B); null if none.

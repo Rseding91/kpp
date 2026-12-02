@@ -956,6 +956,11 @@
     // elements, else the constructor that takes them as its arguments, two taking them equally well an error, as in
     // parentheses (checkConstruction); a list among the elements is checked against the parameter that takes it.
     void checkListConstruction(const Ty* c, Span<Expr*> elements, int depth, uint32_t token);
+    // The InitializerList constructor of class c that a brace list of these elements chooses, as code generation and the
+    // interpreter choose it (chooseListConstructor, [over.match.list] 1.1); null if none takes it. list: the list's type
+    // (braceListType); element: the chosen one's element type; inheritedFrom, ambiguous: as chooseListConstructor's.
+    FunctionDecl* listConstructorFor(const Ty* c, Span<Expr*> elements, uint32_t token, const Ty** list = nullptr, const Ty** element = nullptr,
+                                     const Ty** inheritedFrom = nullptr, bool* ambiguous = nullptr);
     // The arguments of a construction of class c by chosen, one of its own constructors: each copy-initialises its
     // parameter (checkCopyAmbiguity), a list among them constructs the parameter's class (checkListConstruction).
     void checkArgumentCopies(const Ty* c, ClassDecl* def, FunctionDecl* chosen, Span<Expr*> args, const std::vector<const Ty*>& argTypes,
