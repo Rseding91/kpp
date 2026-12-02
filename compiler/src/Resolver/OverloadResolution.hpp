@@ -76,6 +76,13 @@
   // The one rule for which constructor a construction runs (design.md 24; GlobalScope::chooseConstructor).
   FunctionDecl* chooseConstructor(const Ty* classType, const std::vector<const Ty*>& argTypes, const std::vector<bool>* nullConstants,
                                   const Ty** inheritedFrom, bool implicitOnly = false, bool* ambiguous = nullptr);
+  // A class with a conversion operator, its own or a base's (any: it may make the class a construction takes).
+  bool hasConversionOperator(const Ty* k, int level = 0);
+  // Whether a value of type `from` copy-initialises class `to` by an ambiguous conversion ([over.match.copy] 1.1,
+  // [over.best.ics] 10): two of its converting constructors take the value equally well. A value of the class or a class
+  // derived from it, of a class with a conversion operator (a candidate too, 1.2), one that does not convert and a typed
+  // union's are not asked: false. nullConstants: as chooseConstructor's (the literal 0 a null pointer for a pointer).
+  bool ambiguousCopy(const Ty* from, const Ty* to, const std::vector<bool>* nullConstants = nullptr);
   // The one rule for which conversion operator a conversion runs (design.md 24; GlobalScope::chooseConversion).
   // contextualBool: a conversion to bool may use an explicit operator bool (a condition); false for a
   // copy-initialization, an argument (C++ [class.conv.fct] 2).
@@ -83,7 +90,17 @@
   FunctionDecl* chooseConversion(const Ty* from, const Ty* to, ConversionKind kind, bool explicitCast, const Ty** foundIn, Subst* opArgs,
                                  bool contextualBool = true, bool* ambiguous = nullptr);
 
+  // How brace list `list` (TypeTable::braceList) converts to p, a parameter's type without its reference ([over.ics.list]):
+  // a conversion rank, NotViable, or 2 where that is not known.
   int listInitRank(const Ty* list, const Ty* p, int depth);
+  // A list naming members (`{.uri = path, .detached = true}`, names its TypeTable::designatorsOf), [over.ics.list] 2: only
+  // an aggregate class takes it (aggregateClass: no class with constructors, nor a struct with them, though `S{.x = 1}` is
+  // its member-wise construction, design.md 30), by a user-defined conversion (4): each value converting to the member its
+  // designator names, or to the one after the last named (as code generation places a value naming none), no member twice,
+  // and none left out a reference without an initializer. Until 2026-12-01 the values were matched with the members in
+  // order: Unreal Engine's Core's `FProcess Process{{.Uri = path, .Arguments = args, .bDetached = true, .bInheritHandles =
+  // true}, ProcessId}` found no constructor taking its FProcessStartInfo, whose third member is no bool.
+  int designatedListRank(const std::vector<const Ty*>& elems, const Ty* names, const Ty* p, int depth);
 
   // Whether constructor f (of a class whose arguments s binds) takes these arguments: their count,
   // its template's deduction, and each converts to its parameter (one not known is taken as
@@ -232,15 +249,23 @@
   // end. Null while an argument is unknown, or dependent unless dependent is allowed (typing a
   // template's own body), or when two specialisations match equally well. Null too when the primary
   // is picked and its constraints do not hold for known arguments ([temp.names] 8): unsatisfied, when
-  // given, then says so.
+  // given, then says so. primaryArgs, when given, gets v's own parameters bound (the defaults
+  // filled), which name the instance whichever declaration gives its value.
   VariableDecl* variableTemplateSource(VariableDecl* v, const NamePart& part, const TypeContext& ctx, int depth, bool dependent, Subst& out,
-                                       std::string* unsatisfied = nullptr);
+                                       std::string* unsatisfied = nullptr, Subst* primaryArgs = nullptr);
+  // The same for v's parameters bound already (variableTemplateSource's primaryArgs, an Address of the
+  // instance's: constDesignated): the specialisation they pick, or v, and its arguments in out.
+  // Null while one is unknown or dependent.
+  VariableDecl* variableInstanceSource(VariableDecl* v, const Subst& bound, Subst& out);
 
   // The value of variable template v for the arguments part writes, read under ctx: the
   // initializer of the specialisation they pick, evaluated with them bound. nullopt while an
   // argument is dependent or unknown, or two specialisations match equally well.
   // (enclosing: a member variable template's class instance, `Wrapper<1>::val<2>`, whose arguments its classes' parameters take)
   std::optional<ConstValue> variableTemplateValue(VariableDecl* v, const NamePart& part, const TypeContext& ctx, int depth, const Subst* enclosing = nullptr);
+  // The value of an instance, source the declaration that gives it (variableTemplateSource's, variableInstanceSource's)
+  // and sourceSubst its arguments, a class instance's around it beside: computed once for them.
+  std::optional<ConstValue> variableInstanceValue(VariableDecl* source, Subst sourceSubst);
 
   // The type of `two_v<int>`: the declared type of the specialisation the arguments pick, with them
   // bound (`T` is int); null when they pick none (unsatisfied: as variableTemplateSource's).

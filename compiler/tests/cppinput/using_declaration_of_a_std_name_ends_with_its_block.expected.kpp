@@ -1,0 +1,51 @@
+// cppinput: a using-declaration of a std name (`using std::swap;`, which the converter removes) brings the name in to
+// the end of the block it is in, where the converter writes its uses as the library's (std::swap). After that block
+// the name is the program's again, and so is a function that declares it. As atomic_queue's queues swap (AtomicQueue.h,
+// which Unreal Engine's task concurrency limiter uses: a member swap whose body says `using std::swap;` and swaps each
+// member, then `friend void swap(AtomicQueueB& a, AtomicQueueB& b) noexcept { a.swap(b); }`, and a second queue
+// class that does the same).
+
+class Queue {
+public:
+	Queue(i32 head, i32 tail) : head_(head), tail_(tail) {}
+
+	void swap(Queue& b) noexcept {
+		std::swap(this->head_, b.head_);
+		std::swap(this->tail_, b.tail_);
+	}
+
+	friend void swap(Queue& a, Queue& b) noexcept { a.swap(b); }
+	i32 head() const { return this->head_; }
+	i32 tail() const { return this->tail_; }
+
+private:
+	i32 head_;
+	i32 tail_;
+};
+
+class Ring {
+public:
+	Ring(u32 size) : size_(size) {}
+
+	void swap(Ring& b) noexcept {
+		std::swap(this->size_, b.size_);
+	}
+
+	friend void swap(Ring& a, Ring& b) noexcept { a.swap(b); }
+	u32 size() const { return this->size_; }
+
+private:
+	u32 size_;
+};
+
+i32 main()
+{
+	i32 failures = 0;
+	Queue a(1, 2), b(3, 4);
+	swap(a, b);
+	if (a.head() != 3 || a.tail() != 4 || b.head() != 1 || b.tail() != 2) ++failures;
+	Ring r(8), s(16);
+	swap(r, s);
+	if (r.size() != 16 || s.size() != 8) ++failures;
+	return failures;
+}

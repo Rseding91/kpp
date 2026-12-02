@@ -409,6 +409,8 @@ auto GlobalScope::Impl::Walker::alternativeOf(const Ty* descriptor, size_t& inde
 
 GlobalScope::Impl::Walker::Walker(Impl& impl, ResolveStats& stats, const std::vector<Token>& tokens, std::string_view text) : impl(impl), types(impl.types), stats(stats), symbols(impl.symbols), tokens(tokens), text(text), scope(&impl.root), tokenScope(&tokens, text)
 {
+  outerOnStack = walkOnStack;
+  walkOnStack = this;
 }
 
 auto GlobalScope::Impl::Walker::spelling(uint32_t token) const -> std::string_view
@@ -616,6 +618,12 @@ auto GlobalScope::Impl::Walker::reportUndeclared(const QualifiedName& name, uint
   }
   if (name.parts.size() != 1)
     return; // (the C import's inline bodies name the C compiler's builtins: codegen's to judge, if emitted)
+  // `decltype(object->AsShared())::Mode` in a template's own walk, the operand having no type there (a member of an object
+  // whose type depends on the template's parameters): its instances judge the name, in the class the operand has there.
+  // (Until 2026-12-01 "'Mode' is not declared", Unreal's TDelegate::CreateSP.)
+  if (name.typeQualifier && inGenericTemplate() && !activeSubst)
+    if (const Ty* q = typeOf(name.typeQualifier); !q || !q->isKnown() || types.isDependent(q))
+      return;
   // What the code generator implements by name, macros of the C headers: va_start and its kin,
   // the SSE intrinsics and their _MM_ helpers (one it does not implement is its error).
   std::string_view spelled = symbols.name(name.parts[0].symbol);
@@ -712,25 +720,64 @@ auto GlobalScope::Impl::Walker::checkTestStatementName(const AssertStmt* a) -> v
 
 auto GlobalScope::Impl::Walker::reportInInstance(uint32_t token, std::string message) -> void
 {
-  if (!bodyOf || undecidedBranches > 0)
+  // (a constructor's member initializers are its instance's as its body is: until 2026-12-01 none was reported, `: held(x)`
+  // of a `T held` that two constructors take equally well, or `: small{y}` narrowing, ran silently)
+  FunctionDecl* owner = bodyOf ? bodyOf : initializedBy;
+  if ((!owner && !usedMemberInitializer && !lambdaCopy && !defaultArgumentOf) || undecidedBranches > 0)
     return;
   // (not where the instance was asked for: the first request to claim it, which varies with the
   // threads' order, and the error is to be the same at every thread count)
   std::string instance = instanceDescription();
   if (!instance.empty())
     message += " (in " + instance + ")";
+  if (defaultArgumentOf)
+  {
+    // (an instance's default argument: until 2026-12-01 its walk had no owner, its errors going nowhere, and `T u = 5` with
+    // T = Number ran Number(i64) silently)
+    std::lock_guard lock(impl.checkerErrorsMutex);
+    impl.instanceDefaultErrors[defaultArgumentOf].push_back(CheckerError{file, token, message});
+    return;
+  }
+  if (!owner && !lambdaCopy)
+  {
+    impl.reportCheckerError(file, token, message); // (a default member initializer's, walked where code generation uses it)
+    return;
+  }
   std::lock_guard lock(impl.checkerErrorsMutex);
-  impl.instanceNameErrors[bodyOf].push_back(CheckerError{file, token, message});
+  if (!owner)
+    impl.instanceLambdaErrors[lambdaCopy].push_back(CheckerError{file, token, message}); // (a generic lambda's for a call)
+  else
+    impl.instanceNameErrors[owner].push_back(CheckerError{file, token, message});
+}
+
+auto GlobalScope::Impl::Walker::constAsker() const -> ConstAsker
+{
+  for (const Walker* w = this; w; w = w->outerOnStack)
+  {
+    if (w->probing)
+      continue;
+    if (w->undecidedBranches > 0)
+      return {};
+    if (!w->activeSubst || w->plainElementWalks > 0 || w->usedMemberInitializer)
+      return {nullptr, true};
+    if (w->defaultArgumentOf)
+      return {w->defaultArgumentOf, false};
+    if (const FunctionDecl* owner = w->bodyOf ? w->bodyOf : w->initializedBy)
+      return {owner, false};
+    if (w->lambdaCopy)
+      return {w->lambdaCopy, false};
+  }
+  return {nullptr, true};
 }
 
 auto GlobalScope::Impl::Walker::reportWarning(uint32_t token, const std::string& message) -> void
 {
   if (undecidedBranches > 0)
     return;
-  if (activeSubst && bodyOf)
+  if (FunctionDecl* owner = bodyOf ? bodyOf : initializedBy; activeSubst && owner)
   {
     std::lock_guard lock(impl.checkerErrorsMutex);
-    impl.instanceWarnings[bodyOf].push_back(CheckerError{file, token, message});
+    impl.instanceWarnings[owner].push_back(CheckerError{file, token, message});
     return;
   }
   impl.reportCheckerWarning(file, token, message);
@@ -1915,7 +1962,8 @@ auto GlobalScope::Impl::Walker::reportNotByType(const std::string& called, const
 }
 
 auto GlobalScope::Impl::Walker::reportNoMatchingMember(Decl* primary, const std::vector<Entry>* overloads, const Ty* objectTy, uint32_t symbol,
-                                                     const std::vector<const Ty*>& argTypes, uint32_t token) -> void
+                                                     const std::vector<const Ty*>& argTypes, Span<Expr*> callArgs, const Subst* subst,
+                                                     const Ty* category, const NamePart* last, uint32_t token) -> void
 {
   // (only where every type is known: an unknown one is reported where it comes from, and a dependent
   // one is the instances' to judge; and only among plain functions: a function template's deduction
@@ -1930,16 +1978,83 @@ auto GlobalScope::Impl::Walker::reportNoMatchingMember(Decl* primary, const std:
   const Ty* o = objectTy ? types.unqualified(types.stripRef(objectTy)) : nullptr;
   if (!o || o->kind != TyKind::Class || !o->isKnown() || types.isDependent(o) || Impl::mentionsUnknown(o))
     return;
-  std::string list;
-  for (const Ty* a : argTypes)
+  auto report = [&](const std::vector<const Ty*>& given)
   {
-    if (!a || !a->isKnown() || types.isDependent(a) || Impl::mentionsUnknown(a))
+    std::string list;
+    for (const Ty* a : given)
+    {
+      if (!a || !a->isKnown() || types.isDependent(a) || Impl::mentionsUnknown(a))
+        return;
+      list += (list.empty() ? "" : ", ") + types.toString(types.stripRef(a), &impl.symbols);
+    }
+    const std::string& byType = impl.lastArgumentsByType.why; // (why none took them by type either, design.md 32)
+    reportCheck(token, "no overload of " + types.toString(o, &impl.symbols) + "::" + std::string(impl.symbols.name(symbol)) + " takes (" + list +
+                         ")" + (byType.empty() ? "" : ": " + byType));
+  };
+  // An argument typed as a whole pack (`(this.add(values), ...)`): each element's call is its own, as a function's
+  // (reportNoMatchingFunction). Until 2026-12-01 a member's was the whole pack's, "no overload of Adder::add takes (int32,
+  // int32*)" for a fold over add(i32&) and add(i32*), and "takes ()" for an empty pack, where each element's call had one.
+  std::vector<std::vector<const Ty*>> calls;
+  switch (elementCalls(callArgs, calls))
+  {
+    case ElementCalls::None:
+      report(argTypes);
       return;
-    list += (list.empty() ? "" : ", ") + types.toString(types.stripRef(a), &impl.symbols);
+    case ElementCalls::Unknown:
+      return;
+    case ElementCalls::Each:
+      for (const std::vector<const Ty*>& one : calls)
+      {
+        bool ambiguous = false;
+        if (!pickOverload(primary, overloads, one, subst, category, ambiguous, last, callArgs, nullptr))
+        {
+          report(one);
+          return;
+        }
+      }
+      return;
   }
-  const std::string& byType = impl.lastArgumentsByType.why; // (why none took them by type either, design.md 32)
-  reportCheck(token, "no overload of " + types.toString(o, &impl.symbols) + "::" + std::string(impl.symbols.name(symbol)) + " takes (" + list + ")" +
-                       (byType.empty() ? "" : ": " + byType));
+}
+
+// The calls a call's walk stands for where an argument is typed as a whole pack (the walk of a fold's pattern, `(show(ts),
+// ...)`, or of a `for constexpr` body over a pack's types, `show(E{5})`, sees every element at once as the call's
+// arguments): one per element, each its own call (Each, the lists in calls); None where no argument is such a pack
+// (the call's own argument types are its one call); Unknown where two such packs differ in length or one beside them
+// expands a pack itself (`f(ts...)`).
+auto GlobalScope::Impl::Walker::elementCalls(Span<Expr*> callArgs, std::vector<std::vector<const Ty*>>& calls) -> ElementCalls
+{
+  bool walked = walkedArgs && callArgs.data == walkedArgs && callArgs.size() == walkedArgTypes.size();
+  std::vector<const Ty*> own;
+  size_t elements = SIZE_MAX;
+  bool expands = false;
+  for (size_t i = 0; i < callArgs.size(); ++i)
+  {
+    Expr* a = callArgs[i];
+    const Ty* t = walked ? walkedArgTypes[i] : a ? a->ty : nullptr;
+    if (a && a->kind == NodeKind::UnaryExpr && !static_cast<UnaryExpr*>(a)->isKeyword && static_cast<UnaryExpr*>(a)->postfix &&
+        P(static_cast<UnaryExpr*>(a)->op) == P::Ellipsis)
+      expands = true;
+    else if (t && t->kind == TyKind::Pack)
+    {
+      if (elements != SIZE_MAX && elements != t->args.size())
+        return ElementCalls::Unknown;
+      elements = t->args.size();
+    }
+    own.push_back(t);
+  }
+  if (elements == SIZE_MAX)
+    return ElementCalls::None;
+  if (expands)
+    return ElementCalls::Unknown;
+  for (size_t k = 0; k < elements; ++k)
+  {
+    std::vector<const Ty*> one;
+    for (size_t i = 0; i < callArgs.size(); ++i)
+      one.push_back(own[i] && own[i]->kind == TyKind::Pack ? argumentType(callArgs[i], own[i]->args[k], types)
+                                                          : argumentType(callArgs[i], own[i], types));
+    calls.push_back(std::move(one));
+  }
+  return ElementCalls::Each;
 }
 
 auto GlobalScope::Impl::Walker::reportNoMatchingFunction(Decl* primary, const std::vector<Entry>* overloads, const QualifiedName& name,
@@ -1969,46 +2084,33 @@ auto GlobalScope::Impl::Walker::reportNoMatchingFunction(Decl* primary, const st
     const std::string& byType = impl.lastArgumentsByType.why; // (why none took them by type either, design.md 32)
     reportCheck(token, "no overload of " + called + " takes (" + list + ")" + (byType.empty() ? "" : ": " + byType));
   };
-  // An argument typed as a whole pack (the walk of a fold's pattern, `(show(ts), ...)`, or of a `for constexpr` body
-  // over a pack's types, `show(E{5})`, sees every element at once as the call's arguments, argTypes): each element's
-  // call is its own, the error the first element's that no overload takes. Not where an argument expands a pack
-  // itself (`f(ts...)`).
-  bool walked = walkedArgs && callArgs.data == walkedArgs && callArgs.size() == walkedArgTypes.size();
-  std::vector<const Ty*> own;
-  size_t elements = SIZE_MAX;
-  for (size_t i = 0; i < callArgs.size(); ++i)
-  {
-    Expr* a = callArgs[i];
-    const Ty* t = walked ? walkedArgTypes[i] : a ? a->ty : nullptr;
+  // (an argument typed as a whole pack: each element's call its own, the error the first element's that no overload takes,
+  // elementCalls; not where an argument expands a pack itself, `f(ts...)`)
+  for (Expr* a : callArgs)
     if (!a || a->kind == NodeKind::BraceInitExpr || namesFunctionsWithoutTarget(a) ||
         (a->kind == NodeKind::UnaryExpr && !static_cast<UnaryExpr*>(a)->isKeyword && static_cast<UnaryExpr*>(a)->postfix &&
          P(static_cast<UnaryExpr*>(a)->op) == P::Ellipsis))
       return;
-    if (t && t->kind == TyKind::Pack)
-    {
-      if (elements != SIZE_MAX && elements != t->args.size())
-        return;
-      elements = t->args.size();
-    }
-    own.push_back(t);
-  }
-  if (elements == SIZE_MAX)
+  std::vector<std::vector<const Ty*>> calls;
+  switch (elementCalls(callArgs, calls))
   {
-    if (argTypes.size() == callArgs.size())
-      report(argTypes);
-    return;
-  }
-  for (size_t k = 0; k < elements; ++k)
-  {
-    std::vector<const Ty*> one;
-    for (size_t i = 0; i < callArgs.size(); ++i)
-      one.push_back(own[i] && own[i]->kind == TyKind::Pack ? argumentType(callArgs[i], own[i]->args[k], types) : argumentType(callArgs[i], own[i], types));
-    bool ambiguous = false;
-    if (!pickOverload(primary, overloads, one, classSubst, objectTy, ambiguous, &name.last(), callArgs, nullptr))
-    {
-      report(one);
+    case ElementCalls::None:
+      if (argTypes.size() == callArgs.size())
+        report(argTypes);
       return;
-    }
+    case ElementCalls::Unknown:
+      return;
+    case ElementCalls::Each:
+      for (const std::vector<const Ty*>& one : calls)
+      {
+        bool ambiguous = false;
+        if (!pickOverload(primary, overloads, one, classSubst, objectTy, ambiguous, &name.last(), callArgs, nullptr))
+        {
+          report(one);
+          return;
+        }
+      }
+      return;
   }
 }
 
@@ -2537,7 +2639,15 @@ auto GlobalScope::Impl::Walker::checkedWithClass(Impl& impl, Decl* m, const Ty* 
     return false;
   if (Impl::isMemberSpecialization(static_cast<FunctionDecl*>(m)))
     return impl.memberSpecializationIsFor(static_cast<FunctionDecl*>(m), classTy); // `template<> R Button<RecipeID>::f()`: for its instantiation only
-  return allMembers || (m->flags & (DF_Virtual | DF_Override | DF_Final | DF_Destructor));
+  if (allMembers || (m->flags & (DF_Virtual | DF_Override | DF_Final | DF_Destructor)))
+    return true;
+  // A copy or move constructor (`Holder(const Holder& other)`, `Holder(Holder&& other)`): code generation runs it wherever an
+  // instance is copied or moved, which no call names (a variable's initializer, an argument, a return, the implicit copy of a
+  // class holding one), so it is checked with the class, as a destructor is; its errors count where code generation emits it
+  // (GlobalScope::functionEmitted). Until 2026-12-01 none was checked: `: held(other.raw)` of a `T held` that two
+  // constructors take equally well ran the first, silently.
+  auto* f = static_cast<FunctionDecl*>(m);
+  return (f->flags & DF_Constructor) && !f->params.empty() && impl.neverConversion(f);
 }
 
 auto GlobalScope::Impl::Walker::checkClassMembers(Walker& sub, const Ty* classTy, const Subst& subst, bool allMembers) -> void
@@ -2595,6 +2705,159 @@ auto GlobalScope::Impl::Walker::demandMember(FunctionDecl* f, const Subst* class
     return;
   }
   checkDemandedMember(def, classTy, record);
+}
+
+// A constructor of a class template's instance that a construction chose: its member initializers and body are checked in that
+// instance, as a member function's body is where it is called (demandMember). Until 2026-12-01 none was: an instance's
+// constructor was typed for code generation alone, and what only the checker finds in it passed silently (`: held(x)` of a
+// `T held` that two constructors take equally well ran the first, `: small{y}` narrowed). A constructor template, of any
+// class: its instance for the arguments, deduced as a call's (returnTypeOfCall), checked as a function template's instance
+// is (instantiateFunction), which until 2026-12-01 none was either (`template<typename U> Plain(U u) : held(u) {}` for
+// `Plain p(4)` ran Number(i64), silently).
+auto GlobalScope::Impl::Walker::demandConstructor(const Ty* c, FunctionDecl* chosen, const std::vector<const Ty*>& argTypes) -> void
+{
+  if (!chosen || !c || c->kind != TyKind::Class || !c->decl || probing)
+    return;
+  bool instance = !c->args.empty() && c->decl->isTemplate;
+  Subst classSubst = instance ? impl.substFor(c) : Subst{};
+  if (chosen->templateParams.empty())
+  {
+    if (instance)
+      demandMember(chosen, &classSubst);
+    return;
+  }
+  // (an inherited constructor template is its base's: not here)
+  ClassDecl* def = impl.classDefinition(c);
+  if (!def || impl.owningClassOf(chosen) != def || instantiationDepth > 16)
+    return;
+  const Ty* fnTy = impl.declaredTypeOf(chosen, classSubst.empty() ? nullptr : &classSubst, 0);
+  if (!fnTy || fnTy->kind != TyKind::Function)
+    return;
+  Subst s = classSubst;
+  impl.deduceCall(chosen, fnTy, argTypes, s);
+  impl.fillDefaultTemplateArgs(chosen, s);
+  for (Decl* p : chosen->templateParams)
+    if (!s.find(p) && static_cast<TemplateParamDecl*>(p)->isPack)
+      s.pairs.push_back({p, types.pack({})}); // (a pack no argument deduces is empty, as code generation deduces it)
+  instantiateFunction(chosen, s, false, classSubst.empty() ? nullptr : &classSubst);
+}
+
+// Whether class def declares a constructor template (whose instances demandConstructor checks, a plain class's too).
+auto GlobalScope::Impl::Walker::declaresConstructorTemplate(ClassDecl* def) -> bool
+{
+  for (Decl* m : membersRead(def))
+    if (m->kind == NodeKind::FunctionDecl && (m->flags & DF_Constructor) && !m->templateParams.empty())
+      return true;
+  return false;
+}
+
+// The default construction of class t (`Holder<Number> h;`, `Holder<Number>()`, a member or base a constructor leaves to it):
+// its default constructor, where one of a class template's instance is declared with a body or is a constructor template
+// (demandConstructor); where the default constructor is implicit or defaulted, the default construction of each member it
+// leaves to its own (one without a default member initializer) and of each base, as code generation emits it ([class.default.ctor]
+// 4: an implicitly defined default constructor default-initializes them). Until 2026-12-01 those were not: `Owner2 o;` of a class
+// declaring no constructor, holding a Box<Number> whose `Box() : held(2)` two constructors take equally well, ran the first,
+// silently. A class's members once per walker (implicitDefaults).
+auto GlobalScope::Impl::Walker::demandDefaultConstruction(const Ty* t) -> void
+{
+  if (!t || probing || t->isReference())
+    return;
+  t = types.unqualified(t);
+  while (t->kind == TyKind::Array && t->inner)
+    t = types.unqualified(t->inner);
+  if (t->kind != TyKind::Class || !t->decl || !t->isKnown() || types.isDependent(t) || Impl::mentionsUnknown(t) || Impl::lambdaOf(t))
+    return;
+  ClassDecl* def = impl.classDefinition(t);
+  if (!def || def->keyword == Kw::union_ || def->isTypedUnion)
+    return;
+  bool instance = !t->args.empty() && t->decl->isTemplate;
+  if (FunctionDecl* chosen = impl.chooseConstructor(t, {}, nullptr, nullptr); chosen && !(chosen->flags & DF_Default))
+  {
+    // (a plain class's default constructor is checked with its class, and so are the members it leaves: one of its
+    // constructor templates is not)
+    if (instance || !chosen->templateParams.empty())
+      demandConstructor(t, chosen, {});
+    return;
+  }
+  if (!implicitDefaults.insert(t).second)
+    return;
+  Subst subst = instance ? impl.substFor(t) : Subst{};
+  for (Decl* m : membersRead(def))
+    if (m->kind == NodeKind::VariableDecl && !(m->flags & (DF_Static | DF_Typedef | DF_Extern)) && !static_cast<VariableDecl*>(m)->init)
+      demandDefaultConstruction(impl.declaredTypeOf(m, instance ? &subst : nullptr, 0));
+  std::vector<const Ty*> bases;
+  if (impl.directBases(t, def, bases))
+    for (const Ty* b : bases)
+      demandDefaultConstruction(b);
+}
+
+// The class a base's initializer names, template arguments and all (`: Holder<T>(x)`, `: Leaf<B>(b)` beside a Leaf<A>,
+// `: Row<T...>(tail...)` in a partial specialization of Row, `: Base(x)` through an alias): the one its name gives here, as
+// code generation finds the base it initializes (Emitter::initializerClass). (Until 2026-12-01 the base's own self type,
+// the template's, dependent: no initializer of a class template's base was checked, `: Holder<Number>(1, 2)` nor an
+// instance's `: Holder<T>(x)`.)
+auto GlobalScope::Impl::Walker::initializedBase(const FunctionDecl::CtorInit& init, Decl* named, uint32_t token) -> const Ty*
+{
+  // (a name with template arguments by them: a partial specialization's self type names none, `Row/spec` for `Row<T...>`)
+  const Ty* own = named && named->kind == NodeKind::ClassDecl && !init.member.last().hasTemplateArgs ? impl.selfType(named) : nullptr;
+  if (own && !types.isDependent(own))
+    return own;
+  NamedType written{};
+  written.kind = NodeKind::NamedType;
+  written.token = token;
+  written.name = init.member;
+  const Ty* t = impl.convertType(&written, ctx(), 0);
+  return t ? types.unqualified(types.stripRef(t)) : own;
+}
+
+// What a constructor leaves to their default constructors: the members its initializers do not name and that have no
+// initializer of their own, and the bases they do not name; nothing when it delegates to another constructor, which
+// constructs them.
+auto GlobalScope::Impl::Walker::demandDefaultConstructed(FunctionDecl* f, const std::vector<Decl*>& namedMembers,
+                                                         const std::vector<std::pair<const FunctionDecl::CtorInit*, Decl*>>& namedBases)
+    -> void
+{
+  Decl* cls = impl.owningClassOf(f);
+  if (!cls || cls->kind != NodeKind::ClassDecl || probing || inGenericTemplate())
+    return;
+  const Ty* self = activeSubst ? impl.substitute(impl.selfType(cls), *activeSubst) : impl.selfType(cls);
+  if (!self || self->kind != TyKind::Class || !self->isKnown() || types.isDependent(self))
+    return;
+  // (two names of one class: a forward declaration's and the definition's, an instance's by either)
+  auto same = [&](const Ty* a, const Ty* b)
+  {
+    if (a == b)
+      return true;
+    if (!a || !b || a->kind != TyKind::Class || b->kind != TyKind::Class || a->args.size() != b->args.size() ||
+        impl.classDefinition(a) != impl.classDefinition(b))
+      return false;
+    for (size_t i = 0; i < a->args.size(); ++i)
+      if (a->args[i] != b->args[i])
+        return false;
+    return true;
+  };
+  const QualifiedName& own = static_cast<ClassDecl*>(cls)->name;
+  std::vector<const Ty*> named;
+  for (auto [init, d] : namedBases)
+  {
+    if (!d || init->isPack)
+      return; // (a name not found, another error; a pack's bases, not told apart here)
+    if (!own.empty() && init->member.parts.size() == 1 && !init->member.last().hasTemplateArgs && init->member.last().symbol == own.last().symbol)
+      return; // `Holder() : Holder(0) {}`
+    const Ty* b = initializedBase(*init, d, f->token);
+    if (!b || !b->isKnown() || types.isDependent(b) || same(b, self))
+      return;
+    named.push_back(b);
+  }
+  for (Decl* m : membersRead(static_cast<ClassDecl*>(cls)))
+    if (m->kind == NodeKind::VariableDecl && !(m->flags & (DF_Static | DF_Typedef | DF_Extern)) &&
+        !static_cast<VariableDecl*>(m)->init && std::find(namedMembers.begin(), namedMembers.end(), m) == namedMembers.end())
+      demandDefaultConstruction(impl.declaredTypeOf(m, activeSubst, 0));
+  std::vector<const Ty*> bases;
+  if (impl.directBases(self, static_cast<ClassDecl*>(cls), bases))
+    for (const Ty* b : bases)
+      if (b && std::none_of(named.begin(), named.end(), [&](const Ty* n) { return same(n, types.unqualified(b)); }))
+        demandDefaultConstruction(b);
 }
 
 auto GlobalScope::Impl::Walker::checkDemandedMember(FunctionDecl* def, const Ty* classTy, Impl::InstanceRecord* record) -> void
@@ -3619,7 +3882,12 @@ auto GlobalScope::Impl::Walker::bareMemberQualifier(const Decl* d, const Lookup&
   bool staticBody = bodyOf && (bodyOf->flags & DF_Static); // (a static function's body has no object: its static overload)
   isStatic = ((d->flags & DF_Static) != 0 && !anyNonStatic) ||
              (d->kind == NodeKind::FunctionDecl && !thisType && !(anyNonStatic && ownClass && !staticBody));
-  if (!isStatic)
+  // A data member named in a static or a friend function's body, which has no object: C++ names one there in an
+  // unevaluated operand alone (`sizeof Id`, Unreal's FIoChunkId's friend GetTypeHash), and its fix is its class's, as a
+  // static's is, never `this.`, which such a function has none of (the --this-warnings pass wrote `sizeof this.Id`).
+  bool noObject = !isStatic && d->kind == NodeKind::VariableDecl && !thisType && bodyOf &&
+                  (bodyOf->flags & (DF_Static | DF_Friend));
+  if (!isStatic && !noObject)
     return "this.";
   Scope* innermost = nullptr;
   for (Scope* s = scope; s; s = s->parent)
@@ -4660,6 +4928,14 @@ auto GlobalScope::Impl::Walker::memberOf(const Ty* objectTy, uint32_t symbol, co
         Lookup inQualifier;
         if (impl.lookupMember(qs, symbol, inQualifier, 0))
           l = inQualifier;
+        // A member the class reaches only through a base that its template's parameter names (`other.OtherFieldType::
+        // GetValueData()` with OtherFieldType FCbField, a TCbBuffer<FCbFieldView> whose base is its ViewType): the scope's
+        // lookup cannot follow that base, the class's own instance can (memberOf of it, as the qualifier written with
+        // the class's name finds it). Until 2026-12-01 nothing, and codegen's "'GetValueData' of const
+        // FCbFieldIterator::super is no data member" (Unreal's TCbFieldIterator::Equals).
+        else if (const Ty* qc = types.unqualified(q); qc->isKnown() && !types.isDependent(qc))
+          if (const Ty* object = types.unqualified(t); qc == object || impl.derivesFrom(object, qc))
+            return memberOf(qc, symbol, nullptr, token, countMissing);
       }
     }
     else if (l.found == Found::Dependent && !types.isDependent(t))
@@ -5148,9 +5424,9 @@ auto GlobalScope::Impl::Walker::usualDeallocation(const Ty* t, uint32_t token, b
   }
   else
     candidates.push_back(static_cast<FunctionDecl*>(r.decl));
-  // An object aligned to more than 16 bytes: the forms taking std::align_val_t last, `(void*, align_val_t)` before
-  // `(void*, size_t, align_val_t)`, when the class declares one ([expr.delete] 10); else the others
-  const Ty* alignTy = aligned && !array && newExtended(t) ? alignValType() : nullptr;
+  // An object aligned to more than 16 bytes, or an array of them: the forms taking std::align_val_t last, `(void*,
+  // align_val_t)` before `(void*, size_t, align_val_t)`, when the class declares one ([expr.delete] 10); else the others
+  const Ty* alignTy = aligned && newExtended(t) ? alignValType() : nullptr;
   auto paramIs = [&](FunctionDecl* f, size_t i, const Ty* want)
   {
     const Ty* p = impl.declaredTypeOf(f->params[i], &r.subst, 0);
@@ -5215,8 +5491,9 @@ auto GlobalScope::Impl::Walker::chooseAllocation(NewExpr* n, const Ty* t, bool a
     argTypes.push_back(a);
   bool ambiguous = false;
   FunctionDecl* f = nullptr;
-  // A type aligned to more than 16 bytes: the form with its alignment after the size first ([expr.new] 19, C++17)
-  if (const Ty* alignTy = !array && newExtended(t) ? alignValType() : nullptr)
+  // A type aligned to more than 16 bytes, an array's element type too: the form with its alignment after the size first
+  // ([expr.new] 19, C++17)
+  if (const Ty* alignTy = newExtended(t) ? alignValType() : nullptr)
   {
     std::vector<const Ty*> alignedTypes = argTypes;
     alignedTypes.insert(alignedTypes.begin() + 1, alignTy);
@@ -5300,9 +5577,13 @@ auto GlobalScope::Impl::Walker::chooseGlobalAllocation(NewExpr* n, const Ty* t, 
   bool ambiguous = false;
   FunctionDecl* f = nullptr;
   std::vector<const Ty*> chosenFor = argTypes; // (the argument types f was chosen for: the aligned form's with the alignment)
-  // (a placement form aligned to more than 16 bytes: the program's with its alignment after the size first, Unreal's
-  // `operator new(size_t, std::align_val_t, FMemStackBase&, int32)`; the usual aligned one is not built, codegen's refusal)
-  if (const Ty* alignTy = !array && !n->placement.empty() && newExtended(t) ? alignValType() : nullptr)
+  // A type aligned to more than 16 bytes, an array's element type too: the form with its alignment, a std::align_val_t,
+  // after the size first ([expr.new] 19, C++17), the library's `operator new(size_t, std::align_val_t)` or the program's
+  // own, and a placement form's (Unreal's `operator new(size_t, std::align_val_t, FMemStackBase&, int32)`). Until
+  // 2026-12-01 only a placement form's: `new T` of such a type in a program with allocation functions of its own was
+  // codegen's refusal (Unreal's FNamedTaskThread, alignas(64)), and new[] of one operator new[](size_t)'s block, 16-aligned,
+  // silently.
+  if (const Ty* alignTy = newExtended(t) ? alignValType() : nullptr)
   {
     std::vector<const Ty*> alignedTypes = argTypes;
     alignedTypes.insert(alignedTypes.begin() + 1, alignTy);
@@ -6560,6 +6841,8 @@ auto GlobalScope::Impl::Walker::checkDefaultConstruction(const Ty* t, uint32_t t
   std::string why = missingDefaultConstructor(t);
   if (!why.empty())
     reportCheck(token, types.toString(types.unqualified(t), &symbols) + " has no default constructor: " + why);
+  else
+    demandDefaultConstruction(t); // `Holder<Number> h;`, `new Holder<Number>`
 }
 
 auto GlobalScope::Impl::Walker::checkConstruction(const Ty* t, Span<Expr*> args, uint32_t token) -> void
@@ -6573,6 +6856,8 @@ auto GlobalScope::Impl::Walker::checkConstruction(const Ty* t, Span<Expr*> args,
   if (c->kind != TyKind::Class || c->isBraceList() || Impl::lambdaOf(c) || Impl::mentionsUnknown(c) || (c->decl && (c->decl->attributes & ATTR_Draft)))
     return;
   ClassDecl* def = impl.classDefinition(c);
+  if (def && args.empty())
+    demandDefaultConstruction(c); // `Holder<Number>()`
   if (!def || args.empty())
     return; // (no arguments: the default constructor, or an aggregate's value-initialization)
   for (Expr* a : args)
@@ -6582,7 +6867,10 @@ auto GlobalScope::Impl::Walker::checkConstruction(const Ty* t, Span<Expr*> args,
       return; // (`Token(args)` in a fold over args: one element at a time, not checked here)
   std::vector<const Ty*> argTypes = argTypesOf(args); // (a pack expansion: its elements)
   if (argTypes.empty())
+  {
+    demandDefaultConstruction(c);
     return; // (`T(forward<Args>(args)...)` of no arguments: a default construction, the class's implicit one too, not chosen here)
+  }
   for (const Ty* a : argTypes)
     if (!a || !a->isKnown() || types.isDependent(a) || Impl::mentionsUnknown(a))
       return;
@@ -6624,35 +6912,42 @@ auto GlobalScope::Impl::Walker::checkConstruction(const Ty* t, Span<Expr*> args,
   if (argTypes.size() == 1)
   {
     // A copy or move from the class or a class derived from it: its implicit copy or move
-    // constructor takes it where it declares none.
+    // constructor takes it where it declares none, unless a declared one takes a derived class's
+    // value as well (chooseConstructor's ambiguity: as another base of it, `P p(d)` with D deriving
+    // from P and Other beside P(const Other&); until 2026-12-01 P(const Other&), silently).
     const Ty* a = types.unqualified(types.stripRef(argTypes[0]));
-    if (a == c || (a->kind == TyKind::Class && impl.isBaseClass(c, a)))
+    if (a == c)
       return;
+    if (a->kind == TyKind::Class && impl.isBaseClass(c, a))
+    {
+      bool ambiguous = false;
+      impl.chooseConstructor(c, argTypes, nullptr, nullptr, false, &ambiguous);
+      if (!ambiguous)
+        return;
+      SpecialMembers declared = impl.specialMembersOf(def, c);
+      std::string name = types.toString(c, &symbols);
+      reportCheck(token, "the construction of " + name + " from (" + types.toString(argTypes[0], &symbols) +
+                             ") is ambiguous: more than one constructor takes it as well" +
+                             (declared.copyCtor || declared.copyCtorNonConst || declared.moveCtor
+                                ? ""
+                                : " (" + name + "'s implicit copy or move constructor, which takes the " + types.toString(a, &symbols) +
+                                    " as its base " + name + ", and one that takes it as another base, [over.ics.rank] 4.4)"));
+      return;
+    }
     // From a class with a conversion operator, own or a base's (an explicit one too, in a direct
     // initialization): it may make the T that the copy or move constructor takes (`SignalID(connector)`
     // through SignalIDConnector's `operator const SignalID&()`). Not checked here yet: left to codegen.
-    std::function<bool(const Ty*, int)> converts = [&](const Ty* k, int level) -> bool
-    {
-      ClassDecl* kd = k && k->kind == TyKind::Class ? impl.classDefinition(k) : nullptr;
-      if (!kd || level > 8)
-        return false;
-      for (Decl* m : membersRead(kd))
-        if (m->kind == NodeKind::FunctionDecl && (m->flags & DF_Conversion))
-          return true;
-      std::vector<const Ty*> bases;
-      if (impl.directBases(k, kd, bases))
-        for (const Ty* b : bases)
-          if (converts(b, level + 1))
-            return true;
-      return false;
-    };
-    if (converts(a, 0))
+    if (impl.hasConversionOperator(a))
       return;
   }
   bool ambiguous = false;
   FunctionDecl* chosen = impl.chooseConstructor(c, argTypes, nullptr, nullptr, false, &ambiguous);
   if (chosen && !ambiguous)
+  {
+    demandConstructor(c, chosen, argTypes);
+    checkArgumentCopies(c, def, chosen, args, argTypes); // `Holder h(5);` of a Holder(Number)
     return;
+  }
   // (no constructor it declares takes them: a struct's members do, in order, design.md 30)
   if (!ambiguous && impl.memberwiseTakes(c, def, argTypes))
     return;
@@ -6665,6 +6960,25 @@ auto GlobalScope::Impl::Walker::checkConstruction(const Ty* t, Span<Expr*> args,
                              : "";
   reportCheck(token, ambiguous ? "the construction of " + types.toString(c, &symbols) + " from (" + list + ") is ambiguous: more than one constructor takes it as well"
                                 : "no constructor of " + types.toString(c, &symbols) + " takes (" + list + ")" + memberwise);
+}
+
+// A cast to a class, `static_cast<Number>(1)`, `(Number)2`: its result is direct-initialized from the operand ([expr.static.cast] 4,
+// [expr.cast] 4), as `Number(1)` is built, so its construction is checked as that one's, and in a requirement (while probing or
+// substituting) it is formed only where the class is constructible from the operand, as `Number(t)` is (isConstructible). Until
+// 2026-12-01 neither: one that two constructors take equally well ran the first of them, silently, and
+// `requires(T t) { static_cast<Number>(t); }` held for any T, a const char* too.
+auto GlobalScope::Impl::Walker::castConstructs(const Ty* t, Expr* operand, uint32_t token) -> bool
+{
+  if (!t || !operand || t->isReference() || types.unqualified(t)->kind != TyKind::Class || types.isDependent(t))
+    return true;
+  Span<Expr*> args{&operand, 1};
+  if (probing || substituting)
+    if (std::vector<const Ty*> argTypes = argTypesOf(args);
+        argTypes.size() == 1 && argTypes[0] && argTypes[0]->isKnown() && !types.isDependent(argTypes[0]) &&
+        impl.traitValue("isConstructible", {t, argTypes[0]}) == false)
+      return false;
+  checkConstruction(t, args, token);
+  return true;
 }
 
 auto GlobalScope::Impl::Walker::checkCopiedFromVolatile(const Ty* from, const Ty* to, uint32_t token) -> void
@@ -6704,7 +7018,7 @@ auto GlobalScope::Impl::Walker::checkImplicitAssignmentVolatile(const Ty* l, con
 // tick left 0, was a silent wrong answer; clang: "no viable conversion"). A brace list element is checked against its
 // member the same way; checking stops at an element that may begin a brace elision (a member that is an aggregate or an
 // array, given no list of its own). A copy or move of the aggregate itself is its own constructor's.
-auto GlobalScope::Impl::Walker::checkAggregateElements(const Ty* t, Span<Expr*> elements, int depth) -> void
+auto GlobalScope::Impl::Walker::checkAggregateElements(const Ty* t, Span<Expr*> elements, int depth, uint32_t token) -> void
 {
   if (probing || !file || file->isImported || inGenericTemplate() || !t || !t->isKnown() || types.isDependent(t) || depth > 16 || elements.empty())
     return;
@@ -6715,6 +7029,18 @@ auto GlobalScope::Impl::Walker::checkAggregateElements(const Ty* t, Span<Expr*> 
     // elision may begin, is no pointer): a literal 0 for a pointer is no pointer, as below.
     for (Expr* e : elements)
       noteZeroNull(e, c->inner);
+    // `Number numbers[2] = {5, 6};`: each value copy-initialises an element of a class (checkCopyAmbiguity; an aggregate
+    // one, where a brace elision may begin, takes none), and each list constructs one (checkListConstruction).
+    if (types.isDependent(c->inner) || types.unqualified(types.stripRef(c->inner))->kind != TyKind::Class)
+      return;
+    for (Expr* e : elements)
+    {
+      auto* list = e && e->kind == NodeKind::BraceInitExpr ? static_cast<BraceInitExpr*>(e) : nullptr;
+      if (list && list->designators.empty() && !list->text)
+        checkListConstruction(c->inner, list->args, depth + 1, list->token);
+      else if (!list && e && e->ty && e->ty->isKnown() && e->ty->kind != TyKind::Pack)
+        checkCopyAmbiguity(argumentType(e, e->ty, types), c->inner, e->token, e);
+    }
     return;
   }
   if (c->kind != TyKind::Class || c->isBraceList() || Impl::lambdaOf(c) || Impl::mentionsUnknown(c) || impl.isInitializerList(c))
@@ -6722,13 +7048,20 @@ auto GlobalScope::Impl::Walker::checkAggregateElements(const Ty* t, Span<Expr*> 
   ClassDecl* def = impl.classDefinition(c);
   if (!def || def->isTypedUnion || def->isClosure)
     return;
+  uint32_t at = token != UINT32_MAX ? token : elements[0] ? elements[0]->token : 0;
   for (Decl* m : membersRead(def))
     if (m->kind == NodeKind::FunctionDecl && (m->flags & DF_Constructor))
-      return; // (no aggregate: its constructors take the elements)
+    {
+      checkListConstruction(c, elements, depth, at); // (no aggregate: its constructors take the elements)
+      return;
+    }
   std::vector<const Ty*> inherited;
   impl.inheritedConstructorSources(def, c, inherited, 0);
   if (!inherited.empty())
+  {
+    checkListConstruction(c, elements, depth, at);
     return;
+  }
   auto typeOf = [&](Expr* e) -> const Ty*
   {
     return e && e->kind != NodeKind::BraceInitExpr && e->ty && e->ty->isKnown() && !types.isDependent(e->ty) && !Impl::mentionsUnknown(e->ty) &&
@@ -6792,7 +7125,7 @@ auto GlobalScope::Impl::Walker::checkAggregateList(const Ty* t, BraceInitExpr* l
   if (!list || list->text)
     return;
   if (list->designators.empty())
-    checkAggregateElements(t, list->args, depth);
+    checkAggregateElements(t, list->args, depth, list->token);
   else
     checkDesignatedElements(t, list, depth);
 }
@@ -6874,11 +7207,192 @@ auto GlobalScope::Impl::Walker::checkDesignatedElements(const Ty* t, BraceInitEx
   }
 }
 
+// A list's construction of class c by a constructor ([over.match.list]): `Number n{1};`, `Number{1}`, `new Number{1}`,
+// `Number n = {1};`, `return {1};`, `: number{1}`, a list given to an aggregate's member or to a constructor's parameter
+// (`Wrapper w{{1}};` of a Wrapper(Number)). An InitializerList constructor that takes the elements is chosen first (1.1),
+// else the constructor that takes them as its arguments (1.2), as chooseConstructor chooses for codegen and the
+// interpreter (design.md 24): two that take them equally well are an error, as in parentheses (checkConstruction) and in
+// C++ ([over.match.best] 2). Until 2026-12-01 no list's construction was checked so, and codegen took the first of them,
+// silently: `Number n{1};` beside Number(i64) and Number(f64) ran Number(i64), and `Either e{{1}};` beside
+// Either(const First&) and Either(const Second&), of two aggregates, ran the first, where clang and g++ refuse both.
+auto GlobalScope::Impl::Walker::checkListConstruction(const Ty* c, Span<Expr*> elements, int depth, uint32_t token) -> void
+{
+  if (probing || !file || file->isImported || inGenericTemplate() || !c || !c->isKnown() || types.isDependent(c) || depth > 16 ||
+      elements.empty())
+    return;
+  c = types.unqualified(types.stripRef(c));
+  if (c->kind != TyKind::Class || c->isBraceList() || Impl::lambdaOf(c) || Impl::mentionsUnknown(c) || impl.isInitializerList(c) ||
+      (c->decl && (c->decl->attributes & ATTR_Draft)))
+    return;
+  ClassDecl* def = impl.classDefinition(c);
+  if (!def || def->isTypedUnion || def->isClosure)
+    return;
+  std::vector<const Ty*> argTypes = argTypesOf(elements);
+  if (argTypes.size() != elements.size())
+    return; // (a pack's expansion among them, `T{forward<A>(a)...}`: an instance's elements)
+  for (size_t i = 0; i < argTypes.size(); ++i)
+  {
+    const Ty* a = argTypes[i];
+    if (!elements[i] || !a || !a->isKnown() || types.isDependent(a) || Impl::mentionsUnknown(a) || a->kind == TyKind::Pack)
+      return;
+    if (a->isBraceList() && !a->inner && !static_cast<BraceInitExpr*>(elements[i])->args.empty())
+      return; // (a list whose elements are not all known)
+  }
+  // (a copy or move, from a derived class, or from a class with a conversion operator, which may build the object itself,
+  // CWG2327's `A x{b};` by B's `operator A()`: as checkConstruction leaves them)
+  if (argTypes.size() == 1)
+    if (const Ty* u = types.unqualified(types.stripRef(argTypes[0]));
+        u == c || (u->kind == TyKind::Class && !u->isBraceList() && (impl.isBaseClass(c, u) || impl.hasConversionOperator(u))))
+      return;
+  Subst s = impl.substFor(c);
+  // (an InitializerList constructor the elements convert to, `std::Vector<i32> v{5};`, as checkExplicitListCopy finds it)
+  for (Decl* m : membersRead(def))
+  {
+    auto* f = m->kind == NodeKind::FunctionDecl && (m->flags & DF_Constructor) ? static_cast<FunctionDecl*>(m) : nullptr;
+    const Ty* first = f && !f->params.empty() ? impl.declaredTypeOf(f->params[0], s.empty() ? nullptr : &s, 0) : nullptr;
+    const Ty* list = first ? types.unqualified(types.stripRef(first)) : nullptr;
+    if (!list || !impl.isInitializerList(list) || list->args.empty() || !impl.takesArgumentCount(f, 1))
+      continue;
+    bool converts = true;
+    for (const Ty* a : argTypes)
+      converts = converts && impl.conversionRank(a, list->args[0], 0) < NotViable;
+    if (!converts)
+      continue;
+    for (size_t i = 0; i < elements.size(); ++i)
+      if (elements[i]->kind != NodeKind::BraceInitExpr)
+        checkCopyAmbiguity(argTypes[i], list->args[0], elements[i]->token, elements[i]); // each element is copy-initialised
+    if (f->templateParams.empty())
+      demandConstructor(c, f, {});
+    return;
+  }
+  bool ambiguous = false;
+  FunctionDecl* chosen = impl.chooseConstructor(c, argTypes, nullptr, nullptr, false, &ambiguous);
+  if (ambiguous)
+  {
+    reportCheck(token, "the construction of " + types.toString(c, &symbols) + " from (" + listedArguments(elements, argTypes) +
+                         ") is ambiguous: more than one constructor takes it as well");
+    return;
+  }
+  demandConstructor(c, chosen, argTypes);
+  checkArgumentCopies(c, def, chosen, elements, argTypes, depth); // each element is its parameter's: `Holder h{5};`, `Wrapper w{{5}};`
+}
+
+// The arguments the constructor chosen for class c takes (one of its own and no template: an inherited one's parameters
+// are its base's): each copy-initialises its parameter (checkCopyAmbiguity: `Holder h(5);` and `Holder h{5};` of a
+// Holder(Number)), and a list among them is a list's construction of the parameter's class (checkListConstruction:
+// `Wrapper w{{5}};` of a Wrapper(Number)).
+auto GlobalScope::Impl::Walker::checkArgumentCopies(const Ty* c, ClassDecl* def, FunctionDecl* chosen, Span<Expr*> args,
+                                                    const std::vector<const Ty*>& argTypes, int depth) -> void
+{
+  if (!chosen || !chosen->templateParams.empty() || args.size() != argTypes.size() || depth > 16)
+    return; // (a pack's expansion among them: an instance's elements)
+  bool own = false;
+  for (Decl* m : membersRead(def))
+    own = own || m == chosen;
+  if (!own)
+    return;
+  Subst s = impl.substFor(c);
+  for (size_t i = 0; i < args.size() && i < chosen->params.size(); ++i)
+  {
+    const Ty* p = args[i] && !static_cast<ParamDecl*>(chosen->params[i])->isPack
+                    ? impl.declaredTypeOf(chosen->params[i], s.empty() ? nullptr : &s, 0)
+                    : nullptr;
+    if (!p || !p->isKnown() || types.isDependent(p))
+      continue;
+    auto* list = args[i]->kind == NodeKind::BraceInitExpr ? static_cast<BraceInitExpr*>(args[i]) : nullptr;
+    if (!list)
+      checkCopyAmbiguity(argTypes[i], p, args[i]->token, args[i]);
+    else if (list->designators.empty() && !list->text)
+      checkListConstruction(p, list->args, depth + 1, list->token);
+  }
+}
+
+auto GlobalScope::Impl::Walker::listedArguments(Span<Expr*> args, const std::vector<const Ty*>& argTypes) -> std::string
+{
+  std::string out;
+  for (size_t i = 0; i < args.size(); ++i)
+  {
+    out += i ? ", " : "";
+    auto* list = args[i] && args[i]->kind == NodeKind::BraceInitExpr ? static_cast<BraceInitExpr*>(args[i]) : nullptr;
+    if (!list)
+    {
+      out += i < argTypes.size() && argTypes[i] ? types.toString(argTypes[i], &symbols) : "?";
+      continue;
+    }
+    std::vector<const Ty*> inner;
+    for (Expr* e : list->args)
+      inner.push_back(e && e->kind != NodeKind::BraceInitExpr && e->ty && e->ty->kind != TyKind::Pack ? argumentType(e, e->ty, types)
+                                                                                                     : nullptr);
+    std::string elements;
+    for (size_t k = 0; k < list->args.size(); ++k)
+    {
+      uint32_t designator = k < list->designators.size() ? list->designators[k] : UINT32_MAX;
+      elements += (k ? ", " : "") + (designator != UINT32_MAX ? "." + std::string(symbols.name(designator)) + " = " : std::string()) +
+                  listedArguments(Span<Expr*>{&list->args[k], 1}, {inner[k]});
+    }
+    out += "{" + elements + "}";
+  }
+  return out;
+}
+
+// A value's copy-initialization of class t by one of its converting constructors ([dcl.init] 17.6.3, [over.match.copy]
+// 1.1): two that take it equally well are an error, as C++ has it ([over.best.ics] 10), wherever a value converts so:
+// `Number n = 5;`, `return 5;`, a call's argument and a default argument (`take(5)`, `void f(Number n = 5)`), an
+// operator's operand (`number == 5`, `n = 5;`), a constructor's argument (`Holder h(5);`, `Holder h{5};` of a
+// Holder(Number)), an aggregate's member (`Pair p{5};`, `Pair p{.number = 5};`), an array's element and an
+// InitializerList's (`Number numbers[2] = {5, 6};`, `std::Vector<Number> v{5};`), and a conditional operator's operand
+// converted to the other's class (`flag ? number : 5`, [expr.cond] 4). Until 2026-12-01 none was checked so, and codegen
+// ran the first of them, silently: Number(i64) beside Number(f64) for each, where clang and g++ say "conversion from
+// 'int' to 'Number' is ambiguous". A value of a class with a conversion operator is left alone, as checkConstruction
+// leaves it: the operator is a candidate as well (1.2).
+auto GlobalScope::Impl::Walker::checkCopyAmbiguity(const Ty* from, const Ty* to, uint32_t token, const Expr* source) -> void
+{
+  // (while probing too, a requires-expression's probe having no file of its own: reportCheck counts it, and a requirement
+  // whose expression converts so is unmet, as in C++)
+  if ((!file && !probing) || !from || !to || (to->kind == TyKind::LRef && !to->inner->isConst))
+    return; // (a non-const lvalue reference binds no converted temporary: another error)
+  // The literal 0 is a null pointer for a constructor taking a pointer, as codegen chooses it.
+  const Expr* value = source;
+  while (value && value->kind == NodeKind::ParenExpr)
+    value = static_cast<const ParenExpr*>(value)->inner;
+  std::vector<bool> nulls{value && value->kind == NodeKind::LiteralExpr && static_cast<const LiteralExpr*>(value)->literalKind == TokenKind::Number &&
+                          isZeroLiteral(spelling(static_cast<const LiteralExpr*>(value)))};
+  if (impl.ambiguousCopy(from, to, nulls[0] ? &nulls : nullptr))
+  {
+    reportCheck(token, "copy-initialising " + types.toString(types.unqualified(types.stripRef(to)), &symbols) + " from " +
+                         types.toString(types.unqualified(types.stripRef(from)), &symbols) +
+                         " is ambiguous: more than one of its constructors takes it as well");
+    return;
+  }
+  // The converting constructor it runs, of a class template's instance or a constructor template: checked in that instance
+  // (`Holder<Number> h = 6;`, `Wrap w = 7;` of a `template<typename U> implicit Wrap(U u)`).
+  const Ty* t = types.unqualified(types.stripRef(to));
+  const Ty* f = types.unqualified(types.stripRef(from));
+  if (probing || t->kind != TyKind::Class || !t->decl || f == t || !t->isKnown() || !f->isKnown() || types.isDependent(t) ||
+      types.isDependent(f) || Impl::mentionsUnknown(t) || Impl::mentionsUnknown(f) || f->isBraceList() || f->kind == TyKind::Pack ||
+      (f->kind == TyKind::Class && (impl.isBaseClass(t, f) || impl.hasConversionOperator(f))))
+    return;
+  if (t->args.empty() || !t->decl->isTemplate)
+    if (ClassDecl* def = impl.classDefinition(t); !def || !declaresConstructorTemplate(def))
+      return;
+  if (impl.conversionRank(from, t, 0) >= NotViable)
+    return;
+  bool ambiguous = false;
+  FunctionDecl* c = impl.chooseConstructor(t, {from}, nulls[0] ? &nulls : nullptr, nullptr, true, &ambiguous);
+  if (c && !ambiguous && !(c->explicitCondition && !c->templateParams.empty())) // (an explicit(cond) one: the caller's to decide)
+    demandConstructor(t, c, {from});
+}
+
 auto GlobalScope::Impl::Walker::checkExplicitCopy(const Ty* from, const Ty* to, uint32_t token, const Expr* source) -> void
 {
   // (in template code too, each instance: reportExplicitError; `It<T> m = this->find();` in a class template's member,
   // through It's explicit constructor template, built until 2026-11-08 without --explicit-by-default, C's spec)
-  if (probing || !file || !from || !to || !from->isKnown() || !to->isKnown() || types.isDependent(from) || types.isDependent(to) ||
+  if (probing)
+  {
+    checkCopyAmbiguity(from, to, token, source); // (a requirement's `t = u`: unmet by an ambiguous conversion, as in C++)
+    return;
+  }
+  if (!file || !from || !to || !from->isKnown() || !to->isKnown() || types.isDependent(from) || types.isDependent(to) ||
       Impl::mentionsUnknown(from) || Impl::mentionsUnknown(to))
     return;
   if (!to->isReference())
@@ -6923,7 +7437,10 @@ auto GlobalScope::Impl::Walker::checkExplicitCopy(const Ty* from, const Ty* to, 
       (to->kind == TyKind::LRef && !to->inner->isConst) || (f->kind == TyKind::Class && impl.isBaseClass(t, f)))
     return; // (a non-const lvalue reference binds no converted temporary: another error)
   if (impl.conversionRank(from, t, 0) < NotViable)
-    return; // an implicit conversion
+  {
+    checkCopyAmbiguity(from, to, token, source); // an implicit conversion: by one constructor
+    return;
+  }
   bool ambiguous = false;
   FunctionDecl* ctor = impl.chooseConstructor(t, {from}, nullptr, nullptr, false, &ambiguous);
   Subst s = impl.substFor(t);
@@ -8045,6 +8562,14 @@ auto GlobalScope::Impl::Walker::checkExplicitArguments(FunctionDecl* f, const Ty
 {
   std::vector<bool> refused;
   checkBracedArguments(f, fnTy, args, &refused); // (before the exit below: a template's call too)
+  // A function template's parameter its own template parameters do not name (`put(T a, Number n)`'s n given 5), and a
+  // requirement's call (checkCopyAmbiguity: an argument converted ambiguously leaves it unmet); the rest below.
+  if (f && fnTy && fnTy->kind == TyKind::Function && (probing || !f->templateParams.empty()))
+    if (std::vector<const Ty*> argTypes = argTypesOf(args); argTypes.size() == args.size())
+      for (size_t i = 0; i < args.size() && i < fnTy->args.size() && fnTy->args[i] && fnTy->args[i]->kind != TyKind::Pack; ++i)
+        if (args[i] && args[i]->kind != NodeKind::BraceInitExpr && argTypes[i] && argTypes[i]->kind != TyKind::Pack &&
+            !types.isDependent(fnTy->args[i]))
+          checkCopyAmbiguity(argTypes[i], fnTy->args[i], args[i]->token, args[i]);
   if (probing || !f || !f->templateParams.empty() || !fnTy || fnTy->kind != TyKind::Function || types.isDependent(fnTy))
     return;
   std::vector<const Ty*> argTypes = argTypesOf(args);
@@ -9442,20 +9967,26 @@ auto GlobalScope::Impl::Walker::typeOfCall(CallExpr* c) -> const Ty*
     checkImmediate(f, c->token, [&] { return impl.constValue(c, ctx(), 0); });
     packText(c->args, f, c->token);
   }
-  else if (d && t && d->kind == NodeKind::TemplateParamDecl && static_cast<TemplateParamDecl*>(d)->isType && (probing || substituting) &&
+  else if (d && t && d->kind == NodeKind::TemplateParamDecl && static_cast<TemplateParamDecl*>(d)->isType &&
            types.unqualified(t)->kind == TyKind::Class && !types.isDependent(t))
   {
     // `T(...)` of a type parameter while probing or substituting: as a class named so (below), its constructors must take
     // the arguments (`decltype(T(), 1)` of a class with only a `Needs(int)` held until 2026-11-10).
-    std::vector<const Ty*> traitArgs{t};
-    bool known = true;
-    for (const Ty* a : argTypesOf(c->args))
+    if (probing || substituting)
     {
-      known = known && a && a->isKnown() && !types.isDependent(a);
-      traitArgs.push_back(a);
+      std::vector<const Ty*> traitArgs{t};
+      bool known = true;
+      for (const Ty* a : argTypesOf(c->args))
+      {
+        known = known && a && a->isKnown() && !types.isDependent(a);
+        traitArgs.push_back(a);
+      }
+      if (known && impl.traitValue("isConstructible", traitArgs) == false)
+        return unknown(Why::Overload);
     }
-    if (known && impl.traitValue("isConstructible", traitArgs) == false)
-      return unknown(Why::Overload);
+    // And in an instance, its construction is checked as a class's named so is (`T(x)` of T = Number beside implicit
+    // Number(i64) and Number(f64) ran Number(i64) until 2026-12-01, silently, where C++ finds it ambiguous).
+    checkConstruction(t, c->args, c->token);
   }
   else if (d && t && (d->kind == NodeKind::ClassDecl || d->kind == NodeKind::UsingAliasDecl || (d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef))))
   {
@@ -10124,7 +10655,8 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
         {
           m->resolved = nullptr;
           if (!constObjectError) // (`items.push_back(1)` on a const Vector is that error alone, not "no overload" too)
-            reportNoMatchingMember(r.decl, r.overloads, object, symbol, argTypes, m->token); // `s.find("x", 0, 5)`: String has no find of three
+            reportNoMatchingMember(r.decl, r.overloads, object, symbol, argTypes, c->args, &r.subst, category, &last,
+                                   m->token); // `s.find("x", 0, 5)`: String has no find of three
           reportDeductionConflict(r.decl, r.overloads, argTypes, last, object, m->token); // `box.both(1, 'c')` for `both(T, T)`
           reportTemplatesRejected(r.decl, r.overloads, argTypes, c->args, last, &r.subst, object, m->token); // `box.wide(1)` for `wide(T) requires (sizeof(T) > 4)`
         }
@@ -10352,6 +10884,8 @@ auto GlobalScope::Impl::Walker::callResultOfValue(const Ty* t, CallExpr* c, cons
       {
         if (!ambiguous)
           checkConstObjectCall(f, t, c->token);
+        if (c)
+          recordObjectOperator(c, c->callOperator, ambiguous ? nullptr : f);
         // A closure base's call operator (`using Ts::operator()...;`, the overload-set idiom): the
         // lambda's call, as on the closure itself. Two that take the arguments alike (`[](int)
         // {...}` twice) are an ambiguous call, as in C++, never the first one's.
@@ -10674,25 +11208,43 @@ auto GlobalScope::Impl::Walker::operatorFunction(P op, const Ty* lhs, const Ty* 
   return nullptr;
 }
 
-auto GlobalScope::Impl::Walker::threeWayDefaulted(const Ty* lhs, const Ty* rhs, uint32_t token) -> bool
+auto GlobalScope::Impl::Walker::threeWayDefaulted(const Ty* lhs, const Ty* rhs, uint32_t token, FunctionDecl** function, bool* member) -> bool
 {
   Subst subst;
   bool isMember;
   FunctionDecl* f = operatorFunction(P::Spaceship, lhs, rhs, token, 2, subst, isMember);
-  return f && (f->flags & DF_Default);
+  if (!f || !(f->flags & DF_Default))
+    return false;
+  if (function)
+    *function = f;
+  if (member)
+    *member = isMember;
+  return true;
 }
 
-auto GlobalScope::Impl::Walker::implicitEquality(const Ty* lhs, const Ty* rhs, uint32_t token) -> bool
+auto GlobalScope::Impl::Walker::implicitEquality(const Ty* lhs, const Ty* rhs, uint32_t token, FunctionDecl** function, bool* member) -> bool
 {
   const Ty* cls = types.unqualified(types.stripRef(lhs));
   if (!cls || cls->kind != TyKind::Class)
     return false;
   // A struct's implicit == (design.md 31): two of one struct, never another type converted to it.
   if (const Ty* other = rhs ? types.unqualified(types.stripRef(rhs)) : nullptr; other == cls && impl.hasImplicitEquality(cls))
+  {
+    if (function)
+      *function = nullptr;
     return true;
-  if (!threeWayDefaulted(cls, cls, token))
+  }
+  FunctionDecl* threeWay = nullptr;
+  bool threeWayMember = false;
+  if (!threeWayDefaulted(cls, cls, token, &threeWay, &threeWayMember))
     return false;
-  return impl.conversionRank(rhs, types.lref(types.qualified(cls, true, false))) < Impl::NotViable;
+  if (impl.conversionRank(rhs, types.lref(types.qualified(cls, true, false))) >= Impl::NotViable)
+    return false;
+  if (function)
+    *function = threeWay;
+  if (member)
+    *member = threeWayMember;
+  return true;
 }
 
 auto GlobalScope::Impl::Walker::deletedDefaultedEquality(const Ty* cls, uint32_t token, int level, const std::string& prefix) -> std::string
@@ -10783,19 +11335,27 @@ auto GlobalScope::Impl::Walker::rewrittenBeats(P op, FunctionDecl* f, const Subs
     return l == mine[0] && r == mine[1] && mineTemplate && g->templateParams.empty();
   };
   P with = op == P::EqEq || op == P::NotEq ? P::EqEq : P::Spaceship;
+  // (the winner, for a requirement's access check: rewrittenChosen)
+  auto wins = [&](FunctionDecl* g, bool member, bool reversed)
+  {
+    rewrittenChosen = g;
+    rewrittenMember = member;
+    rewrittenReversed = reversed;
+    return true;
+  };
   if (op != P::EqEq) // (`a == b`'s forward candidate is f itself)
   {
     Subst forward;
     bool forwardMember = false;
     if (FunctionDecl* g = operatorFunction(with, lhs, rhs, token, 2, forward, forwardMember))
       if (beats(g, impl.binaryOperatorRanks(g, forward, forwardMember, lhs, rhs), false))
-        return true;
+        return wins(g, forwardMember, false);
   }
   Subst reversed;
   bool reversedMember = false;
   if (FunctionDecl* g = operatorFunction(with, rhs, lhs, token, 2, reversed, reversedMember))
     if (beats(g, impl.binaryOperatorRanks(g, reversed, reversedMember, rhs, lhs), true))
-      return true;
+      return wins(g, reversedMember, true);
   return false;
 }
 
@@ -10810,6 +11370,9 @@ auto GlobalScope::Impl::Walker::overloadedOperator(P op, const Ty* lhs, const Ty
   // const char*)` binds the stream lvalue.
   operatorChosen = nullptr;
   operatorCall = OperatorCall::Undecided;
+  rewrittenChosen = nullptr;
+  rewrittenMember = false;
+  rewrittenReversed = false;
   // A left operand no reference is a prvalue (an lvalue came as T&, an xvalue as T&&): a member's object, for `&` beside `&&`.
   const Ty* prvalue = lhsOperand && lhsOperand->kind == TyKind::Class ? types.rref(lhsOperand) : nullptr;
   if (FunctionDecl* f = operatorFunction(op, lhsOperand ? lhsOperand : lhs, rhs, token, arity, subst, isMember, prvalue))
@@ -10835,6 +11398,19 @@ auto GlobalScope::Impl::Walker::overloadedOperator(P op, const Ty* lhs, const Ty
     operatorChosen = f;
     operatorIsMember = isMember;
     operatorCall = OperatorCall::Function;
+    // An operand its parameter takes by a converting constructor (checkCopyAmbiguity: `number == 5` through a member
+    // operator==(const Number&), beside implicit Number(i64) and Number(f64)).
+    if (f->templateParams.empty())
+    {
+      std::vector<std::pair<const Ty*, const Expr*>> taken; // (each parameter's operand, and the right one's expression)
+      if (!isMember)
+        taken.push_back({lhsOperand ? lhsOperand : lhs, nullptr});
+      if (arity == 2)
+        taken.push_back({rhs, rhsValue});
+      for (size_t i = 0; i < taken.size() && i < f->params.size(); ++i)
+        if (const Ty* p = taken[i].first ? impl.declaredTypeOf(f->params[i], subst.empty() ? nullptr : &subst, 0) : nullptr)
+          checkCopyAmbiguity(taken[i].first, p, token, taken[i].second);
+    }
     // The operands a template deduces from: a member's object is not one of them.
     std::vector<const Ty*> operands;
     if (!isMember)
@@ -10847,34 +11423,49 @@ auto GlobalScope::Impl::Walker::overloadedOperator(P op, const Ty* lhs, const Ty
   {
     // The comparisons C++ rewrites when the class defines no operator for them: `a != b` is
     // `!(a == b)`, `a < b` and the other orderings are `(a <=> b) < 0`, and a defaulted
-    // operator<=> gives `==` too.
+    // operator<=> gives `==` too. The function each calls through is kept, for a requirement's access check
+    // (rewrittenChosen; null for a struct's implicit ==).
+    auto rewritten = [&](FunctionDecl* g, bool member, bool reversed)
+    {
+      operatorCall = OperatorCall::Rewritten;
+      rewrittenChosen = g;
+      rewrittenMember = g && member;
+      rewrittenReversed = reversed;
+      return types.boolType();
+    };
+    FunctionDecl* g = nullptr;
+    bool gMember = false;
     switch (op)
     {
       case P::NotEq:
-        if (operatorFunction(P::EqEq, lhs, rhs, token, 2, subst, isMember) || threeWayDefaulted(lhs, rhs, token) ||
-            operatorFunction(P::EqEq, rhs, lhs, token, 2, subst, isMember) || implicitEquality(lhs, rhs, token) ||
-            implicitEquality(rhs, lhs, token))
-        {
-          operatorCall = OperatorCall::Rewritten; // `3 != id` through Id::operator==(int): the operands reversed
-          return types.boolType();
-        }
+        if ((g = operatorFunction(P::EqEq, lhs, rhs, token, 2, subst, isMember)))
+          return rewritten(g, isMember, false);
+        if (threeWayDefaulted(lhs, rhs, token, &g, &gMember))
+          return rewritten(g, gMember, false);
+        if ((g = operatorFunction(P::EqEq, rhs, lhs, token, 2, subst, isMember)))
+          return rewritten(g, isMember, true); // `3 != id` through Id::operator==(int): the operands reversed
+        if (implicitEquality(lhs, rhs, token, &g, &gMember))
+          return rewritten(g, gMember, false);
+        if (implicitEquality(rhs, lhs, token, &g, &gMember))
+          return rewritten(g, gMember, true);
         break;
       case P::EqEq:
-        if (threeWayDefaulted(lhs, rhs, token) || operatorFunction(P::EqEq, rhs, lhs, token, 2, subst, isMember) ||
-            implicitEquality(lhs, rhs, token) || implicitEquality(rhs, lhs, token))
-        {
-          operatorCall = OperatorCall::Rewritten;
-          return types.boolType();
-        }
+        if (threeWayDefaulted(lhs, rhs, token, &g, &gMember))
+          return rewritten(g, gMember, false);
+        if ((g = operatorFunction(P::EqEq, rhs, lhs, token, 2, subst, isMember)))
+          return rewritten(g, isMember, true);
+        if (implicitEquality(lhs, rhs, token, &g, &gMember))
+          return rewritten(g, gMember, false);
+        if (implicitEquality(rhs, lhs, token, &g, &gMember))
+          return rewritten(g, gMember, true);
         break;
       case P::Less: case P::Greater: case P::LessEq: case P::GreaterEq:
         // `minimum < scale` through scale's operator<=>(const double&) too: C++20's reversed
         // candidate, `0 < (scale <=> minimum)`.
-        if (operatorFunction(P::Spaceship, lhs, rhs, token, 2, subst, isMember) || operatorFunction(P::Spaceship, rhs, lhs, token, 2, subst, isMember))
-        {
-          operatorCall = OperatorCall::Rewritten;
-          return types.boolType();
-        }
+        if ((g = operatorFunction(P::Spaceship, lhs, rhs, token, 2, subst, isMember)))
+          return rewritten(g, isMember, false);
+        if ((g = operatorFunction(P::Spaceship, rhs, lhs, token, 2, subst, isMember)))
+          return rewritten(g, isMember, true);
         break;
       case P::Spaceship:
       {
@@ -10887,7 +11478,11 @@ auto GlobalScope::Impl::Walker::overloadedOperator(P op, const Ty* lhs, const Ty
             operands.push_back(rhs);
           operands.push_back(lhs);
           operatorCall = OperatorCall::Rewritten;
-          return returnTypeOfCall(f, isMember || !reversed.empty() ? &reversed : nullptr, none, nullptr, nullptr, &operands);
+          const Ty* type = returnTypeOfCall(f, isMember || !reversed.empty() ? &reversed : nullptr, none, nullptr, nullptr, &operands);
+          rewrittenChosen = f;
+          rewrittenMember = isMember;
+          rewrittenReversed = true;
+          return type;
         }
         break;
       }
@@ -11493,6 +12088,10 @@ auto GlobalScope::Impl::Walker::typeOfBinary(BinaryExpr* b) -> const Ty*
         break;
     }
   recordOperatorCall(b, t, b->lhs, b->rhs, call, callee, member);
+  // A comparison C++ rewrites (`a != b`, `a < b`, `3 == id`): the operator== or operator<=> it calls through, which no walk
+  // records on the node (codegen chooses it again), kept by a requirement's probe for its access (Impl::usedAt).
+  if (call == OperatorCall::Rewritten && probing && probedOperatorCalls && rewrittenChosen)
+    (*probedOperatorCalls)[b] = {rewrittenChosen, rewrittenMember, rewrittenReversed};
   return t;
 }
 
@@ -13195,7 +13794,7 @@ auto GlobalScope::Impl::Walker::checkTypeNamesNoVariable(Node* base, uint32_t to
                                              (why ? why : "`a * b;` and `a b;` declare b, `T f(a)` at namespace scope a function") + " (design.md 22)");
 }
 
-auto GlobalScope::Impl::Walker::walkParam(ParamDecl* p) -> void
+auto GlobalScope::Impl::Walker::walkParam(ParamDecl* p, bool instanceDefault) -> void
 {
   checkNotThis(p->name, p->token);
   checkNotNumberName(p->name, p->token, nullptr);
@@ -13206,8 +13805,15 @@ auto GlobalScope::Impl::Walker::walkParam(ParamDecl* p) -> void
   {
     bool outer = inDefaultArgument;
     inDefaultArgument = true;
+    const ParamDecl* outerDefault = defaultArgumentOf;
+    if (instanceDefault && p->defaultValue)
+      defaultArgumentOf = p; // (an instance's own parameter: its errors count where a call uses it)
     walkExpr(p->defaultValue);
     inDefaultArgument = outer;
+    // `void f(Number n = 5)`: the value copy-initialises the parameter in each call leaving it out
+    if (Expr* v = p->defaultValue; v && v->kind != NodeKind::BraceInitExpr && v->ty && v->ty->isKnown() && !types.isDependent(v->ty) && p->type)
+      checkCopyAmbiguity(argumentType(v, v->ty, types), typeOf(p->type), v->token, v);
+    defaultArgumentOf = outerDefault;
   }
   locals.push(p->name, p);
 }
@@ -13688,7 +14294,8 @@ auto GlobalScope::Impl::Walker::walkDecl(Decl* d) -> void
       }
       for (Decl* p : f->params)
       {
-        walkParam(static_cast<ParamDecl*>(p));
+        // (an instance's own default arguments, outside any other function's body: their errors count where a call uses them)
+        walkParam(static_cast<ParamDecl*>(p), activeSubst && !bodyOf && !initializedBy);
         checkTypeNamesNoVariable(static_cast<ParamDecl*>(p)->type, p->token); // (a function's own: not a function type's, `gcd(P1::num, P2::num)`, which may be a call)
       }
       walkType(f->trailingReturn);
@@ -13706,11 +14313,19 @@ auto GlobalScope::Impl::Walker::walkDecl(Decl* d) -> void
       checkConversionMark(f);
       checkEnumConstructor(f);
       Decl* initialized = f->ctorInits.empty() ? nullptr : impl.owningClassOf(f);
+      FunctionDecl* savedInitializedBy = initializedBy;
+      initializedBy = f; // (an instance's errors in them are its own: reportInInstance)
+      std::vector<Decl*> namedMembers; // (the members and bases its initializers name: demandDefaultConstructed, the rest)
+      std::vector<std::pair<const FunctionDecl::CtorInit*, Decl*>> namedBases;
       for (FunctionDecl::CtorInit& init : f->ctorInits)
       {
         if (initialized && initialized->kind == NodeKind::ClassDecl && absentMemberInit(static_cast<ClassDecl*>(initialized), init))
           continue; // a member a false `when` dropped: its initializer is not there either (design.md 19)
         Lookup l = impl.lookupQualified(init.member, scope, &locals, 0);
+        if (l.decl && l.decl->kind == NodeKind::VariableDecl && !(l.decl->flags & DF_Typedef))
+          namedMembers.push_back(l.decl);
+        else
+          namedBases.push_back({&init, l.decl});
         if (l.found == Found::No)
         {
           ++stats.namesUnresolved;
@@ -13729,13 +14344,18 @@ auto GlobalScope::Impl::Walker::walkDecl(Decl* d) -> void
         // `x{d}` with a double d for an int member: a brace initialization that narrows.
         if (init.braced && !init.isPack && l.decl && (l.decl->kind == NodeKind::VariableDecl || l.decl->kind == NodeKind::ClassDecl))
         {
-          const Ty* target = l.decl->kind == NodeKind::VariableDecl ? impl.declaredTypeOf(l.decl, activeSubst, 0) : impl.selfType(l.decl);
-          bool nested = init.args.size() == 1 && init.args[0] && init.args[0]->kind == NodeKind::BraceInitExpr;
-          Span<Expr*>& elements = nested ? static_cast<BraceInitExpr*>(init.args[0])->args : init.args;
-          if (target && !(nested && static_cast<BraceInitExpr*>(init.args[0])->text))
+          const Ty* target = l.decl->kind == NodeKind::VariableDecl ? impl.declaredTypeOf(l.decl, activeSubst, 0) : initializedBase(init, l.decl, f->token);
+          // (`m{.x = 1}`'s one argument is the member's list itself; `m{{3, 4}}`'s list is an element of it, which until
+          // 2026-12-01 was taken for the list as well)
+          bool packed = init.args.size() == 1 && init.args[0] && init.args[0]->kind == NodeKind::BraceInitExpr &&
+                        static_cast<BraceInitExpr*>(init.args[0])->text;
+          Span<Expr*>& elements = init.designated ? static_cast<BraceInitExpr*>(init.args[0])->args : init.args;
+          if (target && !packed)
           {
             packListText(elements, target, f->token); // `problem{4, "bad ", point}` for a member (or base)
             checkListNarrowing(elements, target);
+            if (!init.designated && !init.isPack)
+              checkListConstruction(target, elements, 0, !elements.empty() && elements[0] ? elements[0]->token : f->token); // `: number{1}`
           }
         }
         // `: f(l2)` for a member `const decltype(l1)& f`.
@@ -13750,7 +14370,7 @@ auto GlobalScope::Impl::Walker::walkDecl(Decl* d) -> void
         if (!init.braced && !init.isPack && l.decl)
         {
           const Ty* initialized = l.decl->kind == NodeKind::VariableDecl ? impl.declaredTypeOf(l.decl, activeSubst, 0)
-                                : l.decl->kind == NodeKind::ClassDecl  ? impl.selfType(l.decl)
+                                : l.decl->kind == NodeKind::ClassDecl  ? initializedBase(init, l.decl, f->token)
                                                                        : nullptr;
           if (initialized && initialized->kind == TyKind::Class && !types.isDependent(initialized))
           {
@@ -13766,6 +14386,9 @@ auto GlobalScope::Impl::Walker::walkDecl(Decl* d) -> void
             checkParenthesizedArray(init.args, initialized, f->token); // `values(4, 5)` (C++20)
         }
       }
+      if ((f->flags & DF_Constructor) && f->body && !(f->flags & DF_Default))
+        demandDefaultConstructed(f, namedMembers, namedBases);
+      initializedBy = savedInitializedBy;
       bool autoReturn = f->returnType && Impl::astMentionsAuto(f->returnType) && !f->trailingReturn;
       if (autoReturn)
       {
@@ -13897,52 +14520,7 @@ auto GlobalScope::Impl::Walker::walkDecl(Decl* d) -> void
       checkElidedBound(v, declared);
       if (v->init && !v->bracedInit)
         noteZeroNull(v->init, declared); // `Node* a = 0;`
-      if (v->init && declared && !impl.containsAuto(declared))
-        checkClosureTo(v->init, declared, v->token); // `Function<void()> f = [&] { ... text ... };`
-      if (v->init && declared && !impl.containsAuto(declared))
-      {
-        checkClosureConversion(v->init, declared, v->init->token); // `decltype(l1) f = l2;`, `const decltype(l1)& r = l2;`
-        if (v->init->kind == NodeKind::BraceInitExpr)
-          checkAggregateClosures(static_cast<BraceInitExpr*>(v->init), declared); // `Holder h{l2};`
-      }
-      // `int count = item;`, `Item* raw = item;`: a class copy-initializing a scalar (not `T x(args)` or a brace list,
-      // which take explicit conversion operators too).
-      if (v->init && declared && !impl.containsAuto(declared) && !v->bracedInit && v->init->kind != NodeKind::BraceInitExpr &&
-          !(v->init->kind == NodeKind::FunctionalCastExpr && static_cast<FunctionalCastExpr*>(v->init)->type == v->type))
-      {
-        checkClassToScalar(argumentType(v->init, initTy, types), declared, v->init->token, false, v->init);
-        checkExplicitCopy(argumentType(v->init, initTy, types), declared, v->init->token, v->init); // `Strict s = 5;` (an lvalue as one: `B&& x = a;` takes `implicit B(A&)`)
-      }
-      // `Problem p{4, "bad ", point};`, `Problem p = {4, "bad ", point};`: the list's elements for a Text constructor (design.md 14).
-      if (v->init && declared && !impl.containsAuto(declared) && v->init->kind == NodeKind::BraceInitExpr &&
-          static_cast<BraceInitExpr*>(v->init)->designators.empty() && !static_cast<BraceInitExpr*>(v->init)->text)
-        packListText(static_cast<BraceInitExpr*>(v->init)->args, declared, v->init->token);
-      if (v->init && declared && !impl.containsAuto(declared) && !v->bracedInit && v->init->kind == NodeKind::BraceInitExpr)
-        checkExplicitListCopy(static_cast<BraceInitExpr*>(v->init), declared); // `Strict s = {5};`
-      if (v->init && declared && !impl.containsAuto(declared) && v->bracedInit && v->init->kind == NodeKind::BraceInitExpr)
-        checkAggregateList(declared, static_cast<BraceInitExpr*>(v->init)); // `Target t{source};`, `P p{.name = "a"};`
-      if (v->init && declared && declared->kind == TyKind::Array && v->init->kind == NodeKind::FunctionalCastExpr && !static_cast<FunctionalCastExpr*>(v->init)->braced)
-        checkParenthesizedArray(static_cast<FunctionalCastExpr*>(v->init)->args, declared, v->init->token); // `int a[3](1, 2)` (C++20)
-      // `int x{1.5};`, `char c = {300};`, `int a[2] = {1, 2.5};`: a brace list narrowing an element.
-      if (v->init && declared && !impl.containsAuto(declared) && v->init->kind == NodeKind::BraceInitExpr &&
-          static_cast<BraceInitExpr*>(v->init)->designators.empty() && !static_cast<BraceInitExpr*>(v->init)->text)
-        checkListNarrowing(static_cast<BraceInitExpr*>(v->init)->args, declared);
-      // `int& r = c;` with `const int c`, `int& e{c};`: a non-const reference given a const object.
-      if (v->init && declared && declared->isReference() && !impl.containsAuto(declared) && !v->name.empty())
-      {
-        Expr* bound = v->init;
-        const Ty* boundTy = initTy;
-        if (v->bracedInit && bound->kind == NodeKind::BraceInitExpr && static_cast<BraceInitExpr*>(bound)->args.size() == 1)
-        {
-          bound = static_cast<BraceInitExpr*>(bound)->args[0];
-          boundTy = bound ? bound->ty : nullptr;
-        }
-        if (bound && bound->kind != NodeKind::BraceInitExpr && boundTy)
-        {
-          checkConstDropped(bound->token, std::string(symbols.name(v->name.last().symbol)), declared, argumentType(bound, boundTy, types));
-          checkTemporaryBound(bound->token, std::string(symbols.name(v->name.last().symbol)), declared, argumentType(bound, boundTy, types)); // `int& r = value();`
-        }
-      }
+      checkInitialization(v, v->init, initTy, declared);
       bool isDraft = declared && declared->kind == TyKind::Class && declared->decl && (declared->decl->attributes & ATTR_Draft);
       if ((!declared || isDraft || Impl::mentionsUnknown(declared)) && v->type && !probesSharedNodes())
       {
@@ -14136,6 +14714,61 @@ auto GlobalScope::Impl::Walker::walkDecl(Decl* d) -> void
     default: break;
   }
   locals.pop(mark);
+}
+
+// The checks of a variable's initializer init (v's own, or a copy of a class template's default member initializer an instance
+// uses: GlobalScope::instanceInitializer), of type initTy, against the type it initializes, declared: a closure's conversions, a
+// class copy-initializing a scalar, an explicit or ambiguous conversion, a brace list's (a Text constructor's elements, an
+// explicit constructor's, an aggregate's, an array's in parentheses, narrowing) and a reference's (to a const object, a
+// temporary).
+auto GlobalScope::Impl::Walker::checkInitialization(VariableDecl* v, Expr* init, const Ty* initTy, const Ty* declared) -> void
+{
+  if (init && declared && !impl.containsAuto(declared))
+    checkClosureTo(init, declared, v->token); // `Function<void()> f = [&] { ... text ... };`
+  if (init && declared && !impl.containsAuto(declared))
+  {
+    checkClosureConversion(init, declared, init->token); // `decltype(l1) f = l2;`, `const decltype(l1)& r = l2;`
+    if (init->kind == NodeKind::BraceInitExpr)
+      checkAggregateClosures(static_cast<BraceInitExpr*>(init), declared); // `Holder h{l2};`
+  }
+  // `int count = item;`, `Item* raw = item;`: a class copy-initializing a scalar (not `T x(args)` or a brace list,
+  // which take explicit conversion operators too).
+  if (init && declared && !impl.containsAuto(declared) && !v->bracedInit && init->kind != NodeKind::BraceInitExpr &&
+      !(init->kind == NodeKind::FunctionalCastExpr && static_cast<FunctionalCastExpr*>(init)->type == v->type))
+  {
+    checkClassToScalar(argumentType(init, initTy, types), declared, init->token, false, init);
+    checkExplicitCopy(argumentType(init, initTy, types), declared, init->token, init); // `Strict s = 5;` (an lvalue as one: `B&& x = a;` takes `implicit B(A&)`)
+  }
+  // `Problem p{4, "bad ", point};`, `Problem p = {4, "bad ", point};`: the list's elements for a Text constructor (design.md 14).
+  if (init && declared && !impl.containsAuto(declared) && init->kind == NodeKind::BraceInitExpr &&
+      static_cast<BraceInitExpr*>(init)->designators.empty() && !static_cast<BraceInitExpr*>(init)->text)
+    packListText(static_cast<BraceInitExpr*>(init)->args, declared, init->token);
+  if (init && declared && !impl.containsAuto(declared) && !v->bracedInit && init->kind == NodeKind::BraceInitExpr)
+    checkExplicitListCopy(static_cast<BraceInitExpr*>(init), declared); // `Strict s = {5};`
+  if (init && declared && !impl.containsAuto(declared) && v->bracedInit && init->kind == NodeKind::BraceInitExpr)
+    checkAggregateList(declared, static_cast<BraceInitExpr*>(init)); // `Target t{source};`, `P p{.name = "a"};`
+  if (init && declared && declared->kind == TyKind::Array && init->kind == NodeKind::FunctionalCastExpr && !static_cast<FunctionalCastExpr*>(init)->braced)
+    checkParenthesizedArray(static_cast<FunctionalCastExpr*>(init)->args, declared, init->token); // `int a[3](1, 2)` (C++20)
+  // `int x{1.5};`, `char c = {300};`, `int a[2] = {1, 2.5};`: a brace list narrowing an element.
+  if (init && declared && !impl.containsAuto(declared) && init->kind == NodeKind::BraceInitExpr &&
+      static_cast<BraceInitExpr*>(init)->designators.empty() && !static_cast<BraceInitExpr*>(init)->text)
+    checkListNarrowing(static_cast<BraceInitExpr*>(init)->args, declared);
+  // `int& r = c;` with `const int c`, `int& e{c};`: a non-const reference given a const object.
+  if (init && declared && declared->isReference() && !impl.containsAuto(declared) && !v->name.empty())
+  {
+    Expr* bound = init;
+    const Ty* boundTy = initTy;
+    if (v->bracedInit && bound->kind == NodeKind::BraceInitExpr && static_cast<BraceInitExpr*>(bound)->args.size() == 1)
+    {
+      bound = static_cast<BraceInitExpr*>(bound)->args[0];
+      boundTy = bound ? bound->ty : nullptr;
+    }
+    if (bound && bound->kind != NodeKind::BraceInitExpr && boundTy)
+    {
+      checkConstDropped(bound->token, std::string(symbols.name(v->name.last().symbol)), declared, argumentType(bound, boundTy, types));
+      checkTemporaryBound(bound->token, std::string(symbols.name(v->name.last().symbol)), declared, argumentType(bound, boundTy, types)); // `int& r = value();`
+    }
+  }
 }
 
 auto GlobalScope::Impl::Walker::declareLocal(Decl* d) -> void
@@ -14914,36 +15547,57 @@ auto GlobalScope::Impl::Walker::walkStmt(Stmt* s) -> void
     case NodeKind::ReturnStmt:
     {
       const Ty* t = walkExpr(static_cast<ReturnStmt*>(s)->value);
-      if (bodyOf && returnFrames.empty()) // (`return 0;` from a function returning T*: design.md 4)
+      // The function's own return, not a lambda's in it: in an instance's walk too, whose frame for the deduction of its
+      // return type is the function's (declaredReturnFrames). Until 2026-12-01 only where no frame was open, which no
+      // instance's walk is, so none of the checks below ran in a template's instance: `return {1.5};` from T = int,
+      // `return 5;` from a `T&` and `return this.held;` from a const member returning `T&` built silently.
+      bool own = bodyOf && returnFrames.size() == declaredReturnFrames;
+      bool asWritten = own && returnFrames.empty(); // (where its rewrites ran: a plain function's walk or a template's own)
+      // What the value copy-initialises: the function's result, or that of the lambda whose frame is the innermost, its return
+      // type written (`[]() -> Number { return 5; }`; until 2026-12-01 none was checked, in plain code either: `return {1.5};`
+      // from a lambda returning int, or `return 5;` from one returning int&, built silently).
+      const Ty* result = nullptr;
+      std::string resultName; // (in an error: "the result of f")
+      if (own)
         if (const Ty* ft = impl.declaredTypeOf(bodyOf, activeSubst, 0); ft && ft->kind == TyKind::Function)
         {
-          noteZeroNull(static_cast<ReturnStmt*>(s)->value, ft->inner);
-          // `return 5;` from a function returning Strict: a copy-initialisation of the result.
-          if (Expr* value = static_cast<ReturnStmt*>(s)->value; value && ft->inner && !impl.containsAuto(ft->inner) && !(bodyOf->flags & DF_Constructor))
+          if (asWritten)
+            noteZeroNull(static_cast<ReturnStmt*>(s)->value, ft->inner); // (`return 0;` from a function returning T*: design.md 4)
+          if (!(bodyOf->flags & DF_Constructor))
+            result = ft->inner;
+          if (uint32_t symbol = impl.functionSymbol(bodyOf->name); symbol != UINT32_MAX)
+            resultName = "the result of " + std::string(symbols.name(symbol));
+        }
+      if (!own && !lambdaReturns.empty() && lambdaReturns.back().frames == returnFrames.size())
+      {
+        result = lambdaReturns.back().declared;
+        resultName = "the result of the lambda";
+      }
+      // `return 5;` from a function returning Strict: a copy-initialisation of the result.
+      if (Expr* value = static_cast<ReturnStmt*>(s)->value; value && result && !impl.containsAuto(result))
+      {
+        if (value->kind == NodeKind::BraceInitExpr)
+        {
+          if (asWritten && static_cast<BraceInitExpr*>(value)->designators.empty() && !static_cast<BraceInitExpr*>(value)->text)
+            packListText(static_cast<BraceInitExpr*>(value)->args, result, value->token); // `return {4, "bad ", point};`
+          checkExplicitListCopy(static_cast<BraceInitExpr*>(value), result);
+          if (static_cast<BraceInitExpr*>(value)->designators.empty() && !static_cast<BraceInitExpr*>(value)->text)
+            checkListNarrowing(static_cast<BraceInitExpr*>(value)->args, result); // `return {1.5};` from a function returning int
+        }
+        else
+        {
+          if (asWritten)
+            objectThisWherePointer(value, result); // `return this;` from a function returning C*
+          checkExplicitCopy(t, result, value->token, value);
+          checkClosureConversion(value, result, value->token); // `return l2;` from a function returning `const decltype(l1)&`
+          // `int& get() const { return this->v; }`: the result, a non-const reference, given a const object.
+          if (result->isReference() && t && !resultName.empty())
           {
-            if (value->kind == NodeKind::BraceInitExpr)
-            {
-              if (static_cast<BraceInitExpr*>(value)->designators.empty() && !static_cast<BraceInitExpr*>(value)->text)
-                packListText(static_cast<BraceInitExpr*>(value)->args, ft->inner, value->token); // `return {4, "bad ", point};`
-              checkExplicitListCopy(static_cast<BraceInitExpr*>(value), ft->inner);
-              if (static_cast<BraceInitExpr*>(value)->designators.empty() && !static_cast<BraceInitExpr*>(value)->text)
-                checkListNarrowing(static_cast<BraceInitExpr*>(value)->args, ft->inner); // `return {1.5};` from a function returning int
-            }
-            else
-            {
-              objectThisWherePointer(value, ft->inner); // `return this;` from a function returning C*
-              checkExplicitCopy(t, ft->inner, value->token, value);
-              checkClosureConversion(value, ft->inner, value->token); // `return l2;` from a function returning `const decltype(l1)&`
-              // `int& get() const { return this->v; }`: the result, a non-const reference, given a const object.
-              if (ft->inner->isReference() && t)
-                if (uint32_t symbol = impl.functionSymbol(bodyOf->name); symbol != UINT32_MAX)
-                {
-                  checkConstDropped(value->token, "the result of " + std::string(symbols.name(symbol)), ft->inner, argumentType(value, t, types));
-                  checkTemporaryBound(value->token, "the result of " + std::string(symbols.name(symbol)), ft->inner, argumentType(value, t, types)); // `return 5;` for an int&
-                }
-            }
+            checkConstDropped(value->token, resultName, result, argumentType(value, t, types));
+            checkTemporaryBound(value->token, resultName, result, argumentType(value, t, types)); // `return 5;` for an int&
           }
         }
+      }
       if (!decltypeReturns.empty() && decltypeReturns.back())
         t = decltypeOf(static_cast<ReturnStmt*>(s)->value, t);
       else if (t && t->isKnown() && t->kind != TyKind::Pack && !t->isReference() && isLvalueExpression(static_cast<ReturnStmt*>(s)->value))
@@ -15040,7 +15694,15 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
       return record(e, formedOnly(types.boolType(), n->operand));
     }
     case NodeKind::LiteralExpr: return record(e, typeOfLiteral(static_cast<LiteralExpr*>(e)));
-    case NodeKind::ThisExpr: return record(e, thisType ? thisType : unknown(Why::Unsupported));
+    case NodeKind::ThisExpr:
+      // A static or a friend function's body has no object: `this` there is an error ([expr.prim.this] 3), never the
+      // code generator's "a member used outside a method" or "this sizeof".
+      if (!thisType && bodyOf && (bodyOf->flags & (DF_Static | DF_Friend)) && file && !probing && !substituting)
+        impl.reportCheckerError(file, e->token, "`this` in " + std::string(symbols.name(bodyOf->name.last().symbol)) + ", a " +
+                                                    ((bodyOf->flags & DF_Friend) ? "friend" : "static member") +
+                                                    " function, which has no object: name the object, or a data member in an "
+                                                    "unevaluated operand by its class (`sizeof This::x`)");
+      return record(e, thisType ? thisType : unknown(Why::Unsupported));
     case NodeKind::HeldExpr: return record(e, static_cast<HeldExpr*>(e)->holder->ty);
     case NodeKind::CallExpr: return record(e, typeOfCall(static_cast<CallExpr*>(e)));
     case NodeKind::IndexExpr:
@@ -15232,6 +15894,7 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
           if (FunctionDecl* f = pickOverload(r.decl, r.overloads, argTypes, &r.subst, objectOperand(i->base, b), ambiguous))
           {
             checkConstObjectCall(f, base, i->token); // (`o[0]` of a const or volatile o by a member without the qualifier)
+            recordObjectOperator(i, i->callee, ambiguous ? nullptr : f);
             return record(e, returnTypeOfCall(f, &r.subst, i->args, nullptr));
           }
         }
@@ -15385,6 +16048,9 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
         if (plain->kind != TyKind::Pointer && plain->kind != TyKind::Array &&
             impl.conversionRank(object, plain) < Impl::NotViable && !(impl.conversionRank(value, cls) < Impl::NotViable))
           return record(e, plain);
+        // (the value converts to the class: by one constructor, [expr.cond] 4, `flag ? number : 5`)
+        Expr* converted = a->kind == TyKind::Class ? c->else_ : c->then;
+        checkCopyAmbiguity(argumentType(converted, value, types), cls, converted->token, converted);
         return record(e, cls);
       }
       // Two classes: the one the other converts to, as C++ tries each way (`first && second ?
@@ -15408,7 +16074,11 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
         bool toB = impl.conversionRank(then, types.unqualified(b)) < Impl::NotViable;
         bool toA = impl.conversionRank(other, types.unqualified(a)) < Impl::NotViable;
         if (toB != toA)
+        {
+          Expr* converted = toB ? c->then : c->else_;
+          checkCopyAmbiguity(argumentType(converted, toB ? then : other, types), types.unqualified(toB ? b : a), converted->token, converted);
           return record(e, types.unqualified(toB ? b : a));
+        }
       }
       return record(e, then);
     }
@@ -15425,6 +16095,8 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
       // type ([over.over] 1, an explicit conversion), as an initializer's does; it took the first one
       bindTemplateAddresses(c->operand, t);
       operand = c->operand && c->operand->ty ? c->operand->ty : operand;
+      if (!castConstructs(t, c->operand, c->token)) // `(Number)2`
+        return unknown(Why::Overload);
       return record(e, formedOnly(probedCast(t, operand), c->operand));
     }
     case NodeKind::NamedCastExpr:
@@ -15440,6 +16112,8 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
       {
         bindTemplateAddresses(c->operand, t); // (`static_cast<long long (*)(long long)>(twice)`: as the C-style cast above)
         operand = c->operand && c->operand->ty ? c->operand->ty : operand;
+        if (!castConstructs(t, c->operand, c->token)) // `static_cast<Number>(1)`
+          return unknown(Why::Overload);
       }
       checkCastConst(c, operand, t); // `static_cast<S&&>(s)` of a const s
       return record(e, formedOnly(c->castKind == Kw::static_cast_ ? probedCast(t, operand) : t, c->operand));
@@ -15684,6 +16358,7 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
       if (l->returnType)
         result = typeOf(l->returnType);
       returnFrames.push_back(nullptr);
+      lambdaReturns.push_back({returnFrames.size(), result && !impl.containsAuto(result) ? result : nullptr});
       decltypeReturns.push_back(l->returnType && l->returnType->kind == NodeKind::AutoType && static_cast<AutoType*>(l->returnType)->isDecltypeAuto);
       // Its body whole, also in a retype along a statement path (retypePath), which is the function's statements alone:
       // walking only the body's declarations gave the lambda no return type, void, until 2026-11-30 (a `for constexpr`
@@ -15695,6 +16370,7 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
       markTextCapture(l, mark);
       const Ty* deduced = returnFrames.back();
       returnFrames.pop_back();
+      lambdaReturns.pop_back();
       decltypeReturns.pop_back();
       if (!result)
         result = deduced ? types.decay(deduced) : types.voidType();
@@ -15731,7 +16407,7 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
         instance = int64_t(h ? h : 1);
       }
       const Ty* lambdaTy = types.lambda(result, Span<const Ty*>{params.data(), uint32_t(params.size())}, l->closure, instance);
-      if (generic)
+      if (generic && !closuresKept)
       {
         Impl::LambdaEnv env;
         env.lambda = l;
@@ -15742,7 +16418,7 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
           env.subst = *activeSubst;
         env.tokens = &tokens;
         env.text = text;
-        env.file = file;
+        env.file = file ? file : lambdaFile;
         env.depth = instantiationDepth;
         std::lock_guard lock(impl.lambdaEnvMutex);
         impl.lambdaEnvs[lambdaTy] = std::move(env);
@@ -15931,6 +16607,8 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
       probe.thisType = thisType;
       probe.probing = true;
       probe.probedFile = file ? file : probedFile;
+      Impl::ProbedOperatorCalls operatorCalls; // (the operator functions it chooses, for their access)
+      probe.probedOperatorCalls = &operatorCalls;
       // In a template's own walk (or a function that is no template): a name nothing declares, unless a call's arguments
       // depend on the parameters (argument-dependent lookup finds its function in an instance, or none: the requirement
       // false), is this walk's error. An instance's probe sees the arguments, no longer what depends on them.
@@ -15973,7 +16651,7 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
         probe.walkType(copy); // (its names resolved, for their access)
         // (`typename W<int>::Short` with W<int> no such member: a dependent member of a class that is not, namesMissingMember)
         if (const Ty* ty = probe.typeOf(copy); !ty || !ty->isKnown() || probe.probeErrors != errorsBefore || impl.namesMissingMember(ty, 0) ||
-            (!impl.types.isDependent(ty) && !impl.namesOnlyAccessible(copy, bodyOf, context, self)))
+            (!impl.types.isDependent(ty) && !impl.namesOnlyAccessible(copy, bodyOf, context, self, &operatorCalls)))
           satisfied = false;
       }
       std::vector<const Ty*> resultTypes;
@@ -15984,7 +16662,7 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
         uint32_t errorsBefore = probe.probeErrors;
         const Ty* ty = probe.walkExpr(copy);
         if (!ty || !ty->isKnown() || probe.probeErrors != errorsBefore || probe.namesFunctionsWithoutTarget(copy) ||
-            (!impl.types.isDependent(ty) && !impl.namesOnlyAccessible(copy, bodyOf, context, self)))
+            (!impl.types.isDependent(ty) && !impl.namesOnlyAccessible(copy, bodyOf, context, self, &operatorCalls)))
           satisfied = false;
         else if (i < r->noexceptRequired.size() && r->noexceptRequired[i] && !impl.types.isDependent(ty) && !probe.inGenericTemplate())
         {

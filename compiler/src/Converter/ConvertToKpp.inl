@@ -7,6 +7,69 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
                          const std::filesystem::path& libraryDir, const std::filesystem::path& baseDir)
 {
   useTheBuildsWindowsNames(); // (LoadLibraryW ... in a build that defines UNICODE)
+  // A file's key is its root's name and its path below it (relativeTo): its overrides are found by it, and it is written
+  // at it, or with --convert-base below the path of the root of that name (outputKey). Roots that the keys cannot tell
+  // apart are an error, and nothing is written: with --convert-base, of two roots of one name the last one's path was
+  // taken for both, so the files of the other were written below it, and two files of one key were one output, silently
+  // (Unreal's TargetPlatform/Public and DerivedDataCache/Public, 2026-12-02).
+  convertErrors = 0;
+  {
+    std::error_code ec;
+    std::filesystem::path base = std::filesystem::absolute(baseDir, ec).lexically_normal();
+    auto belowBase = [&](const std::filesystem::path& r)
+    {
+      std::filesystem::path rel = r.lexically_relative(base);
+      return !baseDir.empty() && !rel.empty() && rel.native()[0] != '.';
+    };
+    std::map<std::string, std::filesystem::path> rootNamed; // a root's name -> its directory (a file's, given alone)
+    for (const auto& root : roots)
+    {
+      std::filesystem::path r = std::filesystem::absolute(root, ec).lexically_normal();
+      if (!std::filesystem::is_directory(r, ec))
+        r = r.parent_path();
+      std::string name = r.filename().generic_string();
+      if (name.empty())
+      {
+        // (A root written with a separator at its end, or `.`: its files' keys have no root's name, so --convert-base,
+        // which finds a root's path by its name, wrote them below the output's top, not at the root's path, silently.)
+        if (belowBase(r))
+        {
+          fprintf(stderr,
+                  "error: the root %s has no name (it ends with a separator), and --convert-base finds a root's path by its name: "
+                  "its files would be written below the output's top, not at its path; give the root without the separator at its end\n",
+                  root.generic_string().c_str());
+          ++convertErrors;
+        }
+        continue;
+      }
+      auto [named, added] = rootNamed.emplace(name, r);
+      if (!added && pathKeyOf(named->second) != pathKeyOf(r) && (belowBase(named->second) || belowBase(r)))
+      {
+        fprintf(stderr,
+                "error: the roots %s and %s are both named %s, and --convert-base finds a root's path by its name: the files of one "
+                "would be written below the other; give a directory above or below one of them as the root\n",
+                named->second.generic_string().c_str(), r.generic_string().c_str(), name.c_str());
+        ++convertErrors;
+      }
+    }
+    std::map<std::string, const ConvertInput*> keyed;
+    for (const ConvertInput& in : inputs)
+      if (!convertErrors && in.parsed && !in.parsed->isImported && in.path.string().rfind("<", 0) != 0)
+      {
+        auto [other, added] = keyed.emplace(relativeTo(in.path, roots), &in);
+        if (!added && pathKeyOf(other->second->path) != pathKeyOf(in.path))
+        {
+          fprintf(stderr,
+                  "%s: error: this file and %s are both %s, below roots of one name: a converted file is written at its key, its "
+                  "root's name and its path below it, by which its overrides are found, so the two would be one; give a directory above "
+                  "or below one of the roots\n",
+                  in.path.generic_string().c_str(), other->second->path.generic_string().c_str(), other->first.c_str());
+          ++convertErrors;
+        }
+      }
+    if (convertErrors)
+      return "Files written: 0\n";
+  }
   struct Piece
   {
     std::string text;
@@ -353,7 +416,6 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   // from the text, those in dropped #if branches too, so no header that may be included goes.
   // C: an #if name that nothing defines is undefined only where the library's undefined.txt says
   // the C build leaves it so; any other is an error, an #if the conversion may answer otherwise than C.
-  convertErrors = 0;
   if (configuration && configuration->impl->cBuild)
   {
     std::map<std::string, std::string> unknown; // name -> where first

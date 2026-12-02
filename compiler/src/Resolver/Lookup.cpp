@@ -294,8 +294,15 @@ auto GlobalScope::Impl::ensureBases(Scope* cls, int depth) -> void
       if (Scope* s = scopeOfType(t, cls->parent, &params, depth + 1))
         if (s != cls)
         {
-          bases.push_back(s);
           const Ty* bt = allParams.items.empty() ? nullptr : convertType(t, TypeContext{cls->parent, &allParams, nullptr}, depth + 1);
+          // A member of a class whose arguments are not known yet (`IsPtr<A>::Type`, convertType's dependentMember): no scope, as
+          // a parameter has none (`: T`), so that each instance's lookup finds the name in its own base (lookupInBaseInstances).
+          // The scope the lookup found is the primary's (FalseType, the base of IsPtr's primary), which lookupThroughBaseInstances
+          // kept as no specialization: until 2026-12-02 `ViaType<i32*>::Value` was FalseType's false, silently, where i32* picks
+          // IsPtr<T*> and its TrueType.
+          if (const Ty* u = bt ? types.unqualified(bt) : nullptr; u && u->kind == TyKind::DependentMember && !u->isDependentTrait())
+            continue;
+          bases.push_back(s);
           dependent.push_back(bt && types.isDependent(bt));
         }
     cls->baseScopes = std::move(bases);
@@ -1554,8 +1561,9 @@ auto GlobalScope::Impl::specializationPatterns(ClassDecl* c, Decl* primary, std:
   for (size_t i = 0; i < part.templateArgs.size(); ++i)
   {
     Node* a = part.templateArgs[i];
+    EarlierArguments earlier = EarlierArguments::of(primary ? primary->templateParams : Span<Decl*>{}, Span<const Ty* const>{out.data(), uint32_t(out.size())});
     const Ty* t = a && a->kind == NodeKind::PackType ? convertType(static_cast<PackType*>(a)->pattern, sctx, depth + 1)
-                                                     : templateArgument(a, parameterFor(primary, i), sctx, depth);
+                                                     : templateArgument(a, parameterFor(primary, i), sctx, depth, earlier.get());
     if (!t || !t->isKnown())
     {
       // `Width<T, EnableIfT<(sizeof(T) > 2)>>`: a value the parameters decide, which no type of the template's own
@@ -1813,7 +1821,9 @@ auto GlobalScope::Impl::matchPatterns(ClassDecl* c, Decl* primary, const std::ve
     TypeContext sctx{lexicalScopeOf(c), &own, &s, c->file ? c->file->tokens : nullptr, c->file ? c->file->text : std::string_view()};
     for (size_t i : deferred)
     {
-      const Ty* retyped = templateArgument(part.templateArgs[i], parameterFor(primary, i), sctx, depth + 1);
+      // (the earlier parameters' arguments the instance's, which the patterns before matched)
+      EarlierArguments earlier = EarlierArguments::of(primary ? primary->templateParams : Span<Decl*>{}, Span<const Ty* const>{args.data(), uint32_t(std::min(i, args.size()))});
+      const Ty* retyped = templateArgument(part.templateArgs[i], parameterFor(primary, i), sctx, depth + 1, earlier.get());
       if (!retyped || !retyped->isKnown() || types.isDependent(retyped) || !sameArgument(retyped, args[i]))
         return false;
     }

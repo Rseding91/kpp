@@ -142,6 +142,11 @@
   // (foundIn); empty when there is none. qualifierOut: the qualifier's type, when it was converted.
   Subst qualifierSubst(const QualifiedName& name, const TypeContext& ctx, int depth, Scope* foundIn = nullptr, const Ty** qualifierOut = nullptr);
 
+  // A constant template parameter's type under the arguments of the parameters before it (EarlierArguments' get), which
+  // it may name (`template<typename R, R (Obj::*m)()>` given `<double, &Obj::weight>`), as C++ substitutes them into it;
+  // names: those parameters by name, when not earlier's own. Null for a parameter that is no constant's.
+  const Ty* constantParamType(Decl* param, const Subst* earlier, const LocalStack* names, int depth);
+
   // A written template argument: a type, or a constant expression for a non-type parameter
   // (a Value type of the parameter's declared type), or unknown.
   // A function named as a constant template argument, for a parameter `float (*func)(float,

@@ -811,7 +811,7 @@ auto codegen::Emitter::conditionalAddress(Expr* x, const Ty* xt, const Ty* t, No
 {
   std::string addr = lvalue(x);
   std::string part = addr;
-  if (isClass(xt) && canonicalClass(xt, at) != canonicalClass(t, at) && !baseAddress(xt, t, addr, part, at))
+  if (isClass(xt) && !sameClass(xt, t, at) && !baseAddress(xt, t, addr, part, at))
     unsupported(at, "a conditional operand of a class derived from the result's, without the base");
   return part;
 }
@@ -1003,7 +1003,11 @@ auto codegen::Emitter::variableTemplateObject(NameExpr* n, VariableDecl* v, Node
   std::string spelled;
   for (const auto& pair : variableTemplateArgs(n, v, at).pairs)
     spelled += (spelled.empty() ? "" : ", ") + irString(pair.second);
-  std::string name = "@\"" + qualifiedName(v) + "<" + spelled + ">\"";
+  // A member variable template of a class template: an object for each instance of the class too, named by the instance
+  // as a static member of one is (globalForOnce). Until 2026-12-01 `Wrapper<1>::val<2>` and `Wrapper<2>::val<2>` were one
+  // object, "Wrapper::val<2>", holding the value of whichever module named it first: `*&Wrapper<2>::val<2>` read 3 for 4.
+  const Ty* holder = staticMemberClass(v, n, at, nullptr);
+  std::string name = "@\"" + (holder ? irString(holder) + "::" + sym(v->name.last().symbol) : qualifiedName(v)) + "<" + spelled + ">\"";
   if (!isConstValue(v))
   {
     // `template<class T> T value = T(3);`: one object for each arguments, whichever module names it
@@ -1018,6 +1022,22 @@ auto codegen::Emitter::variableTemplateObject(NameExpr* n, VariableDecl* v, Node
     {
       decls += "$" + name.substr(1) + " = comdat any\n";
       decls += name + " = linkonce_odr global " + llType(t, at) + " " + (value ? value->text : zeroImage(t, at)) + ", comdat\n";
+    }
+    return name;
+  }
+  // A class object (`template<i32 N> constexpr Point diagonal{N, N * 2};`, Unreal's `template <uint32 Index> inline
+  // constexpr TGetElementByIndex<Index> GetElementByIndex;`): one constant object for each arguments, its value the
+  // evaluator's, whichever module names it first. Until 2026-12-01 "a variable template whose value is not a constant".
+  if (const Ty* t = withCurrentArgs(types.unqualified(types.stripRef(n->ty))); t && isClass(t))
+  {
+    std::optional<ConstValue> c = foldConst(n);
+    std::optional<std::string> text = c && c->isObject() ? constantText(*c, t, at) : std::nullopt;
+    if (!text)
+      unsupported(at, "a variable template whose value is not a constant (" + qualifiedName(v) + ", an object of " + types.toString(t, &symbols) + ")");
+    if (declaredNames.claim(name))
+    {
+      decls += "$" + name.substr(1) + " = comdat any\n";
+      decls += name + " = linkonce_odr constant " + llType(t, at) + " " + *text + ", comdat" + alignSuffix(t, variableAlignment(v, v, at), at) + "\n";
     }
     return name;
   }

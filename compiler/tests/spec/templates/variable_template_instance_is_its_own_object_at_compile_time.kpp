@@ -1,0 +1,55 @@
+// spec: each instance of a variable template is an object of its own in a constant expression, as everywhere: its address is no other instance's (`&tenfold<1> != &tenfold<2>`), a read through it is that instance's value, a specialization's for the arguments it takes (of the specialization's own type), of a class template's member variable template too, and a member function called on a class object's instance runs on that object, `&this` its address; at run time the addresses are the same objects'; clang and g++ print the same
+// found merging master's a9867aeb (2026-12-01): `static_assert(diagonal<4>.sum() == 12);` became "a static assertion whose condition the compiler cannot evaluate yet", the member function running on an unset object of the template, and `&tenfold<1> == &tenfold<2>` held
+template<i32 N>
+constexpr i32 tenfold = N * 10;
+
+template<typename T>
+constexpr i32 width = 4;
+
+template<>
+constexpr i32 width<f64> = 8;
+
+template<typename T>
+constexpr i32 size = 1;
+
+template<typename T>
+constexpr i64 size<T*> = 2;
+
+template<i32 K>
+struct Wrapper
+{
+  template<i32 E>
+  static constexpr i32 val = E + K;
+};
+
+struct Point
+{
+  i32 x = 0;
+  i32 y = 0;
+
+  i32 sum() const { return this.x + this.y; }
+  const Point* self() const { return &this; }
+};
+
+template<i32 N>
+constexpr Point diagonal{N, N * 2};
+
+constexpr const i32* second = &tenfold<2>;
+static_assert(&tenfold<1> != &tenfold<2>);
+static_assert(*second == 20 && *&tenfold<3> == 30);
+static_assert(*&width<f64> == 8 && *&width<f32> == 4 && &width<f64> != &width<f32>);
+static_assert(std::isSame<decltype(*&size<i32*>), const i64&> && *&size<i32*> == 2 && *&size<i32> == 1);
+static_assert(*&Wrapper<1>::val<2> == 3 && &Wrapper<1>::val<2> != &Wrapper<2>::val<2>);
+static_assert(&diagonal<3> != &diagonal<4> && (&diagonal<4>)->y == 8);
+static_assert(diagonal<4>.sum() == 12 && diagonal<4>.self() == &diagonal<4> && diagonal<4>.self() != &diagonal<3>);
+
+const i32* firstOf() { return &tenfold<1>; }
+const i32* secondOf() { return &tenfold<2>; }
+
+i32 main()
+{
+  std::println(*secondOf(), " ", secondOf() == &tenfold<2>, " ", firstOf() == secondOf(), " ", *firstOf());
+  std::println(diagonal<5>.sum(), " ", diagonal<5>.self() == &diagonal<5>, " ", &diagonal<5> == &diagonal<6>);
+  std::println(*&width<f64>, " ", *&size<i32*>);
+  return 0;
+}

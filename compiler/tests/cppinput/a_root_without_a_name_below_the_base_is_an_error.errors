@@ -1,0 +1,1 @@
+has no name (it ends with a separator), and --convert-base finds a root's path by its name: its files would be written below the output's top, not at its path; give the root without the separator at its end

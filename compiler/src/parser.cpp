@@ -1158,14 +1158,16 @@ namespace
       size_t savedDiagnosticsForArg = out.diagnostics.size();
       if (Type* t = parseType())
       {
-        if (at(P::Comma) || at(P::Greater) || at(P::Shr) || at(P::GreaterEq) || at(P::ShrAssign) || at(P::Ellipsis))
+        // (Not at `>=`, which ends no list: a type followed by it is the start of a comparison, `Flag<N >= 2>`,
+        // `BoolType<IsConst<CT>::Value >= IsConst<T>::Value>` (RapidJSON's meta.h), read as an expression below.)
+        if (at(P::Comma) || at(P::Greater) || at(P::Shr) || at(P::ShrAssign) || at(P::Ellipsis))
           return t;
         if (at(P::LParen))
         {
           // Function type `R(Args...)`.
           Declarator d;
           parseFunctionSuffix(d);
-          if (!inRecovery && (at(P::Comma) || at(P::Greater) || at(P::Shr) || at(P::GreaterEq) || at(P::ShrAssign)))
+          if (!inRecovery && (at(P::Comma) || at(P::Greater) || at(P::Shr) || at(P::ShrAssign)))
           {
             FunctionType* f = node<FunctionType>(t->token);
             f->result = t;
@@ -1206,7 +1208,7 @@ namespace
           // is a constant (as `gcd(N, M)` is a call for one).
           size_t savedDiagnostics = out.diagnostics.size();
           Type* array = parseArraySuffixes(t);
-          if (!inRecovery && (at(P::Comma) || at(P::Greater) || at(P::Shr) || at(P::GreaterEq) || at(P::ShrAssign) || at(P::Ellipsis)))
+          if (!inRecovery && (at(P::Comma) || at(P::Greater) || at(P::Shr) || at(P::ShrAssign) || at(P::Ellipsis)))
           {
             uint32_t after = pos;
             std::vector<std::pair<uint32_t, Token>> typeSplits = splitsFrom(save);
@@ -1491,7 +1493,7 @@ namespace
         c->isConst = isConst;
         type = c;
       }
-      return parseTypeSuffixes(type);
+      return bareTypeDepth == depth ? type : parseTypeSuffixes(type);
     }
 
     // Whether the `^` at pos ends a type (`T^`, design.md "T^") rather than being exclusive or: what
@@ -3728,7 +3730,9 @@ namespace
         else
         {
           bool outer = inDefaultArgument;
+          Restore<ParamDecl*> defaultOfRestore(defaultArgumentOf);
           inDefaultArgument = true; // (`caller.line()` in it: the call site's line)
+          defaultArgumentOf = p;
           p->defaultValue = parseAssignment();
           inDefaultArgument = outer;
         }
@@ -3771,6 +3775,18 @@ namespace
         split = split || (defaulted && !param->defaultValue && !param->isPack) || (param->defaultValue && d.name.parts.size() > 1);
         defaulted = defaulted || param->defaultValue;
       }
+      // And so do the functions of the lambdas in their default arguments (LambdaExpr::ownFunction): the classes such a
+      // lambda's body declares see those template parameters, and an instance's copy of the function has its own copies of
+      // them, its arguments theirs (`struct Box { T a; };` in `template <typename T> usize f(std::Function<usize()> g = [] {
+      // ... })`, or in a default argument of a class template's member function).
+      if (!defaultArgumentFunctions.empty())
+        std::erase_if(defaultArgumentFunctions, [&](const std::pair<ParamDecl*, FunctionDecl*>& entry)
+        {
+          if (std::find(d.params.begin(), d.params.end(), entry.first) == d.params.end())
+            return false;
+          entry.second->parent = f;
+          return true;
+        });
       if (split)
         out.splitDefaults.push_back(f);
       f->flags |= flags | d.flags;
@@ -3816,6 +3832,11 @@ namespace
       if (at(P::Colon))
       {
         advance();
+        // Part of the function's body ([dcl.fct.def.general] 1): a closure made there is the function's, as one of its
+        // block's is (its parent, and so an instance's copy of it: the elements of a pack it captures, `[&args...]` of
+        // `TStaticArray(EInPlace, ArgTypes&&... Args) : TStaticArray{..., [&Args...](uint32) {...}}`).
+        Decl* initsParent = currentParent;
+        currentParent = f;
         std::vector<FunctionDecl::CtorInit> inits;
         for (;;)
         {
@@ -3835,9 +3856,10 @@ namespace
           else if (at(P::LBrace) && at(P::Dot, 1) && atIdent(2))
           {
             // `either{.ansi = literal}`, designators (Unreal's NameTypes.h): the braced list the member is
-            // made from, as the list of `either{{.ansi = literal}}` is
+            // made from, its one argument (designated; `either{{.ansi = literal}}`'s list is the member's argument)
             scratch.push_back(parseBraceInit());
             init.braced = true;
+            init.designated = true;
           }
           else if (accept(P::LBrace))
           {
@@ -3857,6 +3879,7 @@ namespace
             break;
         }
         f->ctorInits = makeSpanOf(inits);
+        currentParent = initsParent;
       }
       if (functionTry || at(Kw::try_))
       {
@@ -8713,6 +8736,11 @@ namespace
     // `int(x)`, `typename T::type{...}`, `decltype(x)::f()`, `Foo<T>::bar` where the name is a type-ish keyword.
     Expr* parseTypeAsExpr(uint32_t start)
     {
+      // `decltype(p)::size * 1000`: a decltype's member in an expression is a value's name, and the `*`, `&` or `...` after
+      // it the expression's, not a pointer's, reference's or pack's (until 2026-12-01 "a type where a value is expected").
+      Restore<int> bareRestore(bareTypeDepth);
+      if (at(Kw::decltype_))
+        bareTypeDepth = depth + 1;
       Type* t = parseType();
       if (!t)
       {
@@ -9139,7 +9167,36 @@ namespace
       for (const LambdaCapture& c : l->captures)
         if (c.init)
           declareLocal(c.symbol, false);
+      // Written outside any function (a global's or a static member's initializer, a data member's default, a default
+      // argument): its body's declarations and its init-captures belong to a function of their own, which stands for its
+      // call operator ([expr.prim.lambda.closure] 4), as those of a lambda written in a function belong to that function:
+      // its locals are what a lambda inside captures, its local aliases, classes and constants what a name in it finds.
+      // Until 2026-12-01 they belonged to the declaration around it (its namespace or class), so a local that a lambda
+      // inside captured was a global of its own to the code generator (`[&]` read its initializer's value: 15 where C++
+      // prints 25), and a local constant, alias or class named in the body the program's of that name (`using Cell = i8;`
+      // sized as a global Cell of i64).
+      Decl* aroundBody = currentParent;
+      FunctionDecl* own = nullptr;
+      if (!insideFunction())
+      {
+        own = decl<FunctionDecl>(start);
+        --out.declCount; // (no declaration written)
+        own->name = closure->name;
+        own->params = l->params;
+        for (const LambdaCapture& c : l->captures)
+          if (c.decl)
+            c.decl->parent = own;
+        l->ownFunction = own;
+        currentParent = own;
+        if (defaultArgumentOf)
+          defaultArgumentFunctions.push_back({defaultArgumentOf, own}); // (its function its parent, finishFunction)
+      }
       l->body = parseBlock();
+      if (own)
+      {
+        own->body = l->body;
+        currentParent = aroundBody;
+      }
       noteRole(bodyAt, FormatLambdaBody);
       return l;
     }
@@ -9260,6 +9317,10 @@ namespace
     uint32_t kwTest, kwCheck, kwRequire, kwMain, kwCBool, kwTestSuite, kwDepends, kwTags, kwKppText, kwTextSlot, kwGenerate, kwFail, kwRequireThrows, kwCheckThrows;
     bool inTest = false;      // In a test's body: check(...) and require(...) are statements.
     bool inDefaultArgument = false; // In a parameter's default argument: `caller.line()` is the call site's.
+    ParamDecl* defaultArgumentOf = nullptr; // The parameter whose default argument is being parsed.
+    // The functions of the lambdas outside any function in default arguments (LambdaExpr::ownFunction), each with its
+    // parameter, until finishFunction makes that parameter's function their parent.
+    std::vector<std::pair<ParamDecl*, FunctionDecl*>> defaultArgumentFunctions;
     std::unordered_set<uint32_t> testBodies; // The '{' of the bodies spliceAround wrote around (a test's).
     ParsedFile::TestSuite* currentSuite = nullptr; // The suite being parsed (design.md 8.7).
     // The test-related declarations parsed so far in this file, by name (testSuffix): a count of their own, so that a test added,
@@ -9325,6 +9386,9 @@ namespace
     // parseClassOrElaborated).
     std::vector<Diagnostic> allErrors;
     int depth = 0;
+    // The depth of the parseType whose type leaves its `*`, `&` and `...` to the expression around it (parseTypeAsExpr's of
+    // `decltype(p)::size * 1000`), or -1.
+    int bareTypeDepth = -1;
   public:
     bool externC = false; // Inside extern "C".
     Dialect dialect = Dialect::Cpp; // what the file is written in (parser.hpp)

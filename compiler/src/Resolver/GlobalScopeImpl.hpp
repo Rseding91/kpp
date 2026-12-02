@@ -389,6 +389,15 @@ namespace resolver_detail
 
     const Subst* get() const { return aligned ? &before : nullptr; }
 
+    // Those of params given args so far, one each in order (`args[k]` for `params[k]`).
+    static EarlierArguments of(Span<Decl*> params, Span<const Ty* const> args)
+    {
+      EarlierArguments e;
+      for (size_t k = 0; k < args.size() && k < params.size(); ++k)
+        e.add(params[k], args[k]);
+      return e;
+    }
+
     void add(Decl* param, const Ty* argument)
     {
       aligned = aligned && param && param->kind == NodeKind::TemplateParamDecl && !static_cast<TemplateParamDecl*>(param)->isPack && argument &&

@@ -956,7 +956,7 @@ auto codegen::Emitter::bindReferenceMember(const std::string& fieldAddr, const T
       std::vector<std::pair<std::string, uint32_t>> path;
       if (bound->kind == TyKind::Array ? given && given->kind == TyKind::Array && given->count == bound->count && llType(given, at) == llType(bound, at)
           : isClass(referenced) ? given && isClass(types.unqualified(given)) &&
-                                    (canonicalClass(types.unqualified(given), at) == canonicalClass(referenced, at) || basePath(types.unqualified(given), referenced, path, at))
+                                    (sameClass(given, referenced, at) || basePath(types.unqualified(given), referenced, path, at))
                                 : only->kind != NodeKind::BraceInitExpr)
         one = only;
     }
@@ -1034,8 +1034,7 @@ auto codegen::Emitter::bindReferenceMember(const std::string& fieldAddr, const T
       if (extended && object.isTemporary)
         extendedTemporaries.push_back(object.text);
       const Ty* referenced = refTy ? types.unqualified(types.stripRef(refTy)) : nullptr;
-      if (referenced && isClass(referenced) && !types.isDependent(referenced) && isClass(object.ty) &&
-          canonicalClass(object.ty, at) != canonicalClass(referenced, at))
+      if (referenced && isClass(referenced) && !types.isDependent(referenced) && isClass(object.ty) && !sameClass(object.ty, referenced, at))
         target = convert(object, referenced, at).text; // to the base, or through a conversion operator
     }
     else
@@ -1114,6 +1113,24 @@ auto codegen::Emitter::vptrAddresses(const std::string& addr, const StructInfo& 
   return out;
 }
 
+auto codegen::Emitter::constructFromInitializer(const std::string& addr, const Ty* t, const FunctionDecl::CtorInit& init,
+                                             Node* at) -> void
+{
+  // (until 2026-12-01 braces were taken for parentheses: `: values{5}` of a Vector made five elements and `: w{{3, 4}}`
+  // called W(i32, i32), where C++ calls W(const Size&), silently)
+  if (!init.braced || init.designated || init.isPack)
+  {
+    constructInto(addr, t, init.args, at);
+    return;
+  }
+  BraceInitExpr list{};
+  list.kind = NodeKind::BraceInitExpr;
+  list.token = !init.args.empty() && init.args[0] ? init.args[0]->token : at ? at->token : 0;
+  list.args = init.args;
+  Expr* whole = &list;
+  constructInto(addr, t, Span<Expr*>{&whole, 1}, at);
+}
+
 auto codegen::Emitter::initializeMembers(const std::string& addr, const Ty* t, Span<FunctionDecl::CtorInit> inits, Node* at, bool built) -> void
 {
   const StructInfo& info = structFor(t, at);
@@ -1169,7 +1186,7 @@ auto codegen::Emitter::initializeMembers(const std::string& addr, const Ty* t, S
     const QualifiedName& own = classDef(t->decl, at)->name;
     if (const FunctionDecl::CtorInit* self = own.empty() ? nullptr : initFor(own.last().symbol); self && !initializerNamesOther(t, *self, t, at))
     {
-      constructInto(addr, t, self->args, at);
+      constructFromInitializer(addr, t, *self, at);
       builtPart(addr, t); // (whole now: if the body throws, its destructor runs, [except.ctor] 4)
       return;
     }
@@ -1223,7 +1240,7 @@ auto codegen::Emitter::initializeMembers(const std::string& addr, const Ty* t, S
     else if (init && isLambda(bt) && init->args.size() == 1)
       withSingleElement(init->args[0], at, [&](Expr* one) { initializeFrom(baseAddr, bt, one, at); }); // `F(f)`: the closure's values, as a member's
     else if (init)
-      constructInto(baseAddr, bt, init->args, at);
+      constructFromInitializer(baseAddr, bt, *init, at);
     else if (hasUserConstructors(static_cast<ClassDecl*>(baseDef)))
       defaultConstruct(baseAddr, bt, at);
     else
@@ -1248,8 +1265,17 @@ auto codegen::Emitter::initializeMembers(const std::string& addr, const Ty* t, S
           if (const FunctionDecl::CtorInit* init = initFor(static_cast<VariableDecl*>(d)->name.last().symbol))
           {
             const Ty* ft = unionMemberType(t, d, at);
+            if (const BitfieldInfo* bits = bitfieldIn(info, d))
+            {
+              // `Packed(u32 v) : low(v) {}`: the value's low bits at the union's start, the rest zero (initializeBitfield)
+              if (init->args.size() > 1)
+                unsupported(at, "a union member initializer of several values");
+              std::set<size_t> zeroed;
+              initializeBitfield(addr, t, info, static_cast<VariableDecl*>(d), *bits, true, init->args.empty() ? nullptr : init->args[0], zeroed, at);
+              break;
+            }
             if (isClass(ft))
-              constructInto(addr, ft, init->args, at);
+              constructFromInitializer(addr, ft, *init, at);
             else if (enumConstructs(ft, init->args))
               constructEnum(addr, ft, init->args, at); // a kpp enum's constructor (kovarex, 2026-11-11)
             else if (init->args.empty())
@@ -1262,9 +1288,16 @@ auto codegen::Emitter::initializeMembers(const std::string& addr, const Ty* t, S
           }
     if (!named)
       for (Decl* d : info.fieldDecls)
-        if (d->kind == NodeKind::VariableDecl && static_cast<VariableDecl*>(d)->init && !bitfieldIn(info, d))
+        if (d->kind == NodeKind::VariableDecl && static_cast<VariableDecl*>(d)->init)
         {
           auto* v = static_cast<VariableDecl*>(d);
+          if (const BitfieldInfo* bits = bitfieldIn(info, d))
+          {
+            // `u32 low : 6 = 45;`: its low bits at the union's start, the rest zero (until 2026-12-01 none was set)
+            std::set<size_t> zeroed;
+            initializeBitfield(addr, t, info, v, *bits, false, nullptr, zeroed, at);
+            break;
+          }
           const Ty* ft = unionMemberType(t, d, at);
           if (const Ty* declared = global.typeOfDecl(v); !ft->isReference() && !(declared && declared->isReference()))
             withMemberInitializer(addr, t, v, [&](Expr* value) { initializeFrom(addr, ft, value, v, scalarContext(ft, v->bracedInit)); });
@@ -1322,7 +1355,7 @@ auto codegen::Emitter::initializeMembers(const std::string& addr, const Ty* t, S
     if (init)
     {
       if (isClass(ft))
-        constructInto(fieldAddr, ft, init->args, at);
+        constructFromInitializer(fieldAddr, ft, *init, at);
       else if (enumConstructs(ft, init->args))
         constructEnum(fieldAddr, ft, init->args, at); // `made(a, 1)`, `made()`: a kpp enum's constructor (kovarex, 2026-11-11)
       else if (isLambda(ft) && init->args.size() == 1)
@@ -1463,12 +1496,42 @@ auto codegen::Emitter::initializeAnonymous(const std::string& addr, const Ty* t,
     return;
   }
   auto* v = static_cast<VariableDecl*>(chosen);
-  if (v->bitfield) // (a union's layout has no bit-field places: it would be its whole member)
-    unsupported(at, "a bit field of an anonymous union initialised by a constructor");
   const FunctionDecl::CtorInit* init = nullptr;
   for (const FunctionDecl::CtorInit& i : inits)
     if (!i.member.empty() && i.member.last().symbol == v->name.last().symbol)
       init = &i;
+  if (v->bitfield)
+  {
+    // `Subset(u32 bits) : childBits(bits) {}`, `u32 low : 6 = 3;`: the value's low bits at the union's start (its
+    // layout's place for the field), the rest of it zero. (Until 2026-12-01 a union's layout had no bit-field places.)
+    const BitfieldInfo* place = bitfieldIn(structFor(t, at), v);
+    if (!place)
+      unsupported(at, "a bit field of an anonymous union initialised by a constructor");
+    BitfieldInfo bits = *place;
+    const Ty* memberTy = types.unqualified(types.stripRef(mt));
+    auto store = [&](Expr* e, Node* where)
+    {
+      if (!e)
+        return; // (no default member initializer: zero)
+      if (e->kind == NodeKind::BraceInitExpr)
+      {
+        auto* list = static_cast<BraceInitExpr*>(e);
+        if (list->args.empty())
+          return; // `{}`: zero, as the union already is
+        if (list->args.size() != 1)
+          unsupported(where, "a bit field initialised with a list of several values");
+        e = list->args[0];
+      }
+      storeBitfield(convert(rvalue(e), memberTy, where), addr, bits, where);
+    };
+    if (!init)
+      withMemberInitializer(addr, t, v, [&](Expr* value) { store(value, v); });
+    else if (size_t values = expandedCount(init->args, at); values == 1)
+      forEachExpanded(init->args, at, [&](Expr* one) { store(one, at); });
+    else if (values != 0)
+      unsupported(at, "this member initializer");
+    return;
+  }
   if (const Ty* declared = global.typeOfDecl(v); mt->isReference() || (declared && declared->isReference()))
     unsupported(at, "a reference member of an anonymous union");
   if (!init)
@@ -1477,7 +1540,7 @@ auto codegen::Emitter::initializeAnonymous(const std::string& addr, const Ty* t,
     return;
   }
   if (isClass(mt))
-    constructInto(addr, mt, init->args, at);
+    constructFromInitializer(addr, mt, *init, at);
   else if (enumConstructs(mt, init->args))
     constructEnum(addr, mt, init->args, at); // a kpp enum's constructor (kovarex, 2026-11-11)
   else if (size_t values = expandedCount(init->args, at); values == 0)
@@ -2036,7 +2099,14 @@ auto codegen::Emitter::constructInto(const std::string& addr, const Ty* t, Span<
     storeVptrs(addr, info);
     if (info.isUnion && designators.empty() && args.size() == 1 && !info.fieldDecls.empty())
     {
-      // `{nullptr}` for a union: its first member, at the union's start (Lua's TValue's Value).
+      // `{nullptr}` for a union: its first member, at the union's start (Lua's TValue's Value); a bit field's low bits
+      // there, the rest zero (`Packed{70}` of `u32 low : 6` is 6: its whole storage unit was 70 until 2026-12-01).
+      if (const BitfieldInfo* bits = bitfieldIn(info, info.fieldDecls[0]))
+      {
+        std::set<size_t> zeroed{0}; // (the union is zero already)
+        initializeBitfield(addr, t, info, static_cast<VariableDecl*>(info.fieldDecls[0]), *bits, true, args[0], zeroed, at);
+        return;
+      }
       initializeFrom(addr, unionMemberType(t, info.fieldDecls[0], at), args[0], at);
       return;
     }
@@ -2196,6 +2266,14 @@ auto codegen::Emitter::constructInto(const std::string& addr, const Ty* t, Span<
 auto codegen::Emitter::aggregateMembers(const StructInfo& info, ClassDecl* c) -> std::vector<Decl*>
 {
   std::vector<Decl*> members;
+  if (info.isUnion)
+  {
+    // A union's members each once (all of them share field 0, a bit field's storage unit too), an unnamed bit field none.
+    for (Decl* d : info.fieldDecls)
+      if (!(d->kind == NodeKind::VariableDecl && static_cast<VariableDecl*>(d)->bitfield && static_cast<VariableDecl*>(d)->name.empty()))
+        members.push_back(d);
+    return members;
+  }
   for (Decl* d : info.fieldDecls)
     if (d->kind == NodeKind::VariableDecl && bitfieldIn(info, d))
     {
@@ -2633,6 +2711,19 @@ auto codegen::Emitter::elementAs(const std::string& addr, const Ty* elementTy, c
 auto codegen::Emitter::elementMadeInto(const Ty* elementTy, const Ty* vt) -> bool
 {
   return isClass(types.unqualified(types.stripRef(vt))) && elementTy && !isAggregate(types.unqualified(types.stripRef(elementTy)));
+}
+
+auto codegen::Emitter::elementConstructsInto(const Ty* elementTy, const Ty* vt, Node* at) -> bool
+{
+  // (Until 2026-12-01 every element of another class went to elementAs, whose conversion takes a base's object and a
+  // conversion operator only: Unreal's `for (TArrayView<FNameDisplayLoad> LoadShard : LoadShards)` over TArrays was "a
+  // conversion from TArray<FNameDisplayLoad, FDefaultAllocator> to TArrayView<FNameDisplayLoad, int32>".)
+  if (!elementOfOtherClass(elementTy, vt, at))
+    return false;
+  const Ty* target = types.unqualified(types.stripRef(vt));
+  const Ty* et = types.unqualified(types.stripRef(elementTy));
+  std::vector<std::pair<std::string, uint32_t>> path;
+  return !basePath(et, target, path, at) && !conversionOperator(elementTy, target, at);
 }
 
 auto codegen::Emitter::makeFromElement(const std::string& slot, const Ty* cls, const std::string& elementAddr, const Ty* elementTy, Node* at) -> void
@@ -3731,8 +3822,8 @@ auto codegen::Emitter::initializeFrom(const std::string& addr, const Ty* t, Expr
                        !static_cast<FunctionalCastExpr*>(init)->braced);
       return;
     }
-    if (((init->kind == NodeKind::NamedCastExpr && static_cast<NamedCastExpr*>(init)->castKind == Kw::static_cast_) || init->kind == NodeKind::CastExpr) &&
-        sameClass && !init->ty->isReference())
+    if (sameClass && !init->ty->isReference() &&
+        ((init->kind == NodeKind::NamedCastExpr && static_cast<NamedCastExpr*>(init)->castKind == Kw::static_cast_) || init->kind == NodeKind::CastExpr))
     {
       // `static_cast<T>(e)` and `(T)e`, a prvalue of T: the object itself direct-initialized from e, as `T(e)`
       // is (C++17's guaranteed elision), never a temporary moved into it.

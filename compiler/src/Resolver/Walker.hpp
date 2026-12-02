@@ -91,10 +91,22 @@
     // to deduce): its returns give no type that frame waits for, so a `for constexpr` in it walks no element's body to
     // find one. SIZE_MAX outside such a body. (A lambda's body pushes a frame of its own: deducing again.)
     size_t declaredReturnFrames = SIZE_MAX;
+    // The lambdas whose bodies are being walked, the innermost last: returnFrames' size once the frame of each was pushed,
+    // and the return type written for it (`[]() -> Number { ... }`), null where it is deduced. A return in its body
+    // copy-initialises that type, checked as a function's result is.
+    struct LambdaReturn
+    {
+      size_t frames = 0;
+      const Ty* declared = nullptr;
+    };
+    std::vector<LambdaReturn> lambdaReturns;
     // Set on the scratch walkers that probe a requires-expression's requirements: an explicit
     // conversion of a class to a type that is no class (`bool(instance)`) is typed only when
     // the class has an operator for it, since a requirement holds exactly when it is valid.
     bool probing = false;
+    // Where a requirement's probe keeps the operator functions it chose, which it records on no node (recordOperatorCall)
+    // under an instance's arguments: their access is checked as a named function's (Impl::namesOnlyAccessible).
+    ProbedOperatorCalls* probedOperatorCalls = nullptr;
     // An expression statement's expression, whose value nothing uses: a `?->` there gives nothing (design.md 23a).
     const Expr* unusedValue = nullptr;
     // Reporting the names a requires-expression's requirements did not find (reportUndeclared): a class's member it has
@@ -183,7 +195,9 @@
     static ClassDecl* alternativeOf(const Ty* descriptor, size_t& index);
 
     TokenScope tokenScope; // this walker's file is where literals are read from, lookups included
+    Walker* outerOnStack = nullptr; // the walk this one is nested in on its thread (walkOnStack)
     Walker(Impl& impl, ResolveStats& stats, const std::vector<Token>& tokens, std::string_view text);
+    ~Walker() { walkOnStack = outerOnStack; }
 
     std::string_view spelling(uint32_t token) const;
     // A literal's spelling, from the file it was parsed from (the walk may be another file's).
@@ -215,6 +229,17 @@
     // the walk could not decide may be the discarded one, and a member of a class template's
     // instance that nothing calls is never instantiated in C++: Array<const char, N>::fill).
     void reportInInstance(uint32_t token, std::string message);
+    // Where an instance's copy a constant evaluation of the checker runs for this walk counts (ranInChecker), as an error
+    // reported here would (reportInInstance): plain code's (plain, counting), with what an instance's walk's errors belong to
+    // (in: its function, a generic lambda's copy for a call, its parameter for a default argument), or nowhere (neither: an
+    // `if constexpr` branch the walk could not decide). A probe asks for the walk it probes for, and an instance's walk with
+    // nothing of its own yet (a class's members' types, an initializer typed for its value) for the one that asked for it.
+    struct ConstAsker
+    {
+      const void* in = nullptr;
+      bool plain = false;
+    };
+    ConstAsker constAsker() const;
     void checkTestStatementName(const AssertStmt* a);
     // `check(a == b)`, `require(a < b)` in a test: the runner's __kppEqual (Less...) compares, so a comparison of no
     // operator fails in its body, at the runner's text (`<tests>.kpp`). Its error is the check's, at its operator.
@@ -309,7 +334,11 @@
     void reportTemplatesRejected(Decl* primary, const std::vector<Entry>* overloads, const std::vector<const Ty*>& argTypes, Span<Expr*> callArgs,
                                  const NamePart& name, const Subst* classSubst, const Ty* objectTy, uint32_t token);
     void reportNoMatchingMember(Decl* primary, const std::vector<Entry>* overloads, const Ty* objectTy, uint32_t symbol,
-                                const std::vector<const Ty*>& argTypes, uint32_t token);
+                                const std::vector<const Ty*>& argTypes, Span<Expr*> callArgs, const Subst* subst, const Ty* category,
+                                const NamePart* last, uint32_t token);
+    // The calls a call's walk stands for where an argument is typed as a whole pack (a fold's pattern): one per element.
+    enum class ElementCalls { None, Unknown, Each };
+    ElementCalls elementCalls(Span<Expr*> callArgs, std::vector<std::vector<const Ty*>>& calls);
     // The same for a function's call, by the name written (C++'s "no matching function for call"): `k(&c)` with
     // k(int*) and k(double*) is "no overload of k takes (char*)", where it was codegen's "a call that did not
     // resolve". Not where an argument is a brace list or names functions without a target (an overload set, a
@@ -869,18 +898,44 @@
     // ambiguousOnly: an ambiguous conversion alone is the error (the chosen function's argument, which an
     // ambiguous conversion kept viable, C++ [over.best.ics] 10).
     void checkClassToScalar(const Ty* from, const Ty* to, uint32_t token, bool ambiguousOnly = false, const Expr* source = nullptr);
-    // A construction of class t from args (a call of the class, a functional cast, `new T(args)`, a
-    // variable's direct initialization) that no constructor takes, or takes ambiguously: an error, by
-    // the rule codegen and the interpreter follow (chooseConstructor; design.md 24). Only in code
-    // walked where it is written (not a template's instance), and not from a class with a conversion
-    // operator (which may make the T the copy constructor takes): codegen still reports those.
+    // A construction of class t from args (a call of the class or of a type parameter, a functional cast, a cast,
+    // `new T(args)`, a variable's direct initialization) that no constructor takes, or takes ambiguously: an error, by
+    // the rule codegen and the interpreter follow (chooseConstructor; design.md 24). In a template's instance too, as
+    // its instance's error; not from a class with a conversion operator (which may make the T the copy constructor
+    // takes): codegen still reports those.
     void checkConstruction(const Ty* t, Span<Expr*> args, uint32_t token);
+    // The constructor of a class template's instance that a construction chose: checked in that instance (demandMember); a
+    // constructor template's instance for the arguments' types (instantiateFunction).
+    void demandConstructor(const Ty* c, FunctionDecl* chosen, const std::vector<const Ty*>& argTypes);
+    bool declaresConstructorTemplate(ClassDecl* def);
+    // A default construction of class t, and what constructor f leaves to them (the members and bases its initializers do
+    // not name): their default constructors demanded where a class template's instance declares one.
+    void demandDefaultConstruction(const Ty* t);
+    void demandDefaultConstructed(FunctionDecl* f, const std::vector<Decl*>& namedMembers,
+                                  const std::vector<std::pair<const FunctionDecl::CtorInit*, Decl*>>& namedBases);
+    // The class a base's initializer names (`: Leaf<B>(b)`), as code generation finds the base it initializes.
+    const Ty* initializedBase(const FunctionDecl::CtorInit& init, Decl* named, uint32_t token);
+    // `static_cast<Number>(1)`, `(Number)2`: a cast to a class is its construction from the operand (checkConstruction); in
+    // a requirement it is formed only where the class is constructible from it (false: the requirement is unmet).
+    bool castConstructs(const Ty* t, Expr* operand, uint32_t token);
     // A call of one plain function that takes its arguments neither by position nor by type, where why it does not by type
     // is known (impl.lastArgumentsByType.why: "its parameter mode is given twice by type ..."), design.md 32.
     void reportNotByType(const std::string& called, const std::vector<const Ty*>& argTypes, uint32_t token);
-    void checkAggregateElements(const Ty* t, Span<Expr*> elements, int depth = 0);
+    // A list's elements for class t (token: the list's, UINT32_MAX for the first element's): an aggregate's members take them,
+    // and a class with constructors one of those (checkListConstruction).
+    void checkAggregateElements(const Ty* t, Span<Expr*> elements, int depth = 0, uint32_t token = UINT32_MAX);
     // A braced list for a class: checkAggregateElements by position, checkDesignatedElements for one naming members.
     void checkAggregateList(const Ty* t, BraceInitExpr* list, int depth = 0);
+    // A list's construction of class c by a constructor ([over.match.list]): an InitializerList constructor that takes the
+    // elements, else the constructor that takes them as its arguments, two taking them equally well an error, as in
+    // parentheses (checkConstruction); a list among the elements is checked against the parameter that takes it.
+    void checkListConstruction(const Ty* c, Span<Expr*> elements, int depth, uint32_t token);
+    // The arguments of a construction of class c by chosen, one of its own constructors: each copy-initialises its
+    // parameter (checkCopyAmbiguity), a list among them constructs the parameter's class (checkListConstruction).
+    void checkArgumentCopies(const Ty* c, ClassDecl* def, FunctionDecl* chosen, Span<Expr*> args, const std::vector<const Ty*>& argTypes,
+                             int depth = 0);
+    // The arguments' types as an error names them, a list's as its elements' in braces (`{int32, .y = float}`).
+    std::string listedArguments(Span<Expr*> args, const std::vector<const Ty*>& argTypes);
     void checkDesignatedElements(const Ty* t, BraceInitExpr* list, int depth);
     // `new T`, `new T()`, `new (p) T()`, `new T[n]`: T's default constructor, one class t does not have an error, in
     // an instance too (as that instance's), where codegen said it "does not support" it, and inside the noexcept
@@ -939,6 +994,9 @@
     // codegen's error about something else, or for an aggregate its first member's initialization (`Foo f = 7;` was
     // Foo{7}). source: the value's expression where there is one (the literal 0 is a null pointer for a constructor's).
     void checkExplicitCopy(const Ty* from, const Ty* to, uint32_t token, const Expr* source = nullptr);
+    // A value copy-initialising `to`, of a class it converts to: two of its converting constructors taking the value equally
+    // well are an error ([over.match.copy], [over.best.ics] 10); from a class with a conversion operator not checked.
+    void checkCopyAmbiguity(const Ty* from, const Ty* to, uint32_t token, const Expr* source);
     // A class object copied or moved from a volatile one of its class: an error unless a constructor the class
     // declares takes one (the implicit ones take none, [class.copy.ctor] 7).
     void checkCopiedFromVolatile(const Ty* from, const Ty* to, uint32_t token);
@@ -948,6 +1006,9 @@
     // `Strict s = {5};`, `return {5};`: copy-list-initialisation whose chosen constructor is explicit
     // ([over.match.list]).
     void checkExplicitListCopy(BraceInitExpr* b, const Ty* to);
+    // A variable's initializer init (v's, or a copy of a class template's default member initializer an instance uses) checked
+    // against the type it initializes, declared (initTy: init's type, as the walk gave it): walkDecl's checks of it.
+    void checkInitialization(VariableDecl* v, Expr* init, const Ty* initTy, const Ty* declared);
     // `switch (flag)` on a class: it converts implicitly to an integer or an enum ([stmt.switch] 2, the conversion
     // codegen's chooseConversion takes; explicit by default, a marked one, design.md "Explicit by default",
     // rule 4). A typed union switches on its tag.
@@ -1105,6 +1166,26 @@
     // function otherwise. Inside a consteval function's own body it is evaluated with the call of
     // that function (its parameters are constants there).
     FunctionDecl* initializersOf = nullptr; // the constructor whose member initializers are walked
+    FunctionDecl* initializedBy = nullptr;  // the same, through their checks: an instance's errors there are its own
+    // A class template's default member initializer, static member's or variable template's initializer in an instance whose
+    // code uses it (GlobalScope::instanceInitializer): its errors are the instance's once that uses it, reported as walked
+    // (reportInInstance), the walk being made only then.
+    bool usedMemberInitializer = false;
+    // A walk of a copy that keeps another walk's closures (InstanceCopier::keepClosures): a generic lambda's environment, which
+    // types its call operator for each call, stays that walk's (GlobalScope::instanceInitializer's check of one holding a lambda).
+    bool closuresKept = false;
+    // A generic lambda's call operator for one call's arguments (runLambdaInstance): the copy of its body, whose errors are
+    // that instance's, counting once code generation emits it (reportInInstance; GlobalScope::lambdaInstance).
+    LambdaExpr* lambdaCopy = nullptr;
+    // A walk with no file of its own, whose errors go nowhere (GlobalScope::instanceInitializer's typing of an instance's
+    // copy): the file its generic lambdas' call operators are walked in for each call, where their errors count once code
+    // generation emits them (lambdaCopy).
+    const ParsedFile* lambdaFile = nullptr;
+    // A template instance's own parameter whose default argument is walked (walkParam, from walkDecl): the argument's errors,
+    // counting where a call of the instance uses it (reportInInstance; GlobalScope::defaultArgumentUsed), as C++ instantiates a
+    // default argument there alone, not with its function.
+    const ParamDecl* defaultArgumentOf = nullptr;
+    std::unordered_set<const Ty*> implicitDefaults; // the classes whose implicit default constructor's members were demanded
     bool insideConsteval() const;
     // Whether an immediate evaluation fails here (why: the evaluator's reason); not when it needs a
     // class layout, which is code generation's to know: not decided here.
@@ -1186,13 +1267,16 @@
     // For a member, subst is the substitution of its class and isMember is set.
     FunctionDecl* operatorFunction(P op, const Ty* lhs, const Ty* rhs, uint32_t token, size_t arity, Subst& subst, bool& isMember, const Ty* object = nullptr);
 
-    // Whether `lhs <=> rhs` is a defaulted operator<=>, which gives the class `==` as well.
-    bool threeWayDefaulted(const Ty* lhs, const Ty* rhs, uint32_t token);
+    // Whether `lhs <=> rhs` is a defaulted operator<=>, which gives the class `==` as well; that operator<=> in *function
+    // (and whether a member in *member) when it is.
+    bool threeWayDefaulted(const Ty* lhs, const Ty* rhs, uint32_t token, FunctionDecl** function = nullptr, bool* member = nullptr);
 
     // The `==` a defaulted operator<=> declares implicitly takes the class itself, so `alertType ==
     // AlertType::ALERTS_COUNT` converts the enumerator to an AlertType (whatever `<=>` the class
-    // also has for it): whether lhs's class has it and rhs converts to the class.
-    bool implicitEquality(const Ty* lhs, const Ty* rhs, uint32_t token);
+    // also has for it): whether lhs's class has it and rhs converts to the class. In *function, the
+    // operator<=> it is implied by (whose access it has, [class.compare.default] 4), null for a
+    // struct's implicit == (design.md 31).
+    bool implicitEquality(const Ty* lhs, const Ty* rhs, uint32_t token, FunctionDecl** function = nullptr, bool* member = nullptr);
 
     // Why C++ defines the defaulted operator== that compares two objects of class cls (its own `= default`, or the one
     // a defaulted operator<=> implies) as deleted ([class.compare.default] 2, [class.eq] 2), or nothing: a reference
@@ -1216,6 +1300,14 @@
     // overloadedOperator's decision (design.md 24): Function (operatorChosen), Rewritten, Builtin, or
     // Undecided when it found nothing.
     OperatorCall operatorCall = OperatorCall::Undecided;
+    // A comparison overloadedOperator rewrote (operatorCall Rewritten): the operator== or operator<=> it calls through,
+    // whose access C++ checks ([over.match.oper] 3.4, [class.access] 4; for the == a defaulted <=> implies, that <=>, whose
+    // access it has), whether a member, and whether it takes the operands reversed (`3 == id` as `id == 3`). Null for a
+    // struct's implicit == (design.md 31). Not recorded on the node (codegen chooses it again): typeOfBinary keeps it for a
+    // requirement's probe, whose access check reads it (Impl::ProbedOperatorCalls).
+    FunctionDecl* rewrittenChosen = nullptr;
+    bool rewrittenMember = false;
+    bool rewrittenReversed = false;
     // rhsValue: a binary operator's right operand, where there is one (an assignment's value, checkExplicitCopy's source).
     const Ty* overloadedOperator(P op, const Ty* lhs, const Ty* rhs, uint32_t token, size_t arity, bool countFailure = true, const Ty* lhsOperand = nullptr,
                                  const Expr* rhsValue = nullptr);
@@ -1301,12 +1393,17 @@
 
     // Records on an operator's node what it calls: call as the class branch decided it, else the
     // built-in operator when both operands are known and not dependent (a template's own walk leaves
-    // its dependent operators undecided). A probe of shared nodes records nothing.
+    // its dependent operators undecided). A probe of shared nodes records nothing on them; a requirement's
+    // probe keeps a function it chose in probedOperatorCalls, for its access.
     template<class E>
     void recordOperatorCall(E* e, const Ty* t, Expr* lhs, Expr* rhs, OperatorCall call, FunctionDecl* callee, bool member)
     {
       if (probesSharedNodes())
+      {
+        if (probedOperatorCalls && call == OperatorCall::Function && callee)
+          (*probedOperatorCalls)[e] = {callee, member};
         return;
+      }
       if (call == OperatorCall::Undecided && t && t->isKnown() && !types.isDependent(t))
       {
         auto plain = [&](Expr* x) { return !x || (x->ty && x->ty->isKnown() && !types.isDependent(x->ty)); };
@@ -1316,6 +1413,20 @@
       e->call = call;
       e->callee = call == OperatorCall::Function ? callee : nullptr;
       e->calleeMember = call == OperatorCall::Function && member;
+    }
+
+    // Records the operator[] a subscript, or the operator() a call of an object, chose (IndexExpr::callee,
+    // CallExpr::callOperator), as recordOperatorCall records an operator's function: a probe of shared nodes keeps it in
+    // probedOperatorCalls instead, for its access. Null: none chosen (ambiguous, or left to the instances).
+    void recordObjectOperator(Expr* e, FunctionDecl*& slot, FunctionDecl* f)
+    {
+      if (probesSharedNodes())
+      {
+        if (probedOperatorCalls && f)
+          (*probedOperatorCalls)[e] = {f, true};
+        return;
+      }
+      slot = f;
     }
 
     const Ty* typeOfBinaryOperator(BinaryExpr* b, OperatorCall& call, FunctionDecl*& callee, bool& member);
@@ -1408,7 +1519,7 @@
     // alias's or a function's result (null: a declaration's, how `a * b;` reads).
     void checkTypeNamesNoVariable(Node* base, uint32_t token, const char* why = nullptr);
 
-    void walkParam(ParamDecl* p);
+    void walkParam(ParamDecl* p, bool instanceDefault = false);
 
     void pushTemplateParams(Span<Decl*> params);
     // A type-constraint (`template <C T>`, `C auto`, `{ e } -> C<X>`) names a concept ([temp.param] 2, [dcl.spec.auto.general]
@@ -1582,6 +1693,7 @@
     sub.scope = env.scope;
     sub.thisType = env.thisType;
     sub.activeSubst = &full;
+    sub.lambdaCopy = l; // (its errors l's: until 2026-12-01 none was reported, `[](auto x) { Number n = x; }(1)` ran silently)
     sub.instantiationDepth = env.depth + 1;
     sub.locals.items = env.locals;
     for (const LambdaCapture& cap : l->captures)
@@ -1601,10 +1713,12 @@
     if (l->returnType)
       result = sub.typeOf(l->returnType);
     sub.returnFrames.push_back(nullptr);
+    sub.lambdaReturns.push_back({sub.returnFrames.size(), result && !containsAuto(result) ? result : nullptr});
     sub.decltypeReturns.push_back(l->returnType && l->returnType->kind == NodeKind::AutoType && static_cast<AutoType*>(l->returnType)->isDecltypeAuto);
     sub.walkStmt(l->body);
     const Ty* deduced = sub.returnFrames.back();
     sub.returnFrames.pop_back();
+    sub.lambdaReturns.pop_back();
     sub.decltypeReturns.pop_back();
     if (!result)
       result = deduced ? types.decay(deduced) : types.voidType();
@@ -1817,6 +1931,7 @@
       w.activeSubst = &s;
     if (Decl* cls = enclosingClassDecl(w.scope))
       w.thisType = types.pointer(s.empty() ? selfType(cls) : substitute(selfType(cls), s));
+    indexLambdaBodies(copy, scope, &s); // (the classes its lambdas declare: the copy's, as a function instance's are)
     w.walkExpr(copy);
     record->state.store(2, std::memory_order_release);
     record->state.notify_all();

@@ -1,0 +1,67 @@
+// spec: a class template's base named through a member of a trait whose arguments depend on the template's (`Truth<(IsPtr<A>::Value)>` and `!`, `&&`, `||`, `==` of such members, `IsPtr<A>::Type`, a base of a base so named, the base of a class nested in the template) is, in each instance, the one the instance's arguments pick: the member of the trait's specialization (found in its base Yes), not the primary's (found in No); also through RapidJSON's `AndExpr<C1, C2> : AndExprCond<C1::Value, C2::Value>::Type`; clang and g++ print the same
+// found writing a test of RapidJSON's internal/meta.h (2026-12-02): until then such a base was the one the primary's member picks, in every instance, silently (`BothPointers<i32*, i32*>::Value` and `PointerType<i32*>::Value` false): the template's bases were resolved once without its arguments, and a member found there in a class that is no template was taken for each instance's
+// The truth values of RapidJSON's internal/meta.h: a class template defined for both values, each giving itself as Type.
+template <bool Cond>
+struct BoolType
+{
+  static const bool Value = Cond;
+  using Type = BoolType;
+};
+using TrueType = BoolType<true>;
+using FalseType = BoolType<false>;
+
+template <typename T> struct IsPointer : FalseType {};
+template <typename T> struct IsPointer<T*> : TrueType {};
+template <typename T, typename U> struct IsSame : FalseType {};
+template <typename T> struct IsSame<T, T> : TrueType {};
+template <typename T> struct IsConst : FalseType {};
+template <typename T> struct IsConst<const T> : TrueType {};
+template <bool Cond1, bool Cond2> struct AndExprCond : FalseType {};
+template <> struct AndExprCond<true, true> : TrueType {};
+template <typename C1, typename C2> struct AndExpr : AndExprCond<C1::Value, C2::Value>::Type {};
+
+// A truth value only declared, its two explicit specializations deriving from classes that are no templates.
+struct No
+{
+  static const bool Value = false;
+  using Type = No;
+};
+struct Yes
+{
+  static const bool Value = true;
+  using Type = Yes;
+};
+template <bool B> struct Truth;
+template <> struct Truth<true> : Yes {};
+template <> struct Truth<false> : No {};
+template <typename T> struct IsPtr : No {};
+template <typename T> struct IsPtr<T*> : Yes {};
+template <typename T> struct IsI32 : No {};
+template <> struct IsI32<i32> : Yes {};
+
+template <typename A, typename B> struct BothPointers : Truth<(IsPtr<A>::Value && IsPtr<B>::Value)> {};
+template <typename A, typename B> struct EitherPointer : Truth<(IsPtr<A>::Value || IsPtr<B>::Value)> {};
+template <typename A> struct NotPointer : Truth<!IsPtr<A>::Value> {};
+template <typename A> struct Pointer : Truth<(IsPtr<A>::Value)> {};
+template <typename A> struct PointerIsTrue : Truth<(IsPtr<A>::Value == true)> {};
+template <typename A> struct Int : Truth<(IsI32<A>::Value)> {};
+template <typename A> struct PointerType : IsPtr<A>::Type {};
+template <typename A> struct ThroughPointerType : PointerType<A> {};
+template <typename A> struct Nested
+{
+  struct Inner : IsPtr<A>::Type {};
+};
+template <typename A> struct MoreConst : AndExpr<IsSame<const A, A>, IsConst<A>> {};
+template <typename A, typename B> struct Same : AndExpr<IsSame<A, B>, BoolType<(IsPointer<A>::Value || !IsPointer<A>::Value)>> {};
+
+i32 main()
+{
+  std::println("expression ", BothPointers<i32*, i32*>::Value, " ", BothPointers<i32*, i32>::Value, " ", EitherPointer<i32, i32*>::Value, " ",
+               EitherPointer<i32, i32>::Value, " ", NotPointer<i32*>::Value, " ", NotPointer<i32>::Value);
+  std::println("parenthesized ", Pointer<i32*>::Value, " ", Pointer<i32>::Value, " ", PointerIsTrue<i32*>::Value, " ", Int<i32>::Value, " ",
+               Int<i64>::Value);
+  std::println("member type ", PointerType<i32*>::Value, " ", PointerType<i32>::Value, " ", ThroughPointerType<i32*>::Value, " ",
+               ThroughPointerType<f32>::Value, " ", Nested<i32*>::Inner::Value, " ", Nested<i32>::Inner::Value);
+  std::println("and ", MoreConst<const i32>::Value, " ", MoreConst<i32>::Value, " ", Same<i32, i32>::Value, " ", Same<i32*, i32>::Value);
+  return 0;
+}
