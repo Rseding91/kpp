@@ -7418,7 +7418,10 @@ and before a body's `{` it keeps that brace on its own line under `braces = end-
   - for a pointer `nullptr`, or the value of `{p}`;
   - in template code, as its instances decide: one error where they agree, and where the type differs by instance
     (`ScriptObjectHelper<T>::SelectAction({a, b})`, a specialization's parameter each) no fix, each instance naming its
-    own, for a hand edit.
+    own, for a hand edit; but a class template's constructor written in its class that gives the braces to its own
+    instance, delegating (`: Range({}, last)`) or initializing a data member (`: compares({})`), gets the type as the
+    template writes it, the parameter's or member's dependent type (`Tenum{}`, `std::Span<SortFunction * const>{}`), which
+    every instance agrees on (until 2026-12-02 each instance named its own: OpenTTD's EnumRange, 32 instances, no fix).
   A list of two or more values that no constructor takes, for want of its elements' conversions to the InitializerList's
   type, is that conversion's error (`Box<Strict> b = {5, 6};`); `{a}` in a copy-initialization needs `implicit`,
   `{a, b}` and `{}` do not. The explicit checks run in template code too (a template's own walk for what is not

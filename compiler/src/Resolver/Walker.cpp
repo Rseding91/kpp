@@ -6851,9 +6851,9 @@ auto GlobalScope::Impl::Walker::checkDefaultConstruction(const Ty* t, uint32_t t
     demandDefaultConstruction(t); // `Holder<Number> h;`, `new Holder<Number>`
 }
 
-auto GlobalScope::Impl::Walker::checkConstruction(const Ty* t, Span<Expr*> args, uint32_t token) -> void
+auto GlobalScope::Impl::Walker::checkConstruction(const Ty* t, Span<Expr*> args, uint32_t token, Decl* initialized) -> void
 {
-  checkBracedConstruction(t, args); // (before the exit below: an instance's construction too)
+  checkBracedConstruction(t, args, initialized); // (before the exit below: an instance's construction too)
   // (a template instance's construction too, reported as its instance's (reportCheck): `Data(forward<A>(a)...)` and a
   // union enum class's creators were codegen's "a constructor of Data taking 1 arguments", the expansion counted once)
   if (probing || !file || file->isImported || inGenericTemplate() || !t || !t->isKnown() || types.isDependent(t))
@@ -8351,6 +8351,40 @@ auto GlobalScope::Impl::Walker::kppDeclSpelling(Decl* d, const std::vector<const
   return s + ">";
 }
 
+auto GlobalScope::Impl::Walker::spelledInItsTemplate(Decl* d, const Ty* to) -> std::string
+{
+  Type* core = !d                                  ? nullptr
+               : d->kind == NodeKind::ParamDecl    ? static_cast<ParamDecl*>(d)->type
+               : d->kind == NodeKind::VariableDecl ? static_cast<VariableDecl*>(d)->type
+                                                   : nullptr;
+  while (core && (core->kind == NodeKind::LRefType || core->kind == NodeKind::RRefType || core->kind == NodeKind::ConstType))
+    core = core->kind == NodeKind::LRefType   ? static_cast<LRefType*>(core)->referenced
+           : core->kind == NodeKind::RRefType ? static_cast<RRefType*>(core)->referenced
+                                              : static_cast<ConstType*>(core)->inner;
+  if (!activeSubst || !initializedBy || !to || !core || core->kind != NodeKind::NamedType || !d->file || !d->file->tokens)
+    return {};
+  // Both written in the class: the constructor walked (an out-of-line definition names the class's parameters by words of its
+  // own) and d (a member template's parameter is no class template's).
+  Decl* cls = Impl::enclosingClassDecl(scope);
+  Decl* owner = d->kind == NodeKind::ParamDecl ? d->parent : d;
+  if (!cls || cls->kind != NodeKind::ClassDecl || initializedBy->parent != cls || !owner || owner->parent != cls ||
+      (owner->kind == NodeKind::FunctionDecl && !owner->templateParams.empty()))
+    return {};
+  // (a trait's choice that the parameters make, `Conditional<isSame<P, nullptr_t>, A, B>`, is no type until an instance
+  // makes it: OpenTTD's GUIList::SortFunction)
+  const Ty* declared = impl.declaredTypeOf(d, nullptr, 0);
+  if (!declared || (!types.isDependent(declared) && !Impl::mentionsUnknown(declared)))
+    return {}; // (the same in every instance: spelledParameterType's spelling)
+  // (what the template's words make in this instance, the type the braces are given: the declaration's type under its
+  // arguments, as the call's own was found, and not the dependent type substituted, which keeps a dependent alias's
+  // choice unmade: OpenTTD's `std::Span<SortFunction * const>`, SortFunction a std::Conditional of the parameters)
+  const Ty* here = impl.declaredTypeOf(d, activeSubst, 0);
+  if (!here || types.unqualified(types.stripRef(here)) != types.unqualified(types.stripRef(to)))
+    return {};
+  uint32_t end = qualifiedNameEnd(d->file, core->token);
+  return end != UINT32_MAX ? Impl::spelledTokens(d->file, core->token, end) : std::string();
+}
+
 auto GlobalScope::Impl::Walker::spelledParameterType(ParamDecl* p, const Ty* to) -> std::string
 {
   Type* core = p ? p->type : nullptr;
@@ -8444,7 +8478,7 @@ auto GlobalScope::Impl::Walker::spelledParameterType(ParamDecl* p, const Ty* to)
   return kppSpelling(to ? types.unqualified(types.stripRef(to)) : nullptr);
 }
 
-auto GlobalScope::Impl::Walker::checkBracedArguments(FunctionDecl* f, const Ty* fnTy, const Span<Expr*>& args, std::vector<bool>* refused) -> void
+auto GlobalScope::Impl::Walker::checkBracedArguments(FunctionDecl* f, const Ty* fnTy, const Span<Expr*>& args, std::vector<bool>* refused, bool delegated) -> void
 {
   if (!explicitByDefaultOn() || probing || !f || !fnTy || fnTy->kind != TyKind::Function || !file || file->isImported || !file->tokens ||
       undecidedBranches > 0)
@@ -8467,7 +8501,7 @@ auto GlobalScope::Impl::Walker::checkBracedArguments(FunctionDecl* f, const Ty* 
       break;
     if (!args[i] || args[i]->kind != NodeKind::BraceInitExpr || !bracedArgumentNamesNoType(static_cast<BraceInitExpr*>(args[i]), fnTy->args[i]))
       continue;
-    refuseBracedArgument(static_cast<BraceInitExpr*>(args[i]), fnTy->args[i], p);
+    refuseBracedArgument(static_cast<BraceInitExpr*>(args[i]), fnTy->args[i], p, delegated ? p : nullptr);
     if (refused)
     {
       refused->resize(args.size());
@@ -8476,7 +8510,7 @@ auto GlobalScope::Impl::Walker::checkBracedArguments(FunctionDecl* f, const Ty* 
   }
 }
 
-auto GlobalScope::Impl::Walker::refuseBracedArgument(BraceInitExpr* b, const Ty* to, ParamDecl* p) -> void
+auto GlobalScope::Impl::Walker::refuseBracedArgument(BraceInitExpr* b, const Ty* to, ParamDecl* p, Decl* own) -> void
 {
   const Ty* t = types.unqualified(types.stripRef(to));
   uint32_t close = (*file->tokens)[b->token].is(P::LBrace) ? closingToken(file, b->token) : UINT32_MAX;
@@ -8497,7 +8531,17 @@ auto GlobalScope::Impl::Walker::refuseBracedArgument(BraceInitExpr* b, const Ty*
     else if (whole && b->args.size() == 1 && b->designators.empty() && last != UINT32_MAX)
       fix = Impl::spelledTokens(file, b->token + 1, last);
   }
-  else if (std::string type = !old.empty() ? spelledParameterType(p, to) : std::string(); !type.empty())
+  // In a class template's constructor, braces given to the same instance's own (`: Range({}, last)`, `: list({})`): the type
+  // as the template writes it, `Tenum{}`, `std::Span<SortFunction * const>{}`, which every instance agrees on, where until
+  // 2026-12-02 each named its own (ZoomLevel{}, VehicleType{}, ... in OpenTTD's 32 instances of EnumRange: "another in
+  // another instance, so no fix fits the line").
+  else if (std::string type = old.empty() ? std::string()
+                                          : [&]
+                                            {
+                                              std::string written = spelledInItsTemplate(own, to);
+                                              return !written.empty() ? written : spelledParameterType(p, to);
+                                            }();
+           !type.empty())
   {
     // An aggregate of one part that is an aggregate itself (Array's `T elements[N]`) given a list of two or more values:
     // the list relies on brace elision, initializing that part (`Array<C, 5>({ {1, 2}, {3, 4} })`, C++20's parenthesized
@@ -8539,7 +8583,7 @@ auto GlobalScope::Impl::Walker::refuseBracedArgument(BraceInitExpr* b, const Ty*
     impl.reportCheckerError(file, b->token, message);
 }
 
-auto GlobalScope::Impl::Walker::checkBracedConstruction(const Ty* t, const Span<Expr*>& args) -> void
+auto GlobalScope::Impl::Walker::checkBracedConstruction(const Ty* t, const Span<Expr*>& args, Decl* initialized) -> void
 {
   if (!explicitByDefaultOn() || probing || !t)
     return;
@@ -8554,14 +8598,18 @@ auto GlobalScope::Impl::Walker::checkBracedConstruction(const Ty* t, const Span<
   if (ctor && !ambiguous)
   {
     Subst s = impl.substFor(c);
-    checkBracedArguments(ctor, impl.declaredTypeOf(ctor, s.empty() ? nullptr : &s, 0), args);
+    // (`: Range({}, last)`: a constructor delegating to another of its own class, the same instance)
+    bool delegated = initialized && initialized->kind == NodeKind::ClassDecl && thisType && thisType->kind == TyKind::Pointer && thisType->inner &&
+                     types.unqualified(thisType->inner) == c;
+    checkBracedArguments(ctor, impl.declaredTypeOf(ctor, s.empty() ? nullptr : &s, 0), args, nullptr, delegated);
     return;
   }
   // `: color({r, g, b})`, `Color c({r, g, b})`: one list, which no declared constructor takes: the implicit copy or
   // move constructor's.
   if (!ctor && args.size() == 1 && args[0] && args[0]->kind == NodeKind::BraceInitExpr && !(inGenericTemplate() && !activeSubst) && file && !file->isImported &&
       file->tokens && undecidedBranches == 0 && bracedArgumentNamesNoType(static_cast<BraceInitExpr*>(args[0]), c))
-    refuseBracedArgument(static_cast<BraceInitExpr*>(args[0]), c, nullptr);
+    refuseBracedArgument(static_cast<BraceInitExpr*>(args[0]), c, nullptr,
+                         initialized && initialized->kind == NodeKind::VariableDecl ? initialized : nullptr); // (`: list({})`)
 }
 
 auto GlobalScope::Impl::Walker::checkExplicitArguments(FunctionDecl* f, const Ty* fnTy, const Span<Expr*>& args) -> void
@@ -14382,11 +14430,11 @@ auto GlobalScope::Impl::Walker::walkDecl(Decl* d) -> void
           {
             arrangeConstructionByType(initialized, init.args, f->token); // `: build(position, BuildMode::Forced)` (design.md 32)
             packText(init.args, textConstructor(initialized, init.args), f->token);
-            checkBracedConstruction(initialized, init.args); // `: origin(0, {1, 2})`
             // `: targetData(input)` that no constructor takes (until 2026-11-20 codegen's "does not support a
-            // constructor of SchedulableTargetData taking 1 arguments", once its (Deserialiser&) one was removed)
+            // constructor of SchedulableTargetData taking 1 arguments", once its (Deserialiser&) one was removed), and
+            // `: origin(0, {1, 2})`'s braces (checkBracedConstruction)
             if (!init.args.empty())
-              checkConstruction(initialized, init.args, init.args[0] ? init.args[0]->token : f->token);
+              checkConstruction(initialized, init.args, init.args[0] ? init.args[0]->token : f->token, l.decl);
           }
           if (initialized && initialized->kind == TyKind::Array && l.decl->kind == NodeKind::VariableDecl && !init.args.empty())
             checkParenthesizedArray(init.args, initialized, f->token); // `values(4, 5)` (C++20)

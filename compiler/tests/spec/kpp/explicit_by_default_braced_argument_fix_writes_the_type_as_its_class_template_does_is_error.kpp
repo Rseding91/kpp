@@ -1,0 +1,97 @@
+// spec: in a class template's constructor written in its class, the fix of braces given to the same instance's own, another of its constructors that it delegates to (`: Range({}, last)`) or a data member (`: compares({})`, a member template's constructor's too, its type through a dependent alias, a class template's member or a built-in trait's choice, `Conditional<...>`), writes the type as the template does (`Tenum{}`, `List<Compare* const>{}`): one fix that every instance agrees on; another instance's call (`Range<Weekday>({}, ...)` in Range<Tenum>) names that instance's type, and a constructor defined out of its class, whose own words name the class's parameters (E for Tenum), gets no fix where its instances' types differ
+// found by the OpenTTD thread (2026-12-02): with each instance's member initializers checked (#107), OpenTTD's `EnumRange(Tenum last) : EnumRange({}, last)` was "here ZoomLevel{}, another in another instance, so no fix fits the line" in each of its 32 instances, and GUIList's `sort_func_list({})` and `filter_func_list({})` were 12 errors naming no fix, each instance's own Span of a function pointer, which kpp's spelling of a type cannot write
+// kpp: --no-std
+// error: explicit_by_default_braced_argument_fix_writes_the_type_as_its_class_template_does_is_error.kpp:34: error: the braces of a function argument name their type: write `Tenum{}`, not `{}` (design.md "Explicit by default")
+// error: explicit_by_default_braced_argument_fix_writes_the_type_as_its_class_template_does_is_error.kpp:38: error: the braces of a function argument name their type: write `Weekday{}`, not `{}` (design.md "Explicit by default")
+// error: explicit_by_default_braced_argument_fix_writes_the_type_as_its_class_template_does_is_error.kpp:61: error: the braces of a function argument name their type: write `List<Compare* const>{}`, not `{}` (design.md "Explicit by default")
+// error: explicit_by_default_braced_argument_fix_writes_the_type_as_its_class_template_does_is_error.kpp:61: error: the braces of a function argument name their type: write `List<Filter* const>{}`, not `{}` (design.md "Explicit by default")
+// error: explicit_by_default_braced_argument_fix_writes_the_type_as_its_class_template_does_is_error.kpp:85: error: the braces of a function argument name their type, here Weekday{}, another in another instance, so no fix fits the line
+// no-warning: explicit_by_default_braced_argument_fix_writes_the_type_as_its_class_template_does_is_error.kpp:34: error: the braces of a function argument name their type, here
+// no-warning: explicit_by_default_braced_argument_fix_writes_the_type_as_its_class_template_does_is_error.kpp:61: error: the braces of a function argument name their type: List<
+enum class Weekday : u8
+{
+  Monday,
+  Tuesday,
+  Wednesday
+};
+
+enum class Month : u8
+{
+  January,
+  February
+};
+
+template<typename T> struct List
+{
+  T* data = nullptr;
+  usize size = 0;
+};
+
+template<typename Tenum> class Range
+{
+public:
+  Range(Tenum first, Tenum last) : first(first), last(last) {}
+  Range(Tenum last) : Range({}, last) {}
+
+  i32 width() const { return i32(this.last) - i32(this.first); }
+
+  static i32 weekdays() { return Range<Weekday>({}, Weekday::Wednesday).width(); }
+
+private:
+  Tenum first;
+  Tenum last;
+};
+
+template<bool B, typename A, typename C> struct Choose
+{
+  using Type = A;
+};
+
+template<typename A, typename C> struct Choose<false, A, C>
+{
+  using Type = C;
+};
+
+template<typename T, typename P = i32> class Sorter
+{
+public:
+  using Compare = Choose<sizeof(P) == 4, bool(const T&, const T&), bool(const T&, const T&, P)>::Type;
+  using Filter = Conditional<sizeof(P) == 4, bool(const T*), bool(const T*, P)>;
+
+  template<typename U = T> Sorter() : compares({}), filters({}) {}
+
+  usize count() const { return this.compares.size + this.filters.size; }
+
+private:
+  List<Compare* const> compares;
+  List<Filter* const> filters;
+};
+
+template<typename Tenum> class Stretch
+{
+public:
+  Stretch(Tenum first, Tenum last);
+  Stretch(Tenum last);
+
+  i32 width() const { return i32(this.last) - i32(this.first); }
+
+private:
+  Tenum first;
+  Tenum last;
+};
+
+template<typename E> Stretch<E>::Stretch(E first, E last) : first(first), last(last) {}
+
+template<typename E> Stretch<E>::Stretch(E last) : Stretch({}, last) {}
+
+i32 main()
+{
+  Range<Weekday> days(Weekday::Tuesday);
+  Range<Month> months(Month::February);
+  Sorter<i32> numbers;
+  Sorter<f64> reals;
+  Stretch<Weekday> week(Weekday::Wednesday);
+  Stretch<Month> year(Month::February);
+  return days.width() + months.width() + i32(numbers.count() + reals.count()) + Range<Month>::weekdays() + Range<Weekday>::weekdays() +
+         week.width() + year.width();
+}
