@@ -714,8 +714,9 @@ auto GlobalScope::Impl::convertsOnlyAccessibly(Node* node, FunctionDecl* fn, con
   }
 }
 
-auto GlobalScope::Impl::checkAccessIn(Decl* d, const Ty* self) -> void
+auto GlobalScope::Impl::checkAccessIn(Decl* d, const Ty* self, Node* root) -> void
 {
+  Node* top = root ? root : d;
   FunctionDecl* fn = d->kind == NodeKind::FunctionDecl ? static_cast<FunctionDecl*>(d) : nullptr;
   std::vector<Scope*> context;
   accessContext(d, context);
@@ -727,9 +728,9 @@ auto GlobalScope::Impl::checkAccessIn(Decl* d, const Ty* self) -> void
   std::unordered_set<const Node*> discarded;
   auto skipped = [&](Node* n)
   {
-    return discarded.count(n) || (n != d && n->kind == NodeKind::ClassDecl && !static_cast<ClassDecl*>(n)->isClosure);
+    return discarded.count(n) || (n != top && n->kind == NodeKind::ClassDecl && !static_cast<ClassDecl*>(n)->isClosure);
   };
-  forEachNodeExcept(d, [&](Node* n)
+  forEachNodeExcept(top, [&](Node* n)
   {
     if (skipped(n))
       return;
