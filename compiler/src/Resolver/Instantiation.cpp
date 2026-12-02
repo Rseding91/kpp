@@ -831,8 +831,13 @@ auto GlobalScope::Impl::templateArgument(Node* arg, Decl* param, const TypeConte
     if (constant)
     {
       Subst qs; // `Array<int, Bits<int16_t>::valueBits>`: the member under the instantiation's arguments
+      const Ty* qualifier = nullptr;
       if (an.parts.size() > 1 && (l.decl->kind == NodeKind::VariableDecl || l.decl->kind == NodeKind::EnumeratorDecl))
-        qs = qualifierSubst(an, ctx, depth + 1, l.foundIn);
+        qs = qualifierSubst(an, ctx, depth + 1, l.foundIn, &qualifier);
+      // (found in a class that is no template through a qualifier still dependent, an alias's too, `P::Value` with `using P =
+      // IsPtr<A>;`: no value yet, as constName has it)
+      if (qs.pairs.empty() && qualifier && (!qualifier->isKnown() || types.isDependent(qualifier) || mentionsUnknown(qualifier)))
+        return types.unknown();
       // `Instance<T, decltype(object->AsShared())::Mode>`: a static member of the class the decltype names (or of its base),
       // under that instance's arguments, as constName has it in an expression (Unreal's TDelegate::CreateSP; until
       // 2026-12-01 the member's initializer without them, no constant).

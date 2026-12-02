@@ -1759,8 +1759,19 @@ auto GlobalScope::Impl::constName(NameExpr* n, const TypeContext& ctx) -> std::o
   // `Bits<uint64_t>::count`: a static member of a class template, under that instantiation's
   // arguments.
   if (n->name.parts.size() > 1 && l.decl && (l.decl->kind == NodeKind::VariableDecl || l.decl->kind == NodeKind::EnumeratorDecl))
-    if (Subst qs = qualifierSubst(n->name, ctx, 1, l.foundIn); !qs.pairs.empty())
+  {
+    const Ty* qualifier = nullptr;
+    Subst qs = qualifierSubst(n->name, ctx, 1, l.foundIn, &qualifier);
+    if (!qs.pairs.empty())
       return memberConstant(l.decl, ctx, qs);
+    // Found in a class that is no template, through a qualifier whose arguments still depend on a parameter: no value yet, as
+    // templateArgument has a written argument's, for the class they pick is not known (`IsPtr<A>::Value`, found in FalseType,
+    // the base of IsPtr's primary, where A = i32* picks IsPtr<T*> and its TrueType). Until 2026-12-02 the primary's false
+    // whatever A: a class template's base `BoolType<(IsPtr<A>::Value)>` was BoolType<false> in every instance, silently
+    // (RapidJSON's internal/meta.h, whose `IsMoreConst` is such a base).
+    if (qualifier && (!qualifier->isKnown() || types.isDependent(qualifier) || mentionsUnknown(qualifier)))
+      return std::nullopt;
+  }
   // `S<3>::V`, `S<3>::E::A`: an enumerator of a class template's, under that instance's arguments.
   if (n->name.parts.size() > 1 && l.decl && l.decl->kind == NodeKind::EnumeratorDecl)
     if (Subst qs = qualifierSubst(n->name, ctx, 1, l.foundIn); !qs.pairs.empty())

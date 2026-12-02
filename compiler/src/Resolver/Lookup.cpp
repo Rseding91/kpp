@@ -294,8 +294,15 @@ auto GlobalScope::Impl::ensureBases(Scope* cls, int depth) -> void
       if (Scope* s = scopeOfType(t, cls->parent, &params, depth + 1))
         if (s != cls)
         {
-          bases.push_back(s);
           const Ty* bt = allParams.items.empty() ? nullptr : convertType(t, TypeContext{cls->parent, &allParams, nullptr}, depth + 1);
+          // A member of a class whose arguments are not known yet (`IsPtr<A>::Type`, convertType's dependentMember): no scope, as
+          // a parameter has none (`: T`), so that each instance's lookup finds the name in its own base (lookupInBaseInstances).
+          // The scope the lookup found is the primary's (FalseType, the base of IsPtr's primary), which lookupThroughBaseInstances
+          // kept as no specialization: until 2026-12-02 `ViaType<i32*>::Value` was FalseType's false, silently, where i32* picks
+          // IsPtr<T*> and its TrueType.
+          if (const Ty* u = bt ? types.unqualified(bt) : nullptr; u && u->kind == TyKind::DependentMember && !u->isDependentTrait())
+            continue;
+          bases.push_back(s);
           dependent.push_back(bt && types.isDependent(bt));
         }
     cls->baseScopes = std::move(bases);
