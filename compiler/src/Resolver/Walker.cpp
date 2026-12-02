@@ -3374,10 +3374,19 @@ auto GlobalScope::Impl::Walker::checkClassConstraints(NamedType* t, const Lookup
                                                 : named + ": the requires clause of " + impl.debugName(klass->name.last().symbol) + " cannot be evaluated");
 }
 
-auto GlobalScope::Impl::Walker::checkTemplateArgumentCount(NamedType* t, const Lookup& l) -> void
+auto GlobalScope::Impl::Walker::checkTemplateArgumentCount(NamedType* t, const Lookup& found) -> void
 {
   const NamePart& last = t->name.last();
-  if (!last.hasTemplateArgs || !l.decl || !file)
+  if (!last.hasTemplateArgs || !found.decl || !file)
+    return;
+  // An alias's own name in its type, and an elaborated name, are what is around the alias, as convertType has them:
+  // `using Option = Option<DataType>;` names the base's member template Option (the game's LuaEventFiltersInstance).
+  Lookup l = found;
+  bool alias = l.decl->kind == NodeKind::UsingAliasDecl || (l.decl->kind == NodeKind::VariableDecl && (l.decl->flags & DF_Typedef));
+  if (alias && t->name.parts.size() == 1 &&
+      (t->elaborated || (l.decl->kind == NodeKind::UsingAliasDecl ? static_cast<UsingAliasDecl*>(l.decl)->type : static_cast<VariableDecl*>(l.decl)->type) == t))
+    l = impl.lookupPastAlias(l.decl, t->name.parts[0].symbol, 0);
+  if (!l.decl)
     return;
   Decl* def = l.decl->kind == NodeKind::ClassDecl && l.scope && l.scope->owner && l.scope->kind == ScopeKind::Class ? l.scope->owner : l.decl;
   if (def->kind == NodeKind::ClassDecl && l.overloads)
@@ -3387,7 +3396,16 @@ auto GlobalScope::Impl::Walker::checkTemplateArgumentCount(NamedType* t, const L
     return;
   Span<Decl*> params = def->kind == NodeKind::ClassDecl ? impl.effectiveParams(def) : def->templateParams;
   if (params.empty())
-    return; // not a template: other errors say so
+  {
+    // `Plain<int>`, `std::StringView<char, CaseInsensitiveCharTraits>`: arguments for a class or an alias that is no
+    // template, as in C++ (g++'s "'Plain' is not a template"). Until 2026-12-02 no error said so: the name was a type of
+    // its own with the class's members, whose member functions' calls named functions nothing defines (clang's "use of
+    // undefined value" in the IR, for OpenTTD's `std::basic_string_view<char, CaseInsensitiveCharTraits>`).
+    size_t given = last.templateArgs.size();
+    impl.reportCheckerError(file, t->token, impl.debugName(last.symbol) + " is not a template: it takes no template arguments, " + std::to_string(given) +
+                                                " given");
+    return;
+  }
   size_t enclosing = def->kind == NodeKind::ClassDecl ? impl.enclosingParamCount(def) : 0; // (an enclosing class template's, first)
   bool pack = static_cast<TemplateParamDecl*>(params[params.size() - 1])->isPack;
   size_t given = 0;

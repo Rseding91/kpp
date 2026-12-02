@@ -523,7 +523,7 @@
     // `UniquePtr<Thing, CountingDeleter>` with a one-parameter UniquePtr: more template arguments
     // than the class (or alias) template has parameters, and no pack to take the rest, is a
     // compile error, as in C++ (the extra argument was dropped silently).
-    void checkTemplateArgumentCount(NamedType* t, const Lookup& l);
+    void checkTemplateArgumentCount(NamedType* t, const Lookup& found);
 
     // `InfiniteRectangle<double>` with `template<ConvertibleToBool T> class InfiniteRectangle`: a
     // class template's constrained parameter checked for the arguments written, as C++ checks it

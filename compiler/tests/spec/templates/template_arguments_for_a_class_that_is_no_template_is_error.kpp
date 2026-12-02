@@ -1,0 +1,70 @@
+// spec: template arguments for a class or an alias that is no template are an error, as in C++ (g++'s "'Plain' is not a template"): a global's type, a parameter's, a local's, an alias's, and the library's StringView, which has no character traits; a class template's explicit specialization (named in itself too), a member class of a class template's instance and an alias named like the base's member template it names (`using Option = Option<T>;`) are named with their arguments as before; until 2026-12-02 no error said so: the name was a type of its own with the class's members, and a call of a member function named a function nothing defines (clang's "use of undefined value '@std::StringView<char, CaseInsensitiveTraits>::find(std::StringView, uint64) const'" in the IR)
+// openttd: string.cpp's `typedef std::basic_string_view<char, CaseInsensitiveCharTraits> CaseInsensitiveStringView;`: "no overload of std::StringView<char, CaseInsensitiveCharTraits>::compare takes (std::StringView<char, CaseInsensitiveCharTraits>)"
+// error: template_arguments_for_a_class_that_is_no_template_is_error.kpp:58: error: Plain is not a template: it takes no template arguments, 1 given
+// error: template_arguments_for_a_class_that_is_no_template_is_error.kpp:59: error: Alias is not a template: it takes no template arguments, 1 given
+// error: template_arguments_for_a_class_that_is_no_template_is_error.kpp:63: error: Plain is not a template: it takes no template arguments, 2 given
+// error: template_arguments_for_a_class_that_is_no_template_is_error.kpp:64: error: StringView is not a template: it takes no template arguments, 2 given
+struct Plain
+{
+  i32 x = 0;
+};
+
+using Alias = Plain;
+
+struct CaseInsensitiveTraits
+{
+};
+
+template<typename T>
+struct Box
+{
+  T value{};
+  Box<T>* next = nullptr;
+};
+
+template<>
+struct Box<i32>
+{
+  i32 special = 5;
+  Box<i32>* next = nullptr;
+};
+
+template<typename T>
+struct Outer
+{
+  struct Inner
+  {
+    T t{};
+  };
+};
+
+struct Filters
+{
+  template<typename T>
+  struct Option
+  {
+    T value{};
+  };
+};
+
+template<typename T>
+struct Instance : Filters
+{
+  using Option = Option<T>;
+
+  Option option;
+};
+
+Plain<i32> global;
+i32 use([[maybe_unused]] Alias<i32> a) { return 0; }
+
+i32 main()
+{
+  Plain<i32, i32> local;
+  std::StringView<char, CaseInsensitiveTraits> view{"Ab", 2};
+  Box<i32> special;
+  Box<f64> box;
+  Outer<i32>::Inner inner;
+  Instance<i32> instance;
+  return local.x + i32(view.size()) + global.x + special.special + i32(box.value) + inner.t + instance.option.value;
+}
