@@ -1,0 +1,70 @@
+// spec: a member template named through another instance of its class in the class's own template (`Box<i32>::With<T>` in a member of Box<i8>) has the arguments written as the code naming it has them, the qualifier's arguments only in its own type: With<i8> of Box<i32>, Pair<i8, i32>; so a member class template, an alias naming the class with its arguments, a constant parameter's (`Grid<4>::Cell<N>` in Grid<2>) and an alias over one, a pack's (`List<i64>::Append<Ts...>`), a local's type and a type compared as a constant; clang and g++ print the same
+template <typename A, typename B>
+struct Pair
+{
+  static i32 code() { return i32(sizeof(A)) * 10 + i32(sizeof(B)); }
+};
+
+template <typename T>
+struct Box
+{
+  template <typename U>
+  using With = Pair<U, T>;
+
+  template <typename U>
+  struct Node
+  {
+    static i32 code() { return i32(sizeof(U)) * 10 + i32(sizeof(T)); }
+    i32 value() const { return This::code(); }
+  };
+
+  template <typename U>
+  using Again = Box<U>;
+
+  template <typename U>
+  static i32 code() { return i32(sizeof(U)) * 10 + i32(sizeof(T)); }
+
+  static i32 alias() { return Box<i32>::With<T>::code(); }
+  static i32 node() { return Box<i32>::Node<T>::code(); }
+  static i32 again() { return Box<i32>::Again<T>::code<i16>(); }
+  static bool same() { return std::isSame<Box<i32>::With<T>, Pair<T, i32>>; }
+
+  static i32 local()
+  {
+    Box<i64>::Node<T> node;
+    return node.value();
+  }
+};
+
+template <i32 N>
+struct Grid
+{
+  template <i32 M>
+  struct Cell
+  {
+    static constexpr i32 value = M * 10 + N;
+  };
+
+  template <i32 M>
+  using Twice = Cell<M * 2>;
+
+  static i32 cell() { return Grid<4>::Cell<N>::value; }
+  static i32 twice() { return Grid<4>::Twice<N>::value; }
+};
+
+template <typename... Ts>
+struct List
+{
+  template <typename... Us>
+  using Append = List<Us..., Ts...>;
+
+  static i32 count() { return i32(sizeof...(Ts)); }
+  static i32 appended() { return List<i64>::Append<Ts...>::count(); }
+};
+
+i32 main()
+{
+  std::println(Box<i8>::alias(), " ", Box<i8>::node(), " ", Box<i8>::again(), " ", Box<i8>::same());
+  std::println(Box<i8>::local(), " ", Grid<2>::cell(), " ", Grid<2>::twice(), " ", List<i8, i16>::appended());
+  return 0;
+}

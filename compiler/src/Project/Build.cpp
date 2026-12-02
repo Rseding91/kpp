@@ -713,6 +713,10 @@ namespace projects
         printf("kpp: no compile server of %s runs\n", root.string().c_str());
       return described ? 0 : 1;
     }
+    // build.kpp.user, the settings of the person who builds (UserSettings.hpp): written with the defaults when the
+    // project has none, and an error in it builds nothing. The compile servers read it themselves (server.cpp).
+    if (!UserSettings().load(root))
+      return 1;
     Description d;
     if (!describe(root, request, d))
       return 1;

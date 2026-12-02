@@ -1879,8 +1879,12 @@ auto GlobalScope::Impl::deduceAggregateArgs(const Ty* primary, const std::vector
   return resolveSpecialization(types.classType(cls, Span<const Ty*>{args.data(), uint32_t(args.size())}), 0);
 }
 
-auto GlobalScope::Impl::typeOfTypeDecl(Decl* d, const Lookup& l, const NamePart& lastPart, const TypeContext& ctx, int depth) -> const Ty*
+auto GlobalScope::Impl::typeOfTypeDecl(Decl* d, const Lookup& l, const NamePart& lastPart, const TypeContext& ctx, int depth,
+                                       const TypeContext* writtenIn) -> const Ty*
 {
+  // The arguments written in lastPart are the naming code's: its names, its arguments (writtenIn), never the qualifier's
+  // that ctx binds first for d's own type (spec templates/member_template_named_through_another_instance).
+  const TypeContext& argsCtx = writtenIn ? *writtenIn : ctx;
   // ctx's arguments with the packs of the class that declares d whole: inside a pattern typed or run for one element of an
   // expansion, ctx.subst binds each pack the expansion expands to that element and ctx.wholePacks binds them whole. A member
   // alias or typedef of the class, declared outside the pattern, has them whole, as its own expansion expands them
@@ -1958,7 +1962,7 @@ auto GlobalScope::Impl::typeOfTypeDecl(Decl* d, const Lookup& l, const NamePart&
       {
         // The library's `Function<R(Args...)>`: the compiler takes the signature apart, the
         // class behind it is FunctionImpl<R, Args...> (stdlib/core/Function.kpp).
-        const Ty* signature = templateArgument(lastPart.templateArgs[0], nullptr, ctx, depth);
+        const Ty* signature = templateArgument(lastPart.templateArgs[0], nullptr, argsCtx, depth);
         if (signature && signature->kind == TyKind::Function)
         {
           Lookup implLookup;
@@ -1979,7 +1983,7 @@ auto GlobalScope::Impl::typeOfTypeDecl(Decl* d, const Lookup& l, const NamePart&
         Decl* param = enclosing + i < params.size() ? params[enclosing + i] : nullptr;
         if (!param && params.size() > enclosing && static_cast<TemplateParamDecl*>(params[params.size() - 1])->isPack)
           param = params[params.size() - 1]; // the pack takes the rest
-        const Ty* a = templateArgument(lastPart.templateArgs[i], param, ctx, depth, earlier.get());
+        const Ty* a = templateArgument(lastPart.templateArgs[i], param, argsCtx, depth, earlier.get());
         if (a && a->kind == TyKind::Pack)
           for (const Ty* e : a->args)
             args.push_back(e); // `FunctionImpl<R, Args...>` inside the template: the elements
@@ -2128,7 +2132,7 @@ auto GlobalScope::Impl::typeOfTypeDecl(Decl* d, const Lookup& l, const NamePart&
         for (size_t i = 0; i < lastPart.templateArgs.size() && i < params.size(); ++i)
         {
           EarlierArguments earlier = EarlierArguments::of(params, Span<const Ty* const>{args.data(), uint32_t(args.size())});
-          args.push_back(templateArgument(lastPart.templateArgs[i], params[i], ctx, depth, earlier.get()));
+          args.push_back(templateArgument(lastPart.templateArgs[i], params[i], argsCtx, depth, earlier.get()));
         }
         if (args.size() != params.size() || lastPart.templateArgs.size() != params.size())
           return types.unknown();
@@ -2160,7 +2164,7 @@ auto GlobalScope::Impl::typeOfTypeDecl(Decl* d, const Lookup& l, const NamePart&
             // It took the first argument alone: `Same<char, short>` was Count<char>.
             std::vector<const Ty*> rest;
             for (size_t k = i; k < lastPart.templateArgs.size(); ++k)
-              if (const Ty* a = templateArgument(lastPart.templateArgs[k], params[i], ctx, depth, &s); !spliceIfPack(a, rest))
+              if (const Ty* a = templateArgument(lastPart.templateArgs[k], params[i], argsCtx, depth, &s); !spliceIfPack(a, rest))
                 rest.push_back(a);
             args.push_back(types.pack(Span<const Ty*>{rest.data(), uint32_t(rest.size())}));
             s.pairs.push_back({params[i], args.back()});
@@ -2168,9 +2172,17 @@ auto GlobalScope::Impl::typeOfTypeDecl(Decl* d, const Lookup& l, const NamePart&
           }
           if (i >= lastPart.templateArgs.size())
             break;
-          args.push_back(templateArgument(lastPart.templateArgs[i], params[i], ctx, depth, &s));
+          args.push_back(templateArgument(lastPart.templateArgs[i], params[i], argsCtx, depth, &s));
           s.pairs.push_back({params[i], args.back()});
         }
+        // A member alias template's defaults and type: the class's arguments, its packs whole, its own arguments written in
+        // the pattern. (Until 2026-12-02 the defaults had none, `template <typename U, typename V = T> using With =
+        // Pair<U, V>;` was Pair<U, T> with T unbound, codegen's "a class not instantiated yet": spec
+        // templates/member_alias_template_default_names_the_class_parameter.)
+        Subst whole;
+        if (const Subst* around = packsWhole(whole))
+          for (const Subst::Pair& p : around->pairs)
+            s.pairs.push_back(p);
         LocalStack own; // the alias's parameters, found by name while its defaults and type are converted
         for (Decl* p : params)
           own.push(static_cast<TemplateParamDecl*>(p)->name, p);
@@ -2183,10 +2195,6 @@ auto GlobalScope::Impl::typeOfTypeDecl(Decl* d, const Lookup& l, const NamePart&
           args.push_back(templateArgument(p->defaultArg, p, dctx, depth + 1)); // `= Less<K>`: K is an earlier parameter, bound in s
           s.pairs.push_back({params[i], args.back()});
         }
-        Subst whole; // (a member alias template's type: the class's packs whole, its own arguments written in the pattern)
-        if (const Subst* around = packsWhole(whole))
-          for (const Subst::Pair& p : around->pairs)
-            s.pairs.push_back(p);
         TypeContext actx{lexicalScopeOf(u), &own, &s, u->file ? u->file->tokens : nullptr, u->file ? u->file->text : std::string_view()};
         // An argument that does not form, the arguments otherwise known, leaves the alias none, though its type may not
         // name it (`VoidT<decltype(f(declv<Ts>()...))>`, CWG 1558): a substitution failure where one is asked for.
@@ -2603,7 +2611,12 @@ auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) 
           // (and an expansion's element's: an expansion in them expands the packs whole, `TProperties::mixin<Typedef<TBaseType,
           // TTag, TProperties...>, TBaseType>...` of OpenTTD's StrongType::Typedef, whose TProperties are class templates)
           c2.wholePacks = ctx.wholePacks;
-          return typeOfTypeDecl(l.decl, l, n->name.last(), c2, depth);
+          // The member's arguments written here are converted in ctx, not under the qualifier's arguments that qs binds
+          // first: named in the class's own template, `Box<i32>::With<T>` in Box<i8>'s member is With<i8> of Box<i32>, and
+          // `Lookup::With<Ts>` in a pattern typed for one element With<bool> of Lookup<bool, i64, i16>. Until 2026-12-02 T was
+          // the qualifier's, i32, and Ts the whole pack: Pair<i32, i32> for Pair<i8, i32>, silently (spec
+          // templates/member_template_named_through_another_instance).
+          return typeOfTypeDecl(l.decl, l, n->name.last(), c2, depth, &ctx);
         }
         // `typename Dialog<T>::ResultMapping::value_type` in Dialog's out-of-line member: the
         // qualifier still a member of a dependent class, so the member of whatever it becomes

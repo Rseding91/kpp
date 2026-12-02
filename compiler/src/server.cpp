@@ -2,6 +2,7 @@
 #include "source.hpp"
 
 #include "host.hpp"
+#include "Project/UserSettings.hpp"
 
 // The compile server on Windows (a named pipe per key) and on POSIX hosts (a Unix domain socket per
 // key, design.md "Targets and hosts" 5): one protocol, one session, each OS's primitives beside each
@@ -9,6 +10,7 @@
 #ifdef _WIN32
 #include <windows.h>
 #include <dbghelp.h>
+#include <tlhelp32.h>
 #pragma comment(lib, "dbghelp.lib")
 #include <fcntl.h>
 #include <io.h>
@@ -909,6 +911,7 @@ namespace
   size_t builds = 0;
   std::atomic<bool> busy{false};
   std::atomic<int64_t> lastActivity{0};
+  std::atomic<size_t> arrivals{0}; // the clients that reached the server, counted before it takes each (runServer)
 
   int64_t nowSeconds()
   {
@@ -1857,6 +1860,180 @@ int runClient(int argc, char** argv, CompileFunction compile)
   return compile(argc, argv);
 }
 
+namespace
+{
+  // A server's record, KEY.args: the working directory of its builds and their arguments (runClient writes it). False
+  // when there is none.
+  bool readRecord(const std::string& key, std::string& directory, std::vector<std::string>& args)
+  {
+    std::string record;
+    if (FILE* f = fopen(argumentsPath(key).c_str(), "rb"))
+    {
+      char buffer[4096];
+      for (size_t n; (n = fread(buffer, 1, sizeof buffer, f)) > 0;)
+        record.append(buffer, n);
+      fclose(f);
+    }
+    args.clear();
+    for (size_t at = 0, end; (end = record.find('\0', at)) != std::string::npos; at = end + 1)
+      args.push_back(record.substr(at, end - at));
+    if (args.empty())
+      return false;
+    directory = args[0];
+    args.erase(args.begin());
+    return true;
+  }
+
+  // Which servers run: on POSIX, those whose KEY.lock is held (or a client's KEY.starting, as it starts one); on Windows,
+  // those a process runs from their copy, kpp-server-KEY.exe (startServer), the name a process list gives it. Not by the
+  // copy's being in use, as a stop tells a server that is starting (stopKey): Windows opens a running image for
+  // deletion, and refuses only the deletion, so that check sees only the client's hold before the server starts (a
+  // project's limit counted no running server on Windows, CI of 2026-12-02). The list is made once, at the first key.
+  class RunningServers
+  {
+  public:
+    bool runs(const std::string& key)
+    {
+#ifdef _WIN32
+      if (!this->listed)
+      {
+        this->listed = true;
+        HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        PROCESSENTRY32W entry{};
+        entry.dwSize = sizeof entry;
+        for (BOOL more = snapshot != INVALID_HANDLE_VALUE && Process32FirstW(snapshot, &entry); more; more = Process32NextW(snapshot, &entry))
+        {
+          std::string name; // (the image's file name, ASCII as a copy's is)
+          for (const wchar_t* c = entry.szExeFile; *c; ++c)
+            name += *c < 128 ? char(tolower(*c)) : '?';
+          std::string found = keyOfFile(name);
+          if (found.size() == 16 && name == copyPrefix + found + ".exe")
+            this->keys.push_back(found);
+        }
+        if (snapshot != INVALID_HANDLE_VALUE)
+          CloseHandle(snapshot);
+      }
+      return std::find(this->keys.begin(), this->keys.end(), key) != this->keys.end();
+#else
+      return lockHeld(lockPath(key)) || lockHeld(startingPath(key));
+#endif
+    }
+
+  private:
+#ifdef _WIN32
+    bool listed = false;
+    std::vector<std::string> keys;
+#endif
+  };
+
+  // When a server was last used is its record's time of writing: its client writes the record as it starts it, and the
+  // server touches it as each build starts and ends, and every 2 s while one runs. A record a stop removed is not made
+  // again.
+  void touchRecord(const std::string& key)
+  {
+    std::error_code ec;
+    std::filesystem::last_write_time(argumentsPath(key), std::filesystem::file_time_type::clock::now(), ec);
+  }
+
+  // The project and the configuration of the cell whose builds a server's record gives: they run in the project's
+  // directory (runProject makes it theirs) and write the executable into its build/CONFIGURATION (a cell's --exe,
+  // Project/Build.cpp's exeOf). False for any other server: build.kpp's description's, a kpp --test run's (which builds
+  // in kpp's run cache, run.cpp), a build of files. project: the directory as host::pathKey has it.
+  bool cellOf(const std::string& directory, const std::vector<std::string>& args, std::string& project, std::string& configuration)
+  {
+    auto keyOf = [](const std::filesystem::path& path) { return host::pathKey(path.lexically_normal().make_preferred()); };
+    size_t exe = args.size();
+    for (size_t i = 0; i + 1 < args.size(); ++i)
+      if (args[i] == "--exe")
+        exe = i + 1;
+    if (exe == args.size())
+      return false;
+    std::filesystem::path written = std::filesystem::path(args[exe]).parent_path();
+    if (keyOf(written.parent_path()) != keyOf(std::filesystem::path(directory) / "build"))
+      return false;
+    project = keyOf(directory);
+    configuration = written.filename().string();
+    return true;
+  }
+
+  // A project's configurations kept within its build.kpp.user's maxConfigurationsInMemory (Project/UserSettings.hpp;
+  // docs/build.md, "build.kpp.user"). A configuration was used when the last of its cells' servers that run was (their
+  // records' times, touchRecord). The server of a cell (cellOf) is beyond the limit once that many of the project's other
+  // configurations were used since its own was, and then exits: the servers of the configuration used least recently go,
+  // all of them, each at its own check. Each server checks itself between its builds (runServer), so none goes in the
+  // middle of one, and a project that builds more configurations at once than its limit comes back to it as their builds
+  // end. why: the log's line.
+  bool beyondProjectLimit(const std::string& key, std::string& why)
+  {
+    static bool known = false, ours = false;
+    static std::string directory, project, configuration, lastError;
+    static uint32_t limit = UserSettings().maxConfigurationsInMemory;
+    if (!known)
+    {
+      known = true;
+      std::vector<std::string> args;
+      std::error_code ec;
+      ours = readRecord(key, directory, args) && cellOf(directory, args, project, configuration) &&
+             std::filesystem::is_regular_file(std::filesystem::path(directory) / "build.kpp", ec);
+    }
+    if (!ours)
+      return false;
+    // (read at each check: an edit holds from the next one; a file with an error keeps the limit read last, and the
+    // project's commands build nothing until it is fixed)
+    UserSettings settings;
+    std::vector<std::string> errors;
+    if (settings.read(directory, errors))
+    {
+      limit = settings.maxConfigurationsInMemory;
+      lastError.clear();
+    }
+    else if (errors[0] != lastError)
+    {
+      lastError = errors[0];
+      logLine("%s (the limit stays %u)", lastError.c_str(), limit);
+    }
+    std::error_code ec;
+    std::filesystem::file_time_type mine = std::filesystem::last_write_time(argumentsPath(key), ec);
+    if (ec)
+      return false; // (no record: a stop removed it, and ends this server)
+    // Each configuration's time, the latest of its servers' records: a record older than this server's is passed over,
+    // as none such can make a configuration later than this one's.
+    std::vector<std::pair<std::string, std::filesystem::file_time_type>> used = {{configuration, mine}};
+    RunningServers running;
+    for (std::filesystem::directory_iterator i(serverDirectory(), ec), end; !ec && i != end; i.increment(ec))
+    {
+      std::string name = i->path().filename().string(), other = name.substr(0, 16);
+      std::error_code noTime;
+      std::filesystem::file_time_type at = i->last_write_time(noTime);
+      // (KEY.args, KEY 16 digits: serverKey's)
+      if (name.size() != 21 || name.compare(16, 5, ".args") != 0 || other == key || noTime || at < mine)
+        continue;
+      std::string otherDirectory, otherProject, otherConfiguration;
+      std::vector<std::string> otherArgs;
+      if (!readRecord(other, otherDirectory, otherArgs) || !cellOf(otherDirectory, otherArgs, otherProject, otherConfiguration) ||
+          otherProject != project || !running.runs(other))
+        continue;
+      auto entry = std::find_if(used.begin(), used.end(), [&](const auto& u) { return u.first == otherConfiguration; });
+      if (entry == used.end())
+        used.emplace_back(otherConfiguration, at);
+      else if (entry->second < at)
+        entry->second = at;
+    }
+    std::filesystem::file_time_type own = used[0].second;
+    std::string since;
+    size_t count = 0;
+    std::sort(used.begin(), used.end());
+    for (const auto& [other, at] : used)
+      if (other != configuration && (at > own || (at == own && other > configuration))) // (at one time, the greater name is the later)
+        since += (count++ ? ", " : "") + other;
+    if (count < limit)
+      return false;
+    why = "the project's configuration " + configuration + " was used before " + std::to_string(count) + " of its others (" + since +
+          "), and its build.kpp.user keeps " + std::to_string(limit) + " (maxConfigurationsInMemory)";
+    return true;
+  }
+}
+
 #ifndef _WIN32
 static void crashLogged(int sig, siginfo_t* info, void*)
 {
@@ -1920,15 +2097,25 @@ int runServer(const char* key, const char* origin, const char* stamp, CompileFun
   setvbuf(stdout, nullptr, _IONBF, 0);
   lastActivity = nowSeconds();
   static std::mutex idleMutex; // the checks and the start of a client's service exclude each other
-  // Between builds: exits once idle for an hour, or once the kpp it was started from has changed.
-  std::thread([origin = std::string(origin), stamp = std::string(stamp), name]
+  // Between builds: exits once idle for an hour, once the kpp it was started from has changed, or once as many of its
+  // project's other configurations were used since its own as the project's build.kpp.user keeps (beyondProjectLimit).
+  // While a build runs, its record is touched: the project's other servers see it in use.
+  std::thread([origin = std::string(origin), stamp = std::string(stamp), name, key = std::string(key)]
   {
     for (;;)
     {
       std::this_thread::sleep_for(std::chrono::seconds(2));
+      // (the project's servers are looked at outside the lock, which a client that comes meanwhile waits for: one that
+      // came, counted in arrivals, keeps this server, and its build makes it the one used last)
+      size_t seen = arrivals;
+      std::string beyond;
+      bool limited = !busy && beyondProjectLimit(key, beyond);
       std::lock_guard lock(idleMutex);
       if (busy)
+      {
+        touchRecord(key);
         continue;
+      }
       if (stampOf(origin) != stamp)
       {
         logLine("the kpp it was started from (%s) changed: exiting", origin.c_str());
@@ -1938,6 +2125,13 @@ int runServer(const char* key, const char* origin, const char* stamp, CompileFun
       if (nowSeconds() - lastActivity > idleSeconds)
       {
         logLine("idle for an hour: exiting");
+        unlink(name.c_str());
+        _exit(0);
+      }
+      if (limited && arrivals == seen)
+      {
+        logLine("%s: exiting", beyond.c_str());
+        remove(argumentsPath(key).c_str());
         unlink(name.c_str());
         _exit(0);
       }
@@ -1953,13 +2147,16 @@ int runServer(const char* key, const char* origin, const char* stamp, CompileFun
       logLine("accept failed (error %d): exiting", errno);
       _exit(1);
     }
+    ++arrivals;
     {
       std::lock_guard lock(idleMutex);
       busy = true;
     }
+    touchRecord(key);
     bool goOn = serveClient(client, compile);
     close(client);
     lastActivity = nowSeconds();
+    touchRecord(key);
     busy = false;
     // Stopped: it ends at once (its socket's name first: the next build of the key starts another).
     if (!goOn)
@@ -2011,16 +2208,28 @@ int runServer(const char* key, const char* origin, const char* stamp, CompileFun
   setvbuf(stdout, nullptr, _IONBF, 0);
   lastActivity = nowSeconds();
   static std::mutex idleMutex; // the checks and the start of a client's service exclude each other
-  // Between builds: exits once idle for an hour, or once the kpp it was started from has changed (a
-  // rebuild, an install), whose clients have another key: nothing would reach this server again.
-  std::thread([origin = std::string(origin), stamp = std::string(stamp)]
+  // Between builds: exits once idle for an hour, once the kpp it was started from has changed (a
+  // rebuild, an install), whose clients have another key: nothing would reach this server again, or
+  // once as many of its project's other configurations were used since its own as the project's
+  // build.kpp.user keeps (beyondProjectLimit). While a build runs, its record is touched: the
+  // project's other servers see it in use.
+  std::thread([origin = std::string(origin), stamp = std::string(stamp), key = std::string(key)]
   {
     for (;;)
     {
       Sleep(2000);
+      // (the project's servers are looked at outside the lock, which a client that comes meanwhile
+      // waits for: one that came, counted in arrivals, keeps this server, and its build makes it the
+      // one used last)
+      size_t seen = arrivals;
+      std::string beyond;
+      bool limited = !busy && beyondProjectLimit(key, beyond);
       std::lock_guard lock(idleMutex);
       if (busy)
+      {
+        touchRecord(key);
         continue;
+      }
       if (stampOf(origin) != stamp)
       {
         logLine("the kpp it was started from (%s) changed: exiting", origin.c_str());
@@ -2031,18 +2240,27 @@ int runServer(const char* key, const char* origin, const char* stamp, CompileFun
         logLine("idle for an hour: exiting");
         ExitProcess(0);
       }
+      if (limited && arrivals == seen)
+      {
+        logLine("%s: exiting", beyond.c_str());
+        remove(argumentsPath(key).c_str());
+        ExitProcess(0);
+      }
     }
   }).detach();
   for (;;)
   {
     bool connected = ConnectNamedPipe(pipe, nullptr) || GetLastError() == ERROR_PIPE_CONNECTED;
+    ++arrivals;
     {
       std::lock_guard lock(idleMutex);
       busy = true;
     }
+    touchRecord(key);
     bool goOn = !connected || serveClient(pipe, compile);
     DisconnectNamedPipe(pipe);
     lastActivity = nowSeconds();
+    touchRecord(key);
     busy = false;
     // Stopped: it ends at once, its pipe with it. Returning freed the kept program first, minutes
     // for the game's, while the pipe kept its name: the next build of the key found no server to
@@ -2185,20 +2403,10 @@ std::vector<std::vector<std::string>> stopServers(const std::function<bool(const
 #endif
   for (const std::string& key : keys)
   {
-    std::string record;
-    if (FILE* f = fopen(argumentsPath(key).c_str(), "rb"))
-    {
-      char buffer[4096];
-      for (size_t n; (n = fread(buffer, 1, sizeof buffer, f)) > 0;)
-        record.append(buffer, n);
-      fclose(f);
-    }
-    std::vector<std::string> args; // (the working directory first, then the arguments)
-    for (size_t at = 0, end; (end = record.find('\0', at)) != std::string::npos; at = end + 1)
-      args.push_back(record.substr(at, end - at));
-    if (args.empty())
+    std::string directory;
+    std::vector<std::string> args;
+    if (!readRecord(key, directory, args))
       continue;
-    args.erase(args.begin());
     if (whose(args) && stopKey(key))
       stopped.push_back(std::move(args));
   }

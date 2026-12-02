@@ -1,0 +1,65 @@
+// spec: a member alias template's default argument names the class's parameters, which it has as the instance binds them: `template <typename U, typename V = T> using With = Pair<U, V>;` of Box<i8> is Pair<U, i8> named alone and through the class's name, With<i16> of Box<i32> Pair<i16, i32> named through that instance, a constant's default its value (`M = N * 2`), and in a pack expansion's pattern the default names the class's packs whole; clang and g++ print the same
+template <typename A, typename B>
+struct Pair
+{
+  static i32 code() { return i32(sizeof(A)) * 10 + i32(sizeof(B)); }
+};
+
+template <typename T>
+struct Box
+{
+  template <typename U, typename V = T>
+  using With = Pair<U, V>;
+
+  static i32 alone() { return With<i16>::code(); }
+  static i32 named() { return Box::With<i16>::code(); }
+};
+
+template <i32 N>
+struct Grid
+{
+  template <i32 K, i32 M = N * 2>
+  struct Cell
+  {
+    static constexpr i32 value = K * 100 + M;
+  };
+
+  template <i32 K, i32 M = N * 3>
+  using Alias = Cell<K, M>;
+
+  static i32 cell() { return Cell<1>::value; }
+  static i32 alias() { return Alias<1>::value; }
+};
+
+template <typename... Ts>
+struct Variant
+{
+  static constexpr i32 count = i32(sizeof...(Ts));
+};
+
+template <typename T, typename V>
+struct Caller
+{
+  static i32 load() { return i32(sizeof(T)) * 100 + V::count; }
+};
+
+template <typename... Ts>
+struct Lookup
+{
+  template <typename U, typename V = Variant<Ts...>>
+  using With = Caller<U, V>;
+
+  static i32 load(usize index)
+  {
+    static constexpr i32 (*loaders[])() = { &With<Ts>::load... };
+    return loaders[index]();
+  }
+};
+
+i32 main()
+{
+  std::println(Box<i8>::alone(), " ", Box<i8>::named(), " ", Box<i32>::With<i16>::code());
+  std::println(Grid<5>::cell(), " ", Grid<5>::alias());
+  std::println(Lookup<bool, i64, i16>::load(0), " ", Lookup<bool, i64, i16>::load(1), " ", Lookup<bool, i64, i16>::load(2));
+  return 0;
+}

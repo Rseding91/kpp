@@ -900,6 +900,59 @@ jobs:
           echo "built again after the cut build: $(./app)"
           [ "$(./app)" = "one" ]
 
+      # build.kpp.user on Linux (docs/build.md, "build.kpp.user"; tests/project.ps1's usersettings on Windows): a
+      # project's first command writes it with maxConfigurationsInMemory = 2. Two targets built in debug, release and
+      # third: debug's two compile servers exit, each log saying why; app built in debug again makes release the
+      # configuration built least recently, and both its servers exit; the limit lowered to 1 leaves debug's alone
+      # within a few of the servers' checks (every 2 s); an error in the file builds nothing.
+      - name: a project's configurations within build.kpp.user's limit
+        run: |
+          mkdir -p /tmp/settings/src/app /tmp/settings/src/tool && cd /tmp/settings
+          kpp="$GITHUB_WORKSPACE/compiler/build/kpp"
+          servers=/tmp/kpp-server-$(id -u)
+          printf 'void build(Project& project)\n{\n  project.executable("app", {"src/app"});\n  project.executable("tool", {"src/tool"});\n  project.configuration("third", "debug");\n}\n' > build.kpp
+          for target in app tool; do printf 'i32 main()\n{\n  std::println("%s");\n  return 0;\n}\n' $target > src/$target/main.kpp; done
+          # Each server's record (KEY.args: its directory, then its arguments, each ended by a zero) whose --exe is
+          # under build/: CONFIGURATION/TARGET and its key.
+          cells() {
+            for record in "$servers"/*.args; do
+              exe=$({ tr '\0' '\n' < "$record"; } 2>/dev/null | grep -A1 -x -e --exe | tail -n 1)
+              case "$exe" in /tmp/settings/build/*) echo "${exe#/tmp/settings/build/} $(basename "$record" .args)" ;; esac
+            done
+          }
+          # The cells whose servers run (KEY.lock held), and a wait of up to 30 s for them to be $1.
+          running() { cells | while read -r cell key; do flock -n "$servers/$key.lock" true || echo "$cell"; done | sort | paste -sd ' '; }
+          waitFor() {
+            for i in $(seq 60); do [ "$(running)" = "$1" ] && return 0; sleep 0.5; done
+            echo "after $2, the servers that run: [$(running)], not [$1]"
+            return 1
+          }
+          "$kpp" debug > out.txt
+          cat out.txt build.kpp.user
+          grep -qx "kpp: wrote /tmp/settings/build.kpp.user, your settings for building this project, each at its default: it is yours alone, keep it out of git" out.txt
+          grep -qx "maxConfigurationsInMemory = 2" build.kpp.user
+          "$kpp" release > /dev/null
+          sleep 3
+          waitFor "debug/app debug/tool release/app release/tool" "debug and release"
+          debug=$(cells | grep "^debug/" | cut -d ' ' -f 2)
+          [ "$(echo $debug | wc -w)" = 2 ]
+          "$kpp" third > /dev/null
+          waitFor "release/app release/tool third/app third/tool" "debug, release and third"
+          for key in $debug; do
+            tail -n 1 "$servers/$key.log"
+            tail -n 1 "$servers/$key.log" | grep -qF "the project's configuration debug was used before 2 of its others (release, third), and its build.kpp.user keeps 2 (maxConfigurationsInMemory): exiting"
+          done
+          "$kpp" app debug > /dev/null
+          waitFor "debug/app third/app third/tool" "app built in debug again"
+          sed -i 's/^maxConfigurationsInMemory = 2$/maxConfigurationsInMemory = 1/' build.kpp.user
+          waitFor "debug/app" "the limit lowered to 1"
+          echo "maxConfigurationsInMemory = 0" > build.kpp.user
+          if "$kpp" debug > out.txt 2>&1; then cat out.txt; echo "kpp debug built with maxConfigurationsInMemory = 0"; exit 1; fi
+          cat out.txt
+          grep -qF '/tmp/settings/build.kpp.user:1: error: maxConfigurationsInMemory is a whole number from 1 to 1000, not `0`' out.txt
+          if grep -q "kpp: built" out.txt; then echo "kpp debug built a program"; exit 1; fi
+          "$kpp" --stop-server
+
       # The language server on Linux (tests/lsp_smoke.py): an error published at its place, none once
       # the file is fixed, a namespace's function found by workspace/symbol, shutdown and exit.
       - name: the language server

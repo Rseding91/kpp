@@ -900,7 +900,11 @@ set (they are in its key, or hashed and checked per build).
   time differs from STAMP or ORIGIN is gone (a rebuild or an install: its clients have another key,
   so nothing reaches the old server again, and it would hold its memory for the rest of the hour;
   checked every 2 s between builds, a build under way is finished), on a stop request, or when it
-  crashes. It logs each of these, and each build's start and exit code, to
+  crashes. A server of a project's cell also exits, at the same checks, when its configuration is one more
+  than the project's build.kpp.user keeps (maxConfigurationsInMemory, 2 by default) and the one used least
+  recently: when a configuration was used is when its servers' records, `KEY.args`, were last written, which
+  each server does as a build starts and ends and every 2 s during one (docs/build.md, "build.kpp.user").
+  It logs each of these, and each build's start and exit code, to
   `%TEMP%\kpp-server\KEY.log` (a crash's exception code and address from its crash handler).
   The processes a build starts are in a job that ends with the server (kill on close), so nothing
   of a dead server's build goes on writing. A client that loses its server before the exit code
@@ -917,7 +921,9 @@ set (they are in its key, or hashed and checked per build).
   server's program must print what the step expects. tests/servers.ps1 (in run_tests): a server
   exits within 20 s of its kpp being written again, --stop-all-servers stops two servers of
   two programs (the servers of a TEMP of the test's own), and a client waits for a server whose pipe
-  comes 21 s late (KPP_SERVER_START_DELAY_MS, the server's test delay).
+  comes 21 s late (KPP_SERVER_START_DELAY_MS, the server's test delay). tests/project.ps1 (usersettings) and
+  CI's Linux step "a project's configurations within build.kpp.user's limit": the servers of the configuration
+  used least recently exit, and no other.
 
 Step 1's numbers (full game as run.cmd builds it, frozen tree, no-change rebuild, three
 alternating pairs on the shared machine): fresh process 19.4, 23.1, 19.2 s; through the server
