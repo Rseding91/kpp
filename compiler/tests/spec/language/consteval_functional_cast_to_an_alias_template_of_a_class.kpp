@@ -1,0 +1,22 @@
+// spec: at compile time a functional cast to an alias template that names a class makes its object, as at run time and as the class's own name, a plain alias's or braces do: `Pairs<i32>(3, 4)`, `Box<i32>(5)`, `Box<i32>()` and `std::MakeIndexSequence<3>()` (`3 4 5 0 3 1 / 3 4 5 0 3 1`); until 2026-12-02 each was no constant ("the constexpr variable count is no constant")
+extern "C" import "stdio.h";
+template<typename T> struct Two { T a; T b; constexpr Two(T x, T y) : a(x), b(y) {} };
+template<typename T> using Pairs = Two<T>;
+template<typename T> struct Boxed { T value = 0; constexpr Boxed() {} constexpr Boxed(T v) : value(v) {} };
+template<typename T> using Box = Boxed<T>;
+template<i32... I> constexpr i32 counted(std::IndexSequence<I...>) { return i32(sizeof...(I)); }
+template<typename T> constexpr T first() { return Pairs<T>(1, 2).a; }
+
+constexpr i32 three = Pairs<i32>(3, 4).a;
+constexpr i32 four = Pairs<i32>(3, 4).b;
+constexpr i32 five = Box<i32>(5).value;
+constexpr i32 zero = Box<i32>().value;
+constexpr i32 count = counted(std::MakeIndexSequence<3>());
+constexpr i32 one = first<i32>();
+static_assert(three == 3 && four == 4 && five == 5 && zero == 0 && count == 3 && one == 1);
+int main()
+{
+  printf("%d %d %d %d %d %d / %d %d %d %d %d %d\n", three, four, five, zero, count, one, Pairs<i32>(3, 4).a, Pairs<i32>(3, 4).b, Box<i32>(5).value,
+         Box<i32>().value, counted(std::MakeIndexSequence<3>()), first<i32>());
+  return 0;
+}
