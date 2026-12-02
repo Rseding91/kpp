@@ -1892,6 +1892,27 @@
     // The functions the converted files define at a named namespace's scope with external linkage, by their qualified
     // name (convertToKpp), for a declaration of one through its function type's alias in another file (functionDeclaredByType).
     const std::set<std::string>* definedFunctions = nullptr;
+    // The functions the converted C++ files declare at a namespace's scope, by their qualified name (convertToKpp).
+    const std::set<std::string>* namespaceFunctions = nullptr;
+    // Whether a bare call of name at offset finds a function the program declares in a namespace around it, as C++'s
+    // unqualified lookup would: one of the namespaces (or classes) the enclosing function's qualified name passes, the
+    // global namespace last; outside a function, the global one alone.
+    bool programFunctionFoundAt(const std::string& name, uint32_t offset) const
+    {
+      if (!namespaceFunctions || namespaceFunctions->empty())
+        return false;
+      std::string scope;
+      if (const std::string* function = functionNameAt(offset))
+        scope = *function;
+      for (size_t end = scope.rfind("::"); end != std::string::npos; end = end ? scope.rfind("::", end - 1) : std::string::npos)
+      {
+        if (namespaceFunctions->count(scope.substr(0, end + 2) + name))
+          return true;
+        if (end == 0)
+          break;
+      }
+      return namespaceFunctions->count(name) != 0;
+    }
     // The names the converted files declare variable templates by (parenthesizeVariableTemplatesBeforeOperators).
     const std::set<std::string>* variableTemplateNames = nullptr;
     // The converted files' classes and aliases by their own name (convertToKpp), for the fixture of a
