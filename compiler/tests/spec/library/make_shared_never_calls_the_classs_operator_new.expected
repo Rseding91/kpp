@@ -1,0 +1,9 @@
+value 4 owners 2
+make_shared  allocated 0 released 0
+thrown 1
+throwing     allocated 0 released 0
+pooled 7
+session owners 2 same 1
+session      allocated 0 released 0
+unique 5
+make_unique  allocated 1 released 1
