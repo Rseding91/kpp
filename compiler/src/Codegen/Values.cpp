@@ -54,6 +54,22 @@ auto codegen::Emitter::toPointer(const Value& object, Node* at) -> std::optional
   return callConversion(op, object.ty, owner, object.text, at, &opArgs);
 }
 
+auto codegen::Emitter::subscriptPointer(const Value& object, IndexExpr* i, Node* at) -> std::optional<Value>
+{
+  // (`2[scoped]`: no member candidate where the left operand is no class, [over.match.oper] 3.1)
+  if (!i->indexFirst && findMemberFunction(object.ty, operatorName(P::LBracket), argTypesOf(i->args), conversionObject(object), at, nullptr, true))
+    return std::nullopt;
+  const Ty* pointer = global.subscriptPointerOf(conversionObject(object));
+  if (!pointer)
+  {
+    if (i->indexFirst)
+      unsupported(at, "a subscript `i[object]` of " + types.toString(object.ty, &symbols) + ", which converts to no pointer here");
+    return std::nullopt;
+  }
+  // The object, then its conversion, then the index ([expr.sub] 1: E1 before E2), as clang and g++ run them.
+  return convert(object, pointer, at, false, ConversionContext::Copy);
+}
+
 auto codegen::Emitter::integralConversionOperator(const Ty* from, Node* at, const Ty** foundIn) -> FunctionDecl*
 {
   return conversionOf(from, nullptr, GlobalScope::ConversionKind::ToIntegral, false, at, foundIn, nullptr);
@@ -1267,7 +1283,12 @@ auto codegen::Emitter::lvalue(Expr* e) -> std::string
       if (ClassDecl* c = typedUnionOf(base.ty, e))
         return alternativeLvalue(c, base, i, e, true); // p[Integer]: the alternative, if held
       if (isClass(base.ty))
-        return resultAddress(operatorCall(base, operatorName(P::LBracket), i->args, e, true), e);
+      {
+        std::optional<Value> pointer = subscriptPointer(base, i, e); // (`scoped[i]` of a class with no operator[])
+        if (!pointer)
+          return resultAddress(operatorCall(base, operatorName(P::LBracket), i->args, e, true), e);
+        base = *pointer;
+      }
       Value index = i->indexFirst ? written : subscriptIndex(i, e);
       if (base.ty->kind != TyKind::Pointer)
         unsupported(e, "indexing a non-pointer");

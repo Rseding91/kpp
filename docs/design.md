@@ -2672,7 +2672,12 @@ As converted (thread C, 2026-11-02):
   printf read it. D's fd763247 ranks a Text taking no pieces below an exact overload, so
   `makeProperty(x)` keeps `makeProperty(String)`. Left: 20 format calls in macro expansions whose
   arguments the text-level rewrite does not split (they compile as they are: strings, no
-  conversions).
+  conversions). A function of such a name and shape whose definition, where the conversion has it,
+  gives its format to no vssprintf is no format function of the game's: it stays C-variadic as
+  written, its calls too (2026-12-02: Unreal Navmesh's rcContext::log, `(const rcLogCategory category,
+  const char* format, ...)` formatting through FCStringAnsi::GetVarArgs, had become a Text, its body's
+  `format` and `ap` undeclared). Each of the game's seven definitions gives it to vssprintf, so its
+  conversion is the same (cppinput format_function_name_formatting_otherwise_stays_c_variadic).
 - A `%s` of a `.c_str()` or `.what()` call is C text whatever the class (kpp dd480a7c): 810 of the
   1,084 `StringView((const char*)(x))` became `StringView(x)`, 274 left.
 - **No cast where the value already prints the same** (kovarex, 2026-11-16: the leftovers in

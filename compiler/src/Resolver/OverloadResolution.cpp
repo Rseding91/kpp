@@ -1444,6 +1444,71 @@ auto GlobalScope::Impl::scalarConversionOf(const Ty* cls) -> const Ty*
   return ambiguous ? nullptr : found;
 }
 
+auto GlobalScope::Impl::subscriptPointerOf(const Ty* object, bool* ambiguousOut) -> const Ty*
+{
+  if (ambiguousOut)
+    *ambiguousOut = false;
+  const Ty* cls = object ? types.unqualified(types.stripRef(object)) : nullptr;
+  if (!cls || cls->kind != TyKind::Class || !cls->isKnown() || types.isDependent(cls))
+    return nullptr;
+  // The pointers to objects the class's implicit conversion operators give, its own and inherited ones. None where one
+  // is a template's: a candidate for every T, not taken here.
+  std::vector<const Ty*> results;
+  bool templated = false;
+  std::function<void(const Ty*, int)> scan = [&](const Ty* k, int level) {
+    ClassDecl* kd = k && k->kind == TyKind::Class ? classDefinition(k) : nullptr;
+    if (!kd || level > 8)
+      return;
+    Subst ks = substFor(k);
+    for (Decl* m : membersRead(kd))
+    {
+      if (m->kind != NodeKind::FunctionDecl || !(m->flags & DF_Conversion) || isExplicit(static_cast<FunctionDecl*>(m), ks.empty() ? nullptr : &ks))
+        continue;
+      if (!m->templateParams.empty())
+      {
+        templated = true;
+        continue;
+      }
+      const Ty* ft = declaredTypeOf(m, ks.empty() ? nullptr : &ks, 0);
+      const Ty* r = ft && ft->kind == TyKind::Function && ft->inner && ft->inner->isKnown() && !types.isDependent(ft->inner)
+                        ? types.unqualified(types.stripRef(ft->inner))
+                        : nullptr;
+      if (r && r->kind == TyKind::Pointer && r->inner && r->inner->isKnown() && r->inner->kind != TyKind::Function && r->inner->kind != TyKind::Void &&
+          std::find(results.begin(), results.end(), r) == results.end())
+        results.push_back(r);
+    }
+    std::vector<const Ty*> bases;
+    if (directBases(k, kd, bases))
+      for (const Ty* b : bases)
+        scan(b, level + 1);
+  };
+  scan(cls, 0);
+  if (templated)
+    return nullptr;
+  // Each such pointer type a built-in candidate `T& operator[](T*, std::ptrdiff_t)`, which the object takes by the
+  // operator chooseConversion chooses for it. One whose operator gives another type loses to the candidate of that type,
+  // the same operator with a better second standard conversion (`operator int*()` beside `operator const int*() const`
+  // gives a non-const object int*, a const one const int*); two left, by two operators, are C++'s ambiguity, two
+  // user-defined conversions neither better than the other ([over.ics.rank] 3.3).
+  const Ty* chosen = nullptr;
+  for (const Ty* r : results)
+  {
+    bool ambiguous = false;
+    Subst opArgs;
+    FunctionDecl* f = chooseConversion(object, r, GlobalScope::ConversionKind::ToType, false, nullptr, &opArgs, false, &ambiguous);
+    const Ty* ft = f ? declaredTypeOf(f, opArgs.empty() ? nullptr : &opArgs, 0) : nullptr;
+    if (ambiguous || (chosen && f && ft && ft->kind == TyKind::Function && ft->inner && types.unqualified(types.stripRef(ft->inner)) == r))
+    {
+      if (ambiguousOut)
+        *ambiguousOut = true;
+      return nullptr;
+    }
+    if (ft && ft->kind == TyKind::Function && ft->inner && types.unqualified(types.stripRef(ft->inner)) == r)
+      chosen = r;
+  }
+  return chosen;
+}
+
 auto GlobalScope::Impl::builtinOperatorTakes(P op, const Ty* l, const Ty* r) -> bool
 {
   auto unscopedEnum = [](const Ty* t) { return t->kind == TyKind::Enum && !(t->decl && static_cast<EnumDecl*>(t->decl)->isClass); };

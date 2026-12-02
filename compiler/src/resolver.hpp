@@ -902,6 +902,12 @@ public:
   // conversion operator to a non-class type, its own or inherited; null when it has none or
   // several. The resolver types such operators by this.
   const Ty* scalarConversionOf(const Ty* classType);
+  // What a class object a built-in subscript takes converts to (`scoped[i]` of a class with no operator[], Recast's
+  // rcScopedDelete): the pointer to an object its one implicit conversion operator gives, chosen for the object as
+  // C++ chooses among the candidates `T& operator[](T*, std::ptrdiff_t)` ([over.match.oper] 3.3, [over.built] 14).
+  // object: an lvalue as T&, an rvalue as T&& (chooseConversion). Null when it converts to none, or by an operator
+  // template; null and ambiguousOut when two operators give two such candidates neither better than the other.
+  const Ty* subscriptPointerOf(const Ty* object, bool* ambiguousOut = nullptr);
   // The built-in operator `l op r` (r null: `op l`) takes when a class operand converts to several
   // scalar types (scalarConversionOf none), as C++ chooses it among the built-in candidates
   // ([over.built] 13-14, 24: every pair of promoted arithmetic types, of promoted integral ones for

@@ -20,6 +20,10 @@
     // A class value through its (non-explicit) conversion operator to a pointer, own or inherited,
     // or nothing when it has none: what `*` and `delete` of such an object work on.
     std::optional<Value> toPointer(const Value& object, Node* at);
+    // A built-in subscript's class operand, i's base, as the pointer it converts to (GlobalScope::subscriptPointerOf, as
+    // the resolver typed it): `scoped[i]` of a class with no operator[] for the index, `2[scoped]` (i->indexFirst) of
+    // any class. Nothing where the class's operator[] takes it, or it converts to no pointer.
+    std::optional<Value> subscriptPointer(const Value& object, IndexExpr* i, Node* at);
 
     // A class's (non-explicit) conversion operator to an enum or an integer, own or inherited, or
     // null: what a switch on the object switches on.
