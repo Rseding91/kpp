@@ -1,7 +1,8 @@
 """The language server's smoke test on any host (Linux's CI job; Windows has tests/lsp.ps1's sessions):
 `kpp --lsp --stdio --check-each-change` on a program with an error, opened, then fixed: the server
 answers initialize, publishes the error as a diagnostic at its place, then none once the file is
-fixed, and ends on shutdown and exit.
+fixed, finds a function a namespace declares and defines outside itself by its name (workspace/symbol),
+and ends on shutdown and exit.
     python3 compiler/tests/lsp_smoke.py [path/to/kpp]
 """
 import json, os, subprocess, sys, tempfile, threading, queue
@@ -14,7 +15,7 @@ def main():
     work = tempfile.mkdtemp(prefix="kpp-lsp-")
     source = os.path.join(work, "main.kpp")
     broken = "int main()\n{\n  return undeclaredName;\n}\n"
-    fixed = "int main()\n{\n  return 0;\n}\n"
+    fixed = "namespace shapes\n{\n  int area();\n}\nint shapes::area() { return 0; }\nint main()\n{\n  return shapes::area();\n}\n"
     with open(source, "w", newline="\n") as f:
         f.write(broken)
     uri = "file://" + ("/" if os.name == "nt" else "") + source.replace("\\", "/")
@@ -71,6 +72,13 @@ def main():
         fail(f"the diagnostics name no undeclaredName on line 3: {errors}")
     send({"jsonrpc": "2.0", "method": "textDocument/didChange", "params": {"textDocument": {"uri": uri, "version": 2}, "contentChanges": [{"text": fixed}]}})
     wait_for(published(lambda d: len(d) == 0), "no diagnostics once fixed")
+    # The workspace's symbols: shapes::area by its declaration, its definition outside the namespace left out. Until
+    # 2026-12-02, on Linux and macOS, leaving it out emptied the name of every symbol listed before it, the standard
+    # library's and the declaration's (each moved onto itself, which libstdc++ and libc++ leave empty): none was found.
+    send({"jsonrpc": "2.0", "id": 3, "method": "workspace/symbol", "params": {"query": "area"}})
+    found = wait_for(lambda m: m.get("id") == 3, "the answer to workspace/symbol").get("result") or []
+    if not any(s["name"] == "area" and s.get("containerName") == "shapes" and s["location"]["range"]["start"]["line"] == 2 for s in found):
+        fail(f"workspace/symbol found no shapes::area on line 3: {found[:5]}")
     send({"jsonrpc": "2.0", "id": 2, "method": "shutdown", "params": None})
     wait_for(lambda m: m.get("id") == 2, "the answer to shutdown")
     send({"jsonrpc": "2.0", "method": "exit", "params": None})
@@ -78,7 +86,7 @@ def main():
         code = server.wait(timeout=30)
     except subprocess.TimeoutExpired:
         fail("the server did not end after exit")
-    print(f"ok   lsp_smoke: an error published at its place, none once fixed, ended with exit code {code}")
+    print(f"ok   lsp_smoke: an error published at its place, none once fixed, shapes::area found by workspace/symbol, ended with exit code {code}")
 
 
 main()
