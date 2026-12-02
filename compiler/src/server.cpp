@@ -10,6 +10,7 @@
 #ifdef _WIN32
 #include <windows.h>
 #include <dbghelp.h>
+#include <tlhelp32.h>
 #pragma comment(lib, "dbghelp.lib")
 #include <fcntl.h>
 #include <io.h>
@@ -1883,21 +1884,47 @@ namespace
     return true;
   }
 
-  // Whether the server of key runs, or a client is starting it: on Windows its copy of kpp, kpp-server-KEY.exe, is in
-  // use (the image of its process, or held by the client that starts it), so that it cannot be opened for deletion; on
-  // POSIX its KEY.lock is held, or the client's KEY.starting.
-  bool runningOrStarting(const std::string& key)
+  // Which servers run: on POSIX, those whose KEY.lock is held (or a client's KEY.starting, as it starts one); on Windows,
+  // those a process runs from their copy, kpp-server-KEY.exe (startServer), the name a process list gives it. Not by the
+  // copy's being in use, as a stop tells a server that is starting (stopKey): Windows opens a running image for
+  // deletion, and refuses only the deletion, so that check sees only the client's hold before the server starts (a
+  // project's limit counted no running server on Windows, CI of 2026-12-02). The list is made once, at the first key.
+  class RunningServers
   {
+  public:
+    bool runs(const std::string& key)
+    {
 #ifdef _WIN32
-    HANDLE copy = CreateFileA(copyPath(key).c_str(), DELETE, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
-    if (copy == INVALID_HANDLE_VALUE)
-      return GetLastError() == ERROR_SHARING_VIOLATION;
-    CloseHandle(copy);
-    return false;
+      if (!this->listed)
+      {
+        this->listed = true;
+        HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        PROCESSENTRY32W entry{};
+        entry.dwSize = sizeof entry;
+        for (BOOL more = snapshot != INVALID_HANDLE_VALUE && Process32FirstW(snapshot, &entry); more; more = Process32NextW(snapshot, &entry))
+        {
+          std::string name; // (the image's file name, ASCII as a copy's is)
+          for (const wchar_t* c = entry.szExeFile; *c; ++c)
+            name += *c < 128 ? char(tolower(*c)) : '?';
+          std::string found = keyOfFile(name);
+          if (found.size() == 16 && name == copyPrefix + found + ".exe")
+            this->keys.push_back(found);
+        }
+        if (snapshot != INVALID_HANDLE_VALUE)
+          CloseHandle(snapshot);
+      }
+      return std::find(this->keys.begin(), this->keys.end(), key) != this->keys.end();
 #else
-    return lockHeld(lockPath(key)) || lockHeld(startingPath(key));
+      return lockHeld(lockPath(key)) || lockHeld(startingPath(key));
 #endif
-  }
+    }
+
+  private:
+#ifdef _WIN32
+    bool listed = false;
+    std::vector<std::string> keys;
+#endif
+  };
 
   // When a server was last used is its record's time of writing: its client writes the record as it starts it, and the
   // server touches it as each build starts and ends, and every 2 s while one runs. A record a stop removed is not made
@@ -1972,6 +1999,7 @@ namespace
     // Each configuration's time, the latest of its servers' records: a record older than this server's is passed over,
     // as none such can make a configuration later than this one's.
     std::vector<std::pair<std::string, std::filesystem::file_time_type>> used = {{configuration, mine}};
+    RunningServers running;
     for (std::filesystem::directory_iterator i(serverDirectory(), ec), end; !ec && i != end; i.increment(ec))
     {
       std::string name = i->path().filename().string(), other = name.substr(0, 16);
@@ -1983,7 +2011,7 @@ namespace
       std::string otherDirectory, otherProject, otherConfiguration;
       std::vector<std::string> otherArgs;
       if (!readRecord(other, otherDirectory, otherArgs) || !cellOf(otherDirectory, otherArgs, otherProject, otherConfiguration) ||
-          otherProject != project || !runningOrStarting(other))
+          otherProject != project || !running.runs(other))
         continue;
       auto entry = std::find_if(used.begin(), used.end(), [&](const auto& u) { return u.first == otherConfiguration; });
       if (entry == used.end())
@@ -2257,10 +2285,22 @@ namespace
     // yet: its copy of kpp, kpp-server-KEY.exe, is in use (running, or held by the client that starts it), so
     // that it cannot be opened for deletion. It is waited for as its client waits, never left
     // running unseen (thread H, 2026-11-05: a stop could miss a server that came up a moment later).
-    // (as long as it is still starting, up to startedServerWaitMs; POSIX: its KEY.lock held, or
-    // KEY.starting by the client that starts it)
+    // (as long as it is still starting, up to startedServerWaitMs)
+#ifdef _WIN32
+    auto starting = [&]
+    {
+      HANDLE copy = CreateFileA(copyPath(key).c_str(), DELETE, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
+      if (copy == INVALID_HANDLE_VALUE)
+        return GetLastError() == ERROR_SHARING_VIOLATION;
+      CloseHandle(copy);
+      return false;
+    };
+#else
+    // (POSIX: its KEY.lock held, or KEY.starting by the client that starts it)
+    auto starting = [&] { return lockHeld(lockPath(key)) || lockHeld(startingPath(key)); };
+#endif
     for (auto start = std::chrono::steady_clock::now();
-         pipe == noChannel && std::chrono::steady_clock::now() - start < std::chrono::milliseconds(startedServerWaitMs) && runningOrStarting(key);)
+         pipe == noChannel && std::chrono::steady_clock::now() - start < std::chrono::milliseconds(startedServerWaitMs) && starting();)
       pipe = connectPipe(pipeName(key), 1000);
     remove(argumentsPath(key).c_str());
     if (pipe == noChannel)

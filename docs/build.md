@@ -581,7 +581,9 @@ kept in memory, 2 by default (design.md 12). `compiler/src/Project/UserSettings.
     in the project's directory and write `build/CONFIGURATION/`) checks itself every 2 s between its builds,
     as it checks its kpp's stamp. A configuration was used when the last of its servers that run was, which
     is when that server's record (`KEY.args` in the server directory) was last written: its client writes it
-    as it starts the server, and the server as each build starts and ends and every 2 s during one. A server
+    as it starts the server, and the server as each build starts and ends and every 2 s during one. (Which
+    servers run: on Windows the process list's, each running from its copy `kpp-server-KEY.exe`; on POSIX
+    those whose `KEY.lock` is held.) A server
     whose configuration has `maxConfigurationsInMemory` of the project's other configurations used after it
     logs why and exits (`the project's configuration debug was used before 2 of its others (release, third),
     and its build.kpp.user keeps 2 (maxConfigurationsInMemory): exiting`). No server exits during a build,
