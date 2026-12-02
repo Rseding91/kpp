@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <map>
 #include <set>
 
 namespace
@@ -271,14 +272,42 @@ namespace
                      "\t\t{" + guid + "}." + c.visualStudioName + "|x64.Build.0 = " + c.visualStudioName + "|x64\n";
       count += files[i].size();
     }
-    // build.kpp's solutionFile()s: a solution folder (Visual Studio's project type of one), which builds nothing.
-    if (!solutionFiles.empty())
+    // build.kpp and its solutionFile()s: the solution folder Solution Items (Visual Studio's project type of
+    // one, which builds nothing), with a folder in it per directory below the project's (data\base\prototypes),
+    // nested by NestedProjects. A file outside the project's directory is in Solution Items itself.
+    std::map<std::string, std::vector<fs::path>> folders; // a directory relative to base ("": Solution Items): its files
+    for (const fs::path& file : solutionFiles)
     {
-      solution += "Project(\"{2150E333-8FDC-42A3-9474-1A3956D46DE8}\") = \"Solution Items\", \"Solution Items\", \"{" +
-                  guidOf("solution items") + "}\"\n\tProjectSection(SolutionItems) = preProject\n";
-      for (const fs::path& file : solutionFiles)
-        solution += "\t\t" + file.string() + " = " + file.string() + "\n";
-      solution += "\tEndProjectSection\nEndProject\n";
+      fs::path relative = file.parent_path().lexically_relative(fs::absolute(base).lexically_normal());
+      std::string directory = relative.empty() || relative == "." || *relative.begin() == ".." ? "" : relative.generic_string();
+      folders[directory].push_back(file);
+      for (std::string parent = directory; !parent.empty(); )
+      {
+        size_t slash = parent.rfind('/');
+        parent = slash == std::string::npos ? "" : parent.substr(0, slash);
+        folders[parent];
+      }
+    }
+    auto folderGuid = [](const std::string& directory)
+    { return guidOf(directory.empty() ? "solution items" : "solution items " + directory); };
+    std::string nested;
+    for (const auto& [directory, files] : folders)
+    {
+      size_t slash = directory.rfind('/');
+      std::string name = directory.empty() ? "Solution Items" : directory.substr(slash == std::string::npos ? 0 : slash + 1);
+      solution += "Project(\"{2150E333-8FDC-42A3-9474-1A3956D46DE8}\") = \"" + name + "\", \"" + name + "\", \"{" +
+                  folderGuid(directory) + "}\"\n";
+      if (!files.empty())
+      {
+        solution += "\tProjectSection(SolutionItems) = preProject\n";
+        for (const fs::path& file : files)
+          solution += "\t\t" + file.string() + " = " + file.string() + "\n";
+        solution += "\tEndProjectSection\n";
+      }
+      solution += "EndProject\n";
+      if (!directory.empty())
+        nested += "\t\t{" + folderGuid(directory) + "} = {" +
+                  folderGuid(slash == std::string::npos ? "" : directory.substr(0, slash)) + "}\n";
     }
     solution += "Global\n"
                 "\tGlobalSection(SolutionConfigurationPlatforms) = preSolution\n";
@@ -286,8 +315,10 @@ namespace
       solution += "\t\t" + c.visualStudioName + "|x64 = " + c.visualStudioName + "|x64\n";
     solution += "\tEndGlobalSection\n"
                 "\tGlobalSection(ProjectConfigurationPlatforms) = postSolution\n" + platforms +
-                "\tEndGlobalSection\n"
-                "EndGlobal\n";
+                "\tEndGlobalSection\n";
+    if (!nested.empty())
+      solution += "\tGlobalSection(NestedProjects) = preSolution\n" + nested + "\tEndGlobalSection\n";
+    solution += "EndGlobal\n";
     if (!writeFile(directory / (solutionName + ".sln"), solution, true))
       return false;
     printf("wrote %s (%zu project%s, %zu source files)\n", (directory / (solutionName + ".sln")).string().c_str(),

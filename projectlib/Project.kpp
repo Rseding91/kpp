@@ -631,7 +631,9 @@ struct Project
   }
 
   // A file shown in the generated Visual Studio solution's folder Solution Items, opened from there (a
-  // changelog, a readme), relative to the project's directory; it must exist. Nothing builds it.
+  // changelog, a readme), relative to the project's directory; it must exist. Nothing builds it. A pattern
+  // names every file it matches (`*` and `?` within a name, `**` any directories: "data/**/*.lua"), at least
+  // one. build.kpp itself is listed without being named.
   void solutionFile(std::StringView path) { this.solutionFiles.push_back(path); }
 
   // A file the link takes for every executable: a .lib, -lname, a .res (kpp's --lib).
