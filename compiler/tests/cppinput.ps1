@@ -37,9 +37,11 @@ foreach ($case in $cases)
   $errors = Join-Path $PSScriptRoot "cppinput\$name.errors"
   if (Test-Path $errors)
   {
-    # (through cmd: PowerShell's own redirection of a native command's stderr wraps long lines)
+    # (through cmd: PowerShell's own redirection of a native command's stderr wraps long lines; an option's backslashes at its
+    # end doubled in its quotes, which the C runtime reads as one each, where one before the quote would be the quote itself:
+    # a directory given with its separator, a_root_without_a_name_below_the_base_is_an_error's `NAME.roots\in\`)
     $ErrorActionPreference = 'Continue'
-    $quoted = @($options | ForEach-Object { "`"$_`"" }) -join ' '
+    $quoted = @($options | ForEach-Object { "`"$($_ -replace '(\\+)$', '$1$1')`"" }) -join ' '
     cmd /c "`"$KppExe`" --no-std --quiet --convert `"$out`" --ext $extensions $quoted `"$in`" > `"$work\$name\log.txt`" 2>&1"
     $code = $LASTEXITCODE
     $ErrorActionPreference = 'Stop'
