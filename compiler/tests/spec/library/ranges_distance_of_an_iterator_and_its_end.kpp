@@ -1,0 +1,55 @@
+// spec: std::ranges::distance(first, last) of two iterators is std::distance's (last - first for random access iterators, negative when last is before first; a C array's pointers; a List's steps), and of an iterator and a sentinel the steps until the iterator equals it; distance(range) is still the range's; clang++ and g++ print the same with std::ranges
+// openttd: newgrf.cpp's `std::ranges::distance(std::begin(_grf_files), dest)`; until 2026-12-02 "no distance takes (GRFFile*, GRFFile*): it takes 1 argument"
+// The numbers from 1 to limit: the iterator knows itself where the range ends.
+class UpTo
+{
+public:
+  class Iterator
+  {
+  public:
+    using value_type = i32;
+    using difference_type = i64;
+    using iterator_category = std::ForwardIteratorTag;
+    using pointer = void;
+    using reference = void;
+
+    Iterator(i32 value, i32 limit) : value(value), limit(limit) {}
+
+    i32 operator*() const { return this.value; }
+
+    Iterator& operator++()
+    {
+      ++this.value;
+      return this;
+    }
+
+    bool operator==(const Iterator& other) const { return this.value == other.value; }
+    bool operator==(const std::DefaultSentinel&) const { return this.value > this.limit; }
+
+  private:
+    i32 value = 0;
+    i32 limit = 0;
+  };
+
+  UpTo(i32 limit) : limit(limit) {}
+
+  Iterator begin() const { return Iterator(1, this.limit); }
+  std::DefaultSentinel end() const { return std::DefaultSentinel(); }
+
+private:
+  i32 limit = 0;
+};
+
+i32 main()
+{
+  std::Vector<i32> v = {4, 8, 15, 16, 23, 42};
+  auto found = std::ranges::find(v, 16);
+  std::List<i32> list = {1, 2, 3, 4};
+  i32 numbers[5] = {1, 2, 3, 4, 5};
+  UpTo seven(7);
+  std::println(std::ranges::distance(v.begin(), found), " ", std::ranges::distance(found, v.begin()), " ",
+               std::ranges::distance(std::begin(numbers), std::end(numbers)), " ",
+               std::ranges::distance(list.begin(), list.end()), " ", std::ranges::distance(seven.begin(), seven.end()), " ",
+               std::ranges::distance(v), " ", std::ranges::distance(seven));
+  return 0;
+}

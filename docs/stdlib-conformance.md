@@ -175,18 +175,17 @@ Any (std::any, any.md; 2026-12-01) has no constructor of `in_place_type<T>` and 
 initializer list: `makeAny<T>(args...)` and `emplace<T>(args...)` make the value in place (a converted
 `std::any(std::in_place_type<T>, ...)` is an error, "'std::in_place_type' is not declared").
 
-std::ranges (algorithms.md, "Over a whole range", 2026-12-02): its algorithms take no projection (a converted call
-that passes one fits no overload, an error), and only find, findIf, findIfNot, count, countIf, allOf, anyOf, noneOf,
-forEach, minElement, maxElement, minmax, equal, lowerBound, upperBound, equalRange, binarySearch, sort, stableSort,
-reverse, fill, replace, replaceIf, copy, copyIf, transform, distance and next are in it, each over a whole range:
-another std::ranges name is undeclared, and an iterator form (`std::ranges::find(first, last, value)`) fits no
-overload. They are functions, not C++'s function objects. A range may end in a sentinel, but std's iterator forms take
-two iterators of one type, and a program's own type is never a borrowed range (std::ranges::enable_borrowed_range is
-not asked: an algorithm gives Dangling for a temporary of it). `std::find(range, value)` and `std::findIf(range, f)`,
-what std::ranges::find and find_if converted to until 2026-12-02, stay until the game's calls of them are
-std::ranges': argument-dependent lookup finds them, so a program's own `find(v, x)` of a non-const std container is
-taken for std's (pending snippet library/a_programs_own_find_is_not_the_librarys). Of std::views, iota, transform,
-reverse, take and filter (views.md).
+std::ranges (algorithms.md, "Over a whole range", 2026-12-02): only find, findIf, findIfNot, count, countIf, allOf,
+anyOf, noneOf, forEach, minElement, maxElement, minmax, equal, lowerBound, upperBound, equalRange, binarySearch, sort,
+stableSort, reverse, fill, replace, replaceIf, copy, copyIf, transform, distance and next are in it, each over a whole
+range (but distance(first, last) and next(it, n, bound)): another std::ranges name is undeclared, and an iterator form
+(`std::ranges::find(first, last, value)`) fits no overload. They are functions, not C++'s function objects. A range
+may end in a sentinel, but std's iterator forms take two iterators of one type, and a program's own type is never a
+borrowed range (std::ranges::enable_borrowed_range is not asked: an algorithm gives Dangling for a temporary of it).
+`std::find(range, value)` and `std::findIf(range, f)`, what std::ranges::find and find_if converted to until
+2026-12-02, stay until the game's calls of them are std::ranges': argument-dependent lookup finds them, so a program's
+own `find(v, x)` of a non-const std container is taken for std's (pending snippet
+library/a_programs_own_find_is_not_the_librarys). Of std::views, iota, transform, reverse, take and filter (views.md).
 
 No owning_view (C++20's, P2415; views.md, 2026-12-02): a view of a temporary container (`transformView(f())`,
 `f() | transformView(g)`, `reverseView(f())` of a Vector f returns) is an error, where C++ moves the container into

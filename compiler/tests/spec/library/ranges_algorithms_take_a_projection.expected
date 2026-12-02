@@ -1,0 +1,13 @@
+electric true diesel maglev
+diesel steam 2 2 true true true
+230 true
+diesel diesel electric diesel
+diesel maglev
+true true false
+diesel maglev steam electric
+steam electric true false steam
+diesel electric maglev steam
+2 maglev
+1 2 3 4
+old electric replaced replaced
+1 electric true old! replaced!

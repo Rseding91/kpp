@@ -278,19 +278,30 @@ std's implementations give, which differ from each other).
 
 ## Over a whole range
 
-`std::ranges`, what C++'s std::ranges algorithms convert to, without their projections
-(core/Ranges.kpp), in namespace `ranges` as C++ has them: argument-dependent lookup does not find
-them, so a program's own `find(v, x)`, `distance(path)` or `equal(a, b)` called with a std
-container stays the program's, as in C++ (library/a_programs_own_algorithm_is_not_std_ranges).
-Each takes a range, a container, a view or a C array (`ranges::isRange<R>`: `begin(range)` and
-`end(range)`), as a forwarding reference, and is the iterator form above from `begin(range)` to
-`end(range)`. A range's end may be a sentinel of another type than its iterator (a
-`DefaultSentinel`, which the iterator compares with): the scans and the writing algorithms walk
-until the iterator equals it, and the others (sorted ranges, sort, stableSort, reverse) first walk
-the iterator to it, as std::ranges does; a position they give is that iterator, never the sentinel.
-A predicate, a function and a comparator are called as `invoke` calls them, so a pointer to a member
-is one (`ranges::countIf(goods, &Goods::hasHistory)`); without a comparator, `Less<>`, and without
-`same`, `EqualTo<>`.
+`std::ranges`, what C++'s std::ranges algorithms convert to (core/Ranges.kpp), in namespace `ranges`
+as C++ has them: argument-dependent lookup does not find them, so a program's own `find(v, x)`,
+`distance(path)` or `equal(a, b)` called with a std container stays the program's, as in C++
+(library/a_programs_own_algorithm_is_not_std_ranges). Each takes a range, a container, a view or a C
+array (`ranges::isRange<R>`: `begin(range)` and `end(range)`), as a forwarding reference, and is the
+iterator form above from `begin(range)` to `end(range)`. A range's end may be a sentinel of another
+type than its iterator (a `DefaultSentinel`, which the iterator compares with): the scans and the
+writing algorithms walk until the iterator equals it, and the others (sorted ranges, sort,
+stableSort, reverse) first walk the iterator to it, as std::ranges does; a position they give is
+that iterator, never the sentinel. A predicate, a function, a comparator and a projection are called
+as `invoke` calls them, so a pointer to a member is one (`ranges::countIf(goods,
+&Goods::hasHistory)`); without a comparator, `Less<>`, and without `same`, `EqualTo<>`.
+
+Each algorithm that compares or tests elements takes C++'s projection as its last argument: the
+value, predicate, function or comparator sees `invoke(projection, element)`, a member of the element
+(through a pointer too), a member function's result or a function's (`ranges::find(engines, id,
+&Engine::id)`, `ranges::sort(vars, Less<>(), &FaceVar::position)`). The value that find, count and
+the sorted ranges' four look for, and replace's old value, are of the projection's type; what
+replace and replaceIf write, what copyIf copies and what minmax gives are elements. find, findIf,
+findIfNot, count, countIf, allOf, anyOf, noneOf and forEach take it after their value, predicate or
+function; minElement, maxElement, minmax, the sorted ranges' four, sort and stableSort after their
+comparator, which a call that gives a projection writes too (`Less<>()`), as in C++; replace,
+replaceIf, copyIf and transform last; and equal one for each range after `same` (with one, the
+second range's elements are compared as they are) (library/ranges_algorithms_take_a_projection).
 
 - Scans: `ranges::find(range, value)`, `findIf`, `findIfNot`, `count`, `countIf`, `allOf`, `anyOf`,
   `noneOf`, `minElement(range [, less])`, `maxElement(range [, less])`, `equal(range1, range2 [,
@@ -306,8 +317,10 @@ is one (`ranges::countIf(goods, &Goods::hasHistory)`); without a comparator, `Le
   `InOutResult{in, out}`: the end, and the position after the last element written
   (std::ranges::in_out_result).
 - `distance(range)`: the range's size() when it has one, else the steps from begin to end.
-  `next(it, n, bound)`: it moved n steps but not past bound, back for a negative n (a bidirectional
-  iterator, bound before it), O(1) for random access iterators.
+  `distance(first, last)`: std::distance's for two iterators of one type, else the steps until first
+  equals last, a sentinel (library/ranges_distance_of_an_iterator_and_its_end). `next(it, n,
+  bound)`: it moved n steps but not past bound, back for a negative n (a bidirectional iterator,
+  bound before it), O(1) for random access iterators.
 
 An algorithm that gives a position in the range (find's result, the end, InOutResult's and
 InFunResult's `in`) gives `ranges::Dangling` (std::ranges::dangling) for a temporary range that owns
@@ -318,16 +331,16 @@ the position. `ranges::RangeIterator<R>`, `BorrowedIterator<R>` and `RangeValue<
 std::ranges::iterator_t, borrowed_iterator_t and range_value_t (the element without its reference and
 const).
 
-*Differences from C++*: no projections (a converted call that passes one fits no overload, an error);
-the range forms are functions, not function objects (std::ranges' niebloids): a call names them
-`std::ranges::find`, and `using` one brings it with argument-dependent lookup; the iterator forms take
-two iterators of one type (std::ranges' iterator-and-sentinel forms, `ranges::find(it, sentinel,
-value)`, are not in the library); `ranges::minmax` takes a range only (std::ranges::minmax(a, b) of two
-values is `std::minmax(a, b)`); a program's own type is never a borrowed range
-(std::ranges::enable_borrowed_range is not asked); and of std::ranges' algorithms only these. Until
-the game's calls move, `std::find(range, value)` and `std::findIf(range, f)` are std's own functions,
-which argument-dependent lookup finds: a program's own `find(v, x)` of a non-const std container is
-taken for std's (a pending snippet, library/a_programs_own_find_is_not_the_librarys).
+*Differences from C++*: the range forms are functions, not function objects (std::ranges'
+niebloids): a call names them `std::ranges::find`, and `using` one brings it with argument-dependent
+lookup; the iterator forms take two iterators of one type (std::ranges' iterator-and-sentinel forms,
+`ranges::find(it, sentinel, value)`, are not in the library, but `ranges::distance(first, last)`); `ranges::minmax` takes a range only
+(std::ranges::minmax(a, b) of two values is `std::minmax(a, b)`); a program's own type is never a
+borrowed range (std::ranges::enable_borrowed_range is not asked); and of std::ranges' algorithms
+only these. Until the game's calls move, `std::find(range, value)` and `std::findIf(range, f)` are
+std's own functions, which argument-dependent lookup finds: a program's own `find(v, x)` of a
+non-const std container is taken for std's (a pending snippet,
+library/a_programs_own_find_is_not_the_librarys).
 
 ## Not specified yet
 

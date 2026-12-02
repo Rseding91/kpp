@@ -39,5 +39,5 @@ reverseView's, the viewed range's iterator one past the element, as std::reverse
 
 *Differences from C++*: only these six views, and the `|` form of transformView, takeView and
 filterView; a view's end is an iterator of its begin's type (no sentinels); no owning_view (a view of a temporary container is an error). The algorithms
-over a whole range, std::ranges' algorithms without their projections, are in algorithms.md. An element of a transformView is f's result with the reference f returns
+over a whole range, std::ranges' algorithms, are in algorithms.md. An element of a transformView is f's result with the reference f returns
 (`&territories.front()` of a view returning `Territory&` is the territory's address).

@@ -1,0 +1,86 @@
+// spec: std::ranges' algorithms take C++'s projection after their other arguments, called as std::invoke calls it on each element before the value, predicate, function or comparator sees it: a pointer to a data member (of the element, and through a pointer element), a pointer to a member function, a lambda and a function object; find, findIf, findIfNot, count, countIf, allOf, anyOf, noneOf, forEach, minElement, maxElement, minmax (the first least and the last greatest of the projections), equal (a projection of each range, the second one Identity when one is given), lowerBound, upperBound, binarySearch, equalRange (the value compared with the projected elements), sort, stableSort (equal keys keep their order), replace (an element whose projection equals a value of the member's type replaced by an element), replaceIf, copyIf (the element copied, not its projection) and transform; clang++ and g++ print the same with std::ranges
+// openttd: 80 calls pass a projection (find 52, lower_bound 17, sort 6, count_if 4, stable_sort 1), `std::ranges::find(this->eng_list, e, &GUIEngineListItem::engine_id)`; until 2026-12-02 "no find takes (GUIList<GUIEngineListItem, nullptr_t, CargoType>, EngineID, EngineID GUIEngineListItem::*)"
+struct Engine
+{
+  i32 id = 0;
+  i32 power = 0;
+  std::String name;
+
+  i32 weight() const { return this.power * 2; }
+  i32 serial() const { return 100 - this.id; }
+};
+
+// The element's key, as OpenTTD's EngineIDMappingKeyProjection gives it.
+struct KeyOf
+{
+  i64 operator()(const Engine& engine) const { return i64(engine.id) * 10; }
+};
+
+bool isStrong(i32 power) { return power > 50; }
+
+void printNames(const std::Vector<Engine>& engines)
+{
+  for (const Engine& engine : engines)
+    std::print(engine.name, " ");
+  std::println();
+}
+
+i32 main()
+{
+  const std::Vector<Engine> fleet = {Engine{3, 40, "steam"}, Engine{1, 90, "diesel"}, Engine{4, 60, "electric"},
+                                     Engine{2, 40, "maglev"}};
+  std::Vector<const Engine*> pointers;
+  for (const Engine& engine : fleet)
+    pointers.push_back(&engine);
+  std::println(std::ranges::find(fleet, 4, &Engine::id)->name, " ", std::ranges::find(fleet, 7, &Engine::id) == fleet.end(),
+               " ", std::ranges::find(fleet, 180, &Engine::weight)->name, " ",
+               (*std::ranges::find(pointers, 2, &Engine::id))->name);
+  std::println(std::ranges::findIf(fleet, &isStrong, &Engine::power)->name, " ",
+               std::ranges::findIfNot(fleet, &isStrong, &Engine::power)->name, " ",
+               std::ranges::count(fleet, 40, &Engine::power), " ",
+               std::ranges::countIf(fleet, &isStrong, &Engine::power), " ",
+               std::ranges::allOf(fleet, [](i32 power) { return power >= 40; }, &Engine::power), " ",
+               std::ranges::anyOf(pointers, [](i32 id) { return id == 4; }, &Engine::id), " ",
+               std::ranges::noneOf(fleet, [](i64 key) { return key > 40; }, KeyOf()));
+  i32 total = 0;
+  auto summed = std::ranges::forEach(fleet, [&total](i32 power) { total += power; }, &Engine::power);
+  std::println(total, " ", summed.in == fleet.end());
+  std::println(std::ranges::minElement(fleet, std::Less{}, &Engine::id)->name, " ",
+               std::ranges::maxElement(fleet, std::Less<>(), &Engine::power)->name, " ",
+               std::ranges::minElement(fleet, std::Greater<>(), KeyOf())->name, " ",
+               std::ranges::maxElement(pointers, std::Less<>(), &Engine::weight)[0]->name);
+  auto [first, last] = std::ranges::minmax(fleet, std::Greater<>(), &Engine::power);
+  std::println(first.name, " ", last.name);
+  std::Vector<i32> keys = {30, 10, 40, 20};
+  std::println(std::ranges::equal(fleet, keys, std::EqualTo<>(), KeyOf()), " ",
+               std::ranges::equal(keys, fleet, [](i32 a, i32 b) { return a == b * 10; }, std::Identity(), &Engine::id), " ",
+               std::ranges::equal(keys, fleet, std::EqualTo<>(), std::Identity(), &Engine::power));
+
+  std::Vector<Engine> engines = fleet;
+  std::ranges::sort(engines, std::Less{}, &Engine::id);
+  printNames(engines);
+  std::println(std::ranges::lowerBound(engines, 3, std::Less<>(), &Engine::id)->name, " ",
+               std::ranges::upperBound(engines, 3, std::Less<>(), &Engine::id)->name, " ",
+               std::ranges::binarySearch(engines, 2, std::Less<>(), &Engine::id), " ",
+               std::ranges::binarySearch(engines, 5, std::Less<>(), &Engine::id), " ",
+               std::ranges::lowerBound(engines, i64(25), std::Less<>(), KeyOf())->name);
+  std::ranges::stableSort(engines, std::Greater<>(), [](const Engine& engine) { return engine.power; });
+  printNames(engines);
+  auto weak = std::ranges::equalRange(engines, 40, std::Greater<>(), &Engine::power);
+  std::println(weak.size(), " ", weak.begin()->name);
+  std::Vector<const Engine*> bySerial = pointers;
+  std::ranges::sort(bySerial, std::Greater<>(), &Engine::serial);
+  for (const Engine* engine : bySerial)
+    std::print(engine->id, " ");
+  std::println();
+
+  std::ranges::replace(engines, 40, Engine{9, 45, "replaced"}, &Engine::power);
+  std::ranges::replaceIf(engines, [](i32 id) { return id == 1; }, Engine{8, 10, "old"}, &Engine::id);
+  printNames(engines);
+  std::Vector<Engine> strong;
+  auto copied = std::ranges::copyIf(engines, std::backInserter(strong), &isStrong, &Engine::power);
+  std::Vector<std::String> names;
+  std::ranges::transform(engines, std::backInserter(names), [](const std::String& name) { return name + "!"; }, &Engine::name);
+  std::println(strong.size(), " ", strong[0].name, " ", copied.in == engines.end(), " ", names[0], " ", names[3]);
+  return 0;
+}
