@@ -5603,7 +5603,18 @@ The smallest language that is still kpp, as the target of the first code generat
   (rule 24; a generic lambda as a template), and a call through the class (`Overload o{[](int)
   {...}, ...}; o(41)`, the overload-set idiom given lambdas) calls the chosen lambda on its base
   subobject (2026-11-06, templates/overload_set_of_lambdas); two that take the arguments alike are an
-  ambiguous call. A variable whose arguments are deduced keeps its declaration's const and volatile
+  ambiguous call. A lambda in a pack expansion's pattern is a closure per element, each of a type of its own, and its
+  capture of the pack without `...` (`sumOf([&args] { return args * 10; }...)`) holds its own element; `[&args...]`
+  holds every element, and `[&args]` outside an expansion is an error, the pack not expanded ([temp.variadic] 5;
+  2026-12-02, templates/pack_expansion_of_lambdas_capturing_each_element,
+  templates/capture_of_a_parameter_pack_without_ellipsis_outside_an_expansion_is_error). Until then the parser dropped a
+  capture's `...`, both held every element, and the code generator built no such expansion (Unreal's TStaticArray,
+  `TStaticArray{PerElement, [&Args] { ... }...}`). The type checker names the closure of element i by the instance's
+  arguments and i, the same in the instance's walk and in the code generator's for that element, so that the closure
+  built is the one a call deduced. Not yet: the evaluator runs no such expansion
+  (templates/pack_expansion_of_lambdas_in_a_constant_expression), and the code generator builds no fold or expansion of
+  the same pack in such a lambda's body (templates/pack_expansion_of_lambdas_expanding_the_pack_again): errors, both.
+  A variable whose arguments are deduced keeps its declaration's const and volatile
   (`const Box b{1};` is a const Box<int>; until 2026-11-06 the const was dropped,
   templates/class_template_argument_deduction_keeps_const).
 - **nullptr is the null pointer; the literal 0 is no pointer** (kovarex, 2026-11-04: "b is cleaner long

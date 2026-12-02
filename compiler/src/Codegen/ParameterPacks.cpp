@@ -66,6 +66,14 @@ auto codegen::Emitter::packsIn(Node* n, std::vector<Decl*>& out, int depth) -> v
       packsIn(static_cast<ConditionalExpr*>(n)->then, out, depth + 1);
       packsIn(static_cast<ConditionalExpr*>(n)->else_, out, depth + 1);
       return;
+    case NodeKind::LambdaExpr:
+      // A capture of a parameter pack without `...` (`[&args] { ... }...`): the lambda is a part of the pattern, a
+      // closure per element, each holding its own (captureList). Until 2026-12-02 "a pack expansion that does not name
+      // a parameter pack" (Unreal's TStaticArray, `TStaticArray{PerElement, [&Args] { ... }...}`).
+      for (const LambdaCapture& cap : static_cast<LambdaExpr*>(n)->captures)
+        if (Decl* d = capturedElementPack(static_cast<LambdaExpr*>(n), cap); d && std::find(out.begin(), out.end(), d) == out.end())
+          out.push_back(d);
+      return;
     case NodeKind::SizeofExpr:
     {
       // `sizeof(a)` of one element (`(0 + ... + (sizeof(a) == 4 ? 1 : 0))`; not sizeof..., which

@@ -32,7 +32,8 @@ enum class TyKind : uint8_t
   DependentMember, // inner = a dependent type, value = a member's symbol: `T::Unit`, resolved when T is substituted;
                    // count = 1 marks a type trait applied to it instead, value the trait's symbol: `std::RemoveReference<T>`,
                    // applied when T is substituted (TypeTable::dependentTrait)
-  Lambda,  // inner = return type (null if unknown), args = parameters; decl = the LambdaExpr owner (unused)
+  Lambda,  // inner = return type (null if unknown), args = parameters; decl = the LambdaExpr owner (unused); count: 1 +
+           // the element of a pack expansion's pattern the closure is made for, 0 for none (TypeTable::lambda)
   MemberPointer, // inner = member type, decl = owning class decl (may be null)
   Auto,    // Placeholder inside a declared type, replaced by deduction.
   Pack,    // args = the types a parameter pack was deduced to.

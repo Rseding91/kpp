@@ -120,7 +120,9 @@ public:
   const Ty* member(const Ty* memberType, Decl* decl, const Ty* cls); // a data member as a value (`for constexpr (auto m : members(T))`)
   // instance: a hash of the enclosing instantiation's arguments, so that a lambda written in a
   // template is a different type (with its own closure and function) in each instantiation.
-  const Ty* lambda(const Ty* result, Span<const Ty*> params, Decl* closure = nullptr, int64_t instance = 0);
+  // element: for a lambda in a pack expansion's pattern, 1 + the index of the element it is made for (count), a
+  // closure per element ([temp.variadic] 5), whose capture of the pack without `...` holds that element; 0 otherwise.
+  const Ty* lambda(const Ty* result, Span<const Ty*> params, Decl* closure = nullptr, int64_t instance = 0, uint32_t element = 0);
   const Ty* memberPointer(const Ty* member, const Ty* cls); // args[0] = the class (may be a parameter), decl = its declaration
   const Ty* pack(Span<const Ty*> elements);
   const Ty* vectorType(const Ty* element, uint32_t count); // SIMD vector: <count x element>

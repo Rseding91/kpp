@@ -522,13 +522,14 @@ const Ty* TypeTable::dependentTrait(const Ty* of, uint32_t symbol)
   return intern(t);
 }
 
-const Ty* TypeTable::lambda(const Ty* result, Span<const Ty*> params, Decl* closure, int64_t instance)
+const Ty* TypeTable::lambda(const Ty* result, Span<const Ty*> params, Decl* closure, int64_t instance, uint32_t element)
 {
   Ty t{TyKind::Lambda};
   t.inner = result;
   t.args = params;
   t.decl = closure;
   t.value = instance;
+  t.count = element;
   return intern(t);
 }
 

@@ -9075,7 +9075,7 @@ namespace
           uint32_t nameToken = pos;
           cap.symbol = tok().id;
           advance();
-          accept(P::Ellipsis);
+          cap.expandsPack = accept(P::Ellipsis);
           bool braced = false;
           if (accept(P::Assign))
             cap.init = parseAssignment();

@@ -107,6 +107,10 @@ struct LambdaCapture
   Expr* init = nullptr;         // Init-capture `[x = expr]`.
   Decl* decl = nullptr;         // Init-capture: the variable it declares (a VariableDecl of type auto).
   bool isPack = false;          // `[...w = v * 2]` (C++20): init, the pattern's expansion, is a pack of them.
+  // `[args...]`, `[&args...]`: every element of a parameter pack. Without the `...` a capture of a pack is one element,
+  // the lambda a part of a pack expansion's pattern (`[&args] { return args * 10; }...`: a closure per element, each
+  // holding its own, [temp.variadic] 5); until 2026-12-02 the parser dropped the `...`, and both captured every element.
+  bool expandsPack = false;
 };
 struct LambdaExpr : Expr
 {

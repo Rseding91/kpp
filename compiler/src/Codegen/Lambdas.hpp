@@ -40,8 +40,16 @@
       const Ty* elementType = nullptr; // and that element's type (references stripped)
       uint32_t binding = UINT32_MAX;   // decl a structured binding's hidden object: the binding's name
       const Ty* bindingType = nullptr; // and the binding's type, as the body names it
+      // decl a parameter pack captured without `...` (`[&args] { ... }...`): the one element of it the closure is
+      // made for (the lambda type's, TypeTable::lambda), held as a variable of its own, elementType its type; the
+      // body's names of the pack name it, as the pattern's do where the closure is built (forEachPackElement).
+      int packElement = -1;
     };
-    std::vector<CaptureSlot> captureList(LambdaExpr* l, std::unordered_map<Decl*, const Ty*>* useTypes = nullptr);
+    // closureTy: the lambda's type, whose element a capture of a pack without `...` holds (null: none known).
+    std::vector<CaptureSlot> captureList(LambdaExpr* l, std::unordered_map<Decl*, const Ty*>* useTypes = nullptr, const Ty* closureTy = nullptr);
+    // The parameter pack of the function being emitted that a capture of l names without `...` (`[&args]`), which
+    // the expansion whose pattern holds l expands (packsIn); null for any other capture.
+    Decl* capturedElementPack(LambdaExpr* l, const LambdaCapture& cap);
 
     // Whether a generic lambda's call operator is retyped per element while it is emitted (from a
     // private copy, emitLambda): it, the function it is written in or a class around has a template

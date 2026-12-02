@@ -5193,7 +5193,7 @@ auto GlobalScope::Impl::substitute(const Ty* t, const Subst& s, int depth) -> co
         return types.function(substitute(t->inner, s, depth), span, t->variadic, t->isCConvention(), isNoexcept, noexceptParam, t->memberQualifiers());
       }
       if (t->kind == TyKind::Lambda)
-        return types.lambda(substitute(t->inner, s, depth), span, t->decl, t->value);
+        return types.lambda(substitute(t->inner, s, depth), span, t->decl, t->value, t->count);
       if (args.size() == 1 && args[0] && args[0]->kind == TyKind::Function && isLibraryFunction(t->decl, false))
         if (const Ty* f = functionOfSignature(args[0]))
           return types.qualified(f, t->isConst, t->isVolatile); // `Function<T>` with T = void(): FunctionImpl<void>

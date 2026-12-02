@@ -1,0 +1,14 @@
+// spec: a lambda's capture of a parameter pack without `...` is one element of it, the lambda a part of a pack expansion's pattern (pack_expansion_of_lambdas_capturing_each_element); outside one the pack is not expanded, an error as clang's "initializer contains unexpanded parameter pack" and as a name of the pack there would be, and `[&args...]` captures every element. Until 2026-12-02 the parser dropped a capture's `...`, and `[&args]` captured every element wherever it was
+// error: capture_of_a_parameter_pack_without_ellipsis_outside_an_expansion_is_error.kpp:6: error: the capture of the parameter pack args is not expanded: `[&args...]` captures every element, and without the `...` a lambda in the pattern of a `...` captures the element it is made for ([temp.variadic] 5)
+template <typename... Args>
+i32 whole(Args... args)
+{
+  auto all = [&args] { return (args + ... + 0); };
+  return all();
+}
+
+int main()
+{
+  std::println(whole(1, 2, 3));
+  return 0;
+}

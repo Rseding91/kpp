@@ -3789,7 +3789,9 @@ auto GlobalScope::Impl::closureSlots(const Ty* lambdaTy) -> std::optional<std::v
     }
     out.push_back({types.stripRef(bt), nullptr, false});
   };
-  auto variable = [&](Decl* d, Expr* init, bool byRef)
+  // element: a capture of a parameter pack without `...` (`[&args] { ... }...`), the one element the closure is made for
+  // (the lambda type's, TypeTable::lambda), as captureList holds it.
+  auto variable = [&](Decl* d, Expr* init, bool byRef, bool element = false)
   {
     if (!d)
     {
@@ -3801,13 +3803,19 @@ auto GlobalScope::Impl::closureSlots(const Ty* lambdaTy) -> std::optional<std::v
       // A parameter pack of the function around: a slot per element (typeInInstanceOf).
       const Subst* s = l->closure ? instanceSubstOf(l->closure) : nullptr;
       const Ty* pack = s ? declaredTypeOf(d, s, 0) : nullptr;
-      if (!pack || pack->kind != TyKind::Pack || types.isDependent(pack))
+      const Ty* closure = types.unqualified(lambdaTy);
+      if (!pack || pack->kind != TyKind::Pack || types.isDependent(pack) || (element && (closure->count == 0 || closure->count > pack->args.size())))
       {
         known = false;
         return;
       }
-      for (const Ty* element : pack->args)
-        out.push_back({byRef ? nullptr : types.stripRef(element), nullptr, byRef});
+      if (element)
+      {
+        out.push_back({byRef ? nullptr : types.stripRef(pack->args[closure->count - 1]), nullptr, byRef});
+        return;
+      }
+      for (const Ty* each : pack->args)
+        out.push_back({byRef ? nullptr : types.stripRef(each), nullptr, byRef});
       return;
     }
     if (byRef)
@@ -3871,7 +3879,7 @@ auto GlobalScope::Impl::closureSlots(const Ty* lambdaTy) -> std::optional<std::v
     if (std::find(variablesTaken.begin(), variablesTaken.end(), d) != variablesTaken.end())
       continue;
     variablesTaken.push_back(d);
-    variable(d, nullptr, cap.byRef);
+    variable(d, nullptr, cap.byRef, !cap.expandsPack);
   }
   if (l->defaultCapture != 0)
   {
