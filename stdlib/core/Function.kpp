@@ -219,3 +219,28 @@ decltype(auto) invokeMember(M member, T&& object, Args&&... args)
       return ((*forward<T>(object)).*member);
   }
 }
+
+// What notFn(f) gives (std::not_fn's call wrapper): a copy of f, whose call with args is !invoke(f, args...), the
+// copy as const and as much an rvalue as the wrapper is. Specified in docs/stdlib/function.md.
+template<typename F>
+class NotFn
+{
+public:
+  NotFn(F f) : f(move(f)) {}
+
+  template<typename... Args>
+  decltype(auto) operator()(Args&&... args) & { return !invoke(this.f, forward<Args>(args)...); }
+  template<typename... Args>
+  decltype(auto) operator()(Args&&... args) const& { return !invoke(this.f, forward<Args>(args)...); }
+  template<typename... Args>
+  decltype(auto) operator()(Args&&... args) && { return !invoke(move(this.f), forward<Args>(args)...); }
+  template<typename... Args>
+  decltype(auto) operator()(Args&&... args) const&& { return !invoke(move(this.f), forward<Args>(args)...); }
+
+private:
+  F f;
+};
+
+// The negation of f (std::not_fn): a NotFn holding a copy of f, moved from an rvalue.
+template<typename F>
+NotFn<Decay<F>> notFn(F&& f) { return NotFn<Decay<F>>(forward<F>(f)); }

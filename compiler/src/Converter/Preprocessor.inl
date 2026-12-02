@@ -791,5 +791,5 @@
     // `std::transform_reduce(std::begin(vec), ...)` lost their `std::`, "'partition' is not declared")
     {"partition", "std::partition"}, {"stable_partition", "std::stablePartition"}, {"partition_point", "std::partitionPoint"},
     {"is_partitioned", "std::isPartitioned"}, {"partition_copy", "std::partitionCopy"}, {"transform_reduce", "std::transformReduce"},
-    {"inner_product", "std::innerProduct"}, {"data", "std::data"}, {"empty", "std::empty"}};
+    {"inner_product", "std::innerProduct"}, {"data", "std::data"}, {"empty", "std::empty"}, {"not_fn", "std::notFn"}};
 
