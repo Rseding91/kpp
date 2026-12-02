@@ -1,0 +1,29 @@
+// cppinput: C++'s to_chars and to_chars_result (<charconv>) are the library's toChars and ToCharsResult: an integer
+// written into a range of characters, the result's ptr one past the last character written and its ec errc() or the
+// error. As OpenTTD writes numbers: string_builder.hpp's PutIntegerBase, `auto result = std::toChars(buf.data(),
+// buf.data() + buf.size(), value, base); if (result.ec != std::Errc{}) return;` and `result.ptr - buf.data()`, of
+// int32_t, uint32_t, int64_t and uint64_t, in base 10 and 16; a range too small is errc::value_too_large.
+
+template <class T>
+std::StringView PutIntegerBase(std::Array<char, 32> &buf, T value, i32 base)
+{
+	auto result = std::toChars(buf.data(), buf.data() + buf.size(), value, base);
+	if (result.ec != std::Errc{}) return {};
+	usize len = result.ptr - buf.data();
+	return {buf.data(), len};
+}
+
+i32 main()
+{
+	i32 failures = 0;
+	std::Array<char, 32> buf;
+	if (PutIntegerBase<i32>(buf, -2147483647 - 1, 10) != "-2147483648") ++failures;
+	if (PutIntegerBase<u32>(buf, 3735928559u, 16) != "deadbeef") ++failures;
+	if (PutIntegerBase<i64>(buf, -255, 16) != "-ff") ++failures;
+	if (PutIntegerBase<u64>(buf, 18446744073709551615ull, 10) != "18446744073709551615") ++failures;
+
+	char small[2];
+	std::ToCharsResult over = std::toChars(small, small + 2, 100);
+	if (over.ec != std::Errc::value_too_large || over.ptr != small + 2) ++failures;
+	return failures;
+}

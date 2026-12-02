@@ -167,8 +167,9 @@ IndexSequence (std::index_sequence, tuple.md) is a class of its own, of i32 cons
 an integer_sequence of size_t: a function template that takes an `IntegerSequence<T, I...>` deduces nothing from an
 IndexSequence (an error), and `IndexSequence<...>::size()` is an i32 (2026-12-01).
 
-`<charconv>` has fromChars of an integer alone (std::from_chars, string.md; 2026-12-01): from_chars of a floating
-value, to_chars and chars_format are not in the library (a converted call to them is undeclared).
+`<charconv>` has fromChars and toChars of an integer alone (std::from_chars, 2026-12-01, and std::to_chars, 2026-12-02;
+string.md): from_chars and to_chars of a floating value and chars_format are not in the library (a converted call to
+them is an error).
 
 Any (std::any, any.md; 2026-12-01) has no constructor of `in_place_type<T>` and no emplace or makeAny of an
 initializer list: `makeAny<T>(args...)` and `emplace<T>(args...)` make the value in place (a converted

@@ -1,0 +1,24 @@
+// cppinput: a namespace-scope object whose parenthesized arguments start with a lambda (Unreal's uLangCore, `const
+// CAllocatorInstance GSystemAllocatorInstance([](const CAllocatorInstance *, size_t NumBytes) -> void * { ... }, ...)`):
+// C++ reads an object, since no parameter starts with `[` but an attribute's `[[`, and so does the converter, which
+// writes it with braces as any such object; a static member's definition too, and a lambda after a name as before
+struct Funcs
+{
+  Funcs(i32 (*f)(i32), i32 (*g)(i32)) : f(f), g(g) {}
+  i32 (*f)(i32);
+  i32 (*g)(i32);
+};
+
+struct Holder
+{
+  static const Funcs table;
+};
+
+private i32 inc(i32 x) { return x + 1; }
+
+const Funcs funcs{[](i32 x) -> i32 { return x + 1; }, [](i32 x) { return x * 2; }};
+Funcs plain{[](i32 x) { i32 doubled = x * 2; return doubled; }, inc};
+const Funcs Holder::table{[](i32 x) -> i32 { return x + 3; }, inc};
+const Funcs mixed{inc, [](i32 x) { i32 tripled = x * 3; return tripled; }};
+
+i32 main() { return funcs.f(1) + plain.f(2) + Holder::table.f(0) + mixed.g(1) == 2 + 4 + 3 + 3 ? 0 : 1; }
