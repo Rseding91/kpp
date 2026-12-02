@@ -14,6 +14,7 @@ namespace posix
   using pthread_rwlock_t = ::pthread_rwlock_t;
   using DIR = __dirstream;
   using mode_t = u32;
+  using off_t = long; // (C's long in glibc; macOS's is long long: PlatformMac.kpp)
 }
 
 namespace platform

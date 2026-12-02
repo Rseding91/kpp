@@ -1,0 +1,11 @@
+// spec: Apple's `#pragma options align=power`, `align=natural` and `align=reset` in an imported header leave every struct the layout it has anyway, so the header imports (CoreServices' headers bracket their structs with them); until 2026-12-03 any `#pragma options` was an error
+// found by the first imports of Apple's framework headers (CI's Mac, 2026-11-25): CoreServices/CoreServices.h stopped at `#pragma options align=power`
+extern "C" import "c_pragma_options_align_natural.h";
+
+int main()
+{
+  Powered powered;
+  Natural natural;
+  std::println(sizeof(Powered), " ", (char*)&powered.d - (char*)&powered, " ", sizeof(Natural), " ", (char*)&natural.v - (char*)&natural, " ", sizeof(After));
+  return 0;
+}

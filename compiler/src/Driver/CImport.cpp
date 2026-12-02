@@ -134,7 +134,10 @@ std::map<std::string, std::string> expandMacroCalls(const std::string& defines, 
           --j;
         call = j > nameEnd + 1 && (isalnum((unsigned char)line[j - 1]) || line[j - 1] == '_');
       }
-    if (call)
+    // (a body that is a pragma is no constant, and expanded out of its place it is an error of clang's:
+    // CoreFoundation's `#define CF_IMPLICIT_BRIDGING_DISABLED _Pragma("clang arc_cf_code_audited end")`, "not
+    // currently inside '#pragma clang arc_cf_code_audited'", which failed every import of Apple's frameworks)
+    if (call && line.find("_Pragma", nameEnd) == std::string::npos)
       names.push_back(line.substr(8, nameEnd - 8));
   }
   std::map<std::string, std::string> out;
@@ -1380,7 +1383,18 @@ std::string applyPragmaPack(std::string& text)
           if (!problem.empty())
             return problem;
         }
-        else if (pragma == "ms_struct" || pragma == "align" || pragma == "options")
+        else if (pragma == "options")
+        {
+          // Apple's `#pragma options align=`: power and natural are the layout every struct has anyway on
+          // the targets kpp builds for (CoreServices' headers bracket their structs with align=power ...
+          // align=reset), and reset returns to what was before, which is that layout too, since the two
+          // that change it (mac68k, packed) are errors here.
+          std::string rest = line.substr(nameEnd);
+          rest.erase(std::remove_if(rest.begin(), rest.end(), [](char ch) { return ch == ' ' || ch == '\t'; }), rest.end());
+          if (rest != "align=power" && rest != "align=natural" && rest != "align=reset")
+            return "`" + line + "` changes how structs are laid out, which kpp does not do";
+        }
+        else if (pragma == "ms_struct" || pragma == "align")
           return "`" + line + "` changes how structs are laid out, which kpp does not do";
       }
       out.append(text, i, end - i);

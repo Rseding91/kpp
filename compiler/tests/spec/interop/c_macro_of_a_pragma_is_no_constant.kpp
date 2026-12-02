@@ -1,0 +1,9 @@
+// spec: an imported C macro whose body is a pragma (`_Pragma("...")`) is no constant and is left alone: the import no longer expands it out of its place, where clang refuses an unmatched one; the macros beside it that call function-like macros are constants as ever
+// found by the first imports of Apple's framework headers (CI's Mac, 2026-11-25): CoreFoundation's `#define CF_IMPLICIT_BRIDGING_DISABLED _Pragma("clang arc_cf_code_audited end")` failed every import of CoreFoundation, IOKit, CoreGraphics and Security ("not currently inside '#pragma clang arc_cf_code_audited'")
+extern "C" import "c_macro_of_a_pragma_is_no_constant.h";
+
+int main()
+{
+  std::println(FOURTEEN, " ", SEVEN, " ", i32(regionValue));
+  return 0;
+}

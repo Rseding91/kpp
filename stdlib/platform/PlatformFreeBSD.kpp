@@ -15,6 +15,7 @@ namespace posix
   using pthread_rwlock_t = pthread_rwlock*;
   using DIR = _dirdesc;
   using mode_t = u16;
+  using off_t = long; // (C's long in FreeBSD's headers; macOS's is long long: PlatformMac.kpp)
 }
 
 namespace platform

@@ -1,0 +1,4 @@
+// spec: Apple's `#pragma options align=mac68k` (and align=packed) lays structs out by other rules, which kpp does not do: an error, never skipped; align=power, natural and reset change nothing and import (interop/c_pragma_options_align_natural)
+// error: changes how structs are laid out
+extern "C" import "c_pragma_options_align_mac68k_is_error.h";
+int main() { return 0; }

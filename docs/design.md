@@ -7231,10 +7231,17 @@ everything). kovarex, 2026-11-25, after the options were laid out: "Ok, so do it
   libraries". kpp itself reads no Objective-C: what crosses into kpp code is C functions, as for every
   library.
 - **Not yet:** the default on a Mac (still lld: the option is asked for), `--lto full` and `--via-cpp` with
-  it (errors), an iOS target, Apple's framework headers
-  through the C import (tried with LLVM's clang: mach-o/dyld.h, sys/sysctl.h and objc/runtime.h import;
-  CoreFoundation's stop at `#pragma clang arc_cf_code_audited` in kpp's macro pass and CoreServices at
-  `#pragma options align=power`).
+  it (errors), an iOS target.
+- **Apple's C framework headers through the C import (2026-12-03):** the first imports on CI's Mac
+  (2026-11-25) stopped at three things, each fixed. A macro whose body is a pragma (CoreFoundation's
+  `CF_IMPLICIT_BRIDGING_DISABLED`, `_Pragma("clang arc_cf_code_audited end")`) is no constant and is no
+  longer expanded out of its place, where clang refuses it (spec interop/c_macro_of_a_pragma_is_no_constant).
+  `#pragma options align=power`, `natural` and `reset` leave every struct the layout it has anyway and
+  import; `align=mac68k` and `packed` stay errors (specs interop/c_pragma_options_align_natural,
+  c_pragma_options_align_mac68k_is_error). The library's `truncate` takes the platform's `off_t`, `long long`
+  on macOS, so a program's import of unistd.h declares it the same way. Objective-C headers (AppKit, Metal,
+  Foundation's classes) are not C and are not imported: a `.m` or `.mm` file of the project's reaches them.
+  Tested by ci.yml's macos_host job, step "Apple's framework headers through the C import".
 - Tested by ci.yml's macos_host job, step "Xcode's tools for what is not kpp code", and tests/toolchain.ps1
   (the option on Windows is an error).
 

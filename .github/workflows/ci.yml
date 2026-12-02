@@ -1284,6 +1284,43 @@ jobs:
           done
           exit $failed
 
+      # Apple's C framework headers through the C import (design.md, "Xcode's tools for what is not kpp code"):
+      # each header imports with both toolchains' clangs, and a program calls CoreFoundation through its import.
+      - name: Apple's framework headers through the C import
+        run: |
+          kpp="$GITHUB_WORKSPACE/compiler/build/kpp"
+          rm -rf /tmp/frameworks && mkdir -p /tmp/frameworks && cd /tmp/frameworks
+          set +e
+          failed=0
+          for header in CoreFoundation/CoreFoundation.h CoreServices/CoreServices.h IOKit/pwr_mgt/IOPMLib.h CoreGraphics/CoreGraphics.h Security/Security.h dispatch/dispatch.h mach-o/dyld.h sys/sysctl.h objc/runtime.h objc/message.h; do
+            name=$(echo "$header" | tr '/.-' '___')
+            printf 'extern "C" import "%s";\nint main()\n{\n  return 0;\n}\n' "$header" > "$name.kpp"
+            for toolchain in "" "--toolchain xcode"; do
+              out=$("$kpp" --check $toolchain "$name.kpp" 2>&1)
+              code=$?
+              echo "$header $toolchain: exit $code, $(echo "$out" | grep '^imports:')"
+              if [ $code -ne 0 ]; then echo "$out" | grep -i 'error' | head -n 8; echo "FAIL: $header $toolchain"; failed=1; fi
+            done
+          done
+          {
+            echo 'extern "C" import "CoreFoundation/CoreFoundation.h";'
+            echo 'int main()'
+            echo '{'
+            echo '  CFStringRef text = CFStringCreateWithCString(nullptr, "factory", kCFStringEncodingUTF8);'
+            echo '  std::println("cf ", i64(CFStringGetLength(text)));'
+            echo '  CFRelease(text);'
+            echo '  return 0;'
+            echo '}'
+          } > cf.kpp
+          for toolchain in "" "--toolchain xcode"; do
+            out=$("$kpp" $toolchain --lib -Wl,-framework,CoreFoundation --exe /tmp/frameworks/cf cf.kpp 2>&1)
+            ran=$(./cf 2>&1)
+            echo "cf $toolchain: $ran"
+            [ "$ran" = "cf 7" ] || { echo "$out" | grep -i -e error -e undefined | head -n 12; echo "FAIL: CoreFoundation called $toolchain"; failed=1; }
+            rm -f cf
+          done
+          exit $failed
+
       # (the server's log is in the user's temporary directory, $TMPDIR on a Mac)
       - name: the compile server
         run: |

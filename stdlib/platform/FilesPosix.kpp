@@ -20,7 +20,7 @@ namespace posix
   extern "C" i32 unlink(const char* path);
   extern "C" i32 chmod(const char* path, mode_t mode);
   extern "C" i32 utimensat(i32 directory, const char* path, const timespec* times, i32 flags);
-  extern "C" i32 truncate(const char* path, long length); // (off_t: C's long in both C libraries)
+  extern "C" i32 truncate(const char* path, off_t length); // (off_t: the platform's, C's long or long long)
   extern "C" i32 link(const char* existing, const char* created);
   extern "C" i32 symlink(const char* target, const char* created);
   extern "C" i64 readlink(const char* path, char* buffer, usize size); // (ssize_t: kpp's i64, as the C import makes it)
@@ -456,7 +456,7 @@ namespace platform
       ec = make_error_code(Errc::file_too_large);
       return false;
     }
-    if (posix::truncate(utf8Of(p).c_str(), (long)size) != 0)
+    if (posix::truncate(utf8Of(p).c_str(), (posix::off_t)size) != 0)
     {
       ec = lastFileError();
       return false;

@@ -19,6 +19,10 @@ namespace posix
   using pthread_rwlock_t = _opaque_pthread_rwlock_t;
   using DIR = ::DIR;
   using mode_t = u16;
+  // off_t is `long long` in macOS's headers (__darwin_off_t), `long` in glibc's and FreeBSD's: a program's
+  // import of unistd.h must find truncate declared the same way ("declared with two types", dispatch.h's
+  // import on CI's Mac, 2026-11-25).
+  using off_t = i64;
 }
 
 namespace platform
