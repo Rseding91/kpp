@@ -365,6 +365,62 @@
     return false;
   }
 
+  // Whether an object-like macro's body names a value that may differ between its definition and a use, or from one use to
+  // the next (varyingNames, the program's names of variables that are no constants, parameters, locals and data members):
+  // Squirrel's sqlexer.cpp `#define CUR_CHAR (_currdata)`, the lexer's current character. It is written out at its uses,
+  // as the preprocessor writes it: a constant would read the value once, when the program starts (until 2026-12-02
+  // `const auto CURRENT = (counter);`, which read 0 where C++ reads the counter at each use). A name after `.` or `->` is
+  // a member's (readsMemberOrElement), a literal's text none.
+  bool namesVaryingValue(const std::string& body, const std::set<std::string>& varyingNames)
+  {
+    if (varyingNames.empty())
+      return false;
+    std::string previous; // the last token before i outside literals and comments
+    for (size_t i = 0; i < body.size();)
+    {
+      char c = body[i];
+      if (c == '"' || (c == '\'' && !isDigitSeparator(body, i)))
+      {
+        for (++i; i < body.size() && body[i] != c; ++i)
+          if (body[i] == '\\')
+            ++i;
+        ++i;
+        previous = "\"";
+      }
+      else if (body.compare(i, 2, "/*") == 0)
+      {
+        size_t e = body.find("*/", i + 2);
+        i = e == std::string::npos ? body.size() : e + 2;
+      }
+      else if (body.compare(i, 2, "//") == 0)
+        break;
+      else if (isdigit((unsigned char)c))
+      {
+        while (i < body.size() && (isIdentChar(body[i]) || body[i] == '.' || body[i] == '\''))
+          ++i; // (a number, `1.5f`, `0x1'0000`)
+        previous = "0";
+      }
+      else if (isIdentChar(c))
+      {
+        size_t e = i;
+        while (e < body.size() && isIdentChar(body[e]))
+          ++e;
+        if (previous != "." && previous != "->" && varyingNames.count(body.substr(i, e - i)))
+          return true;
+        previous = body.substr(i, e - i);
+        i = e;
+      }
+      else if (c == ' ' || c == '\t')
+        ++i;
+      else
+      {
+        previous = c == '-' && i + 1 < body.size() && body[i + 1] == '>' ? "->" : std::string(1, c);
+        i += previous.size();
+      }
+    }
+    return false;
+  }
+
   // Whether `#define name body` makes name another name for a function or variable, written out at
   // its uses as the preprocessor does: override_printf.h's `#define sprintf trio_sprintf`, which
   // Lua's C++ build is force-included with so that it formats as trio does (a constant of it would

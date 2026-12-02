@@ -881,7 +881,11 @@ text names that hold there, as the preprocessor rescans it (OpenTTD's Squirrel: 
 _stack._vals[_stackbase+arg0]`, sqvm.cpp's `#define arg0 (_i_._arg0)`, `_i_` its interpreter loop's instruction, which
 `const auto arg0 = (_i_._arg0);` at the file's scope did not see; 2026-12-01). One written out for another reason whose
 text calls a function-like macro that holds at the use is rescanned there the same way (smallmap_gui.cpp's `#define
-MKCOLOUR_0000 MKCOLOUR_XXXX(PixelColour{0x00})`, whose call was written as it stood; 2026-12-01). An `#if` on a name that no build flag and no converted file defines, outside the list of
+MKCOLOUR_0000 MKCOLOUR_XXXX(PixelColour{0x00})`, whose call was written as it stood; 2026-12-01). One whose text names a value
+that may vary, a name the converted files declare as a variable that is no constant, a local, a data member or a
+parameter, is written out at its uses too: a constant of it read the value once, when the program started (`#define
+CURRENT (counter)` read 0 after `counter = 5`, silently; Squirrel's sqlexer.cpp `#define CUR_CHAR (_currdata)`, a
+member the constant did not see; 2026-12-02). An `#if` on a name that no build flag and no converted file defines, outside the list of
 names undefined on purpose (`undefinedOnPurpose`: other platforms, compilers and build types, and
 the debug switches the sources keep commented out), gets a TODO saying it was taken as undefined;
 on this tree there is none. The front end lexes each file with the same branches
