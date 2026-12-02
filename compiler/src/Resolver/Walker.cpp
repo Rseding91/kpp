@@ -14509,6 +14509,10 @@ auto GlobalScope::Impl::Walker::walkDecl(Decl* d) -> void
           Span<Expr*>& elements = init.designated ? static_cast<BraceInitExpr*>(init.args[0])->args : init.args;
           if (target && !packed)
           {
+            // (`: Base{pick}`: a name of several functions among the elements is the one of the type the chosen
+            // constructor's parameter takes, as in parentheses below)
+            if (!init.designated && target->kind == TyKind::Class && !types.isDependent(target))
+              bindOverloadSetsOfConstruction(target, elements);
             packListText(elements, target, f->token); // `problem{4, "bad ", point}` for a member (or base)
             checkListNarrowing(elements, target);
             if (!init.designated && !init.isPack)
@@ -14523,6 +14527,11 @@ auto GlobalScope::Impl::Walker::walkDecl(Decl* d) -> void
         // could not rewrite, and in its --zero-null-warnings mode made the null pointer without a word)
         if (!init.isPack && init.args.size() == 1 && l.decl && l.decl->kind == NodeKind::VariableDecl)
           noteZeroNull(init.args[0], impl.declaredTypeOf(l.decl, activeSubst, 0));
+        // `: fallback(pick)` for a member of a function pointer type: of the name's functions, the one of the member's type
+        // ([over.over]), as `Allocate fallback = pick;` chooses (bindTemplateAddresses), never the first declared
+        if (!init.isPack && init.args.size() == 1 && l.decl && l.decl->kind == NodeKind::VariableDecl)
+          if (const Ty* member = impl.declaredTypeOf(l.decl, activeSubst, 0); member && member->kind != TyKind::Class && !types.isDependent(member))
+            bindTemplateAddresses(init.args[0], member);
         // `problem("bad ", point)` for a member (or base) constructed with a Text (design.md 14).
         if (!init.braced && !init.isPack && l.decl)
         {
@@ -14531,6 +14540,11 @@ auto GlobalScope::Impl::Walker::walkDecl(Decl* d) -> void
                                                                        : nullptr;
           if (initialized && initialized->kind == TyKind::Class && !types.isDependent(initialized))
           {
+            // (a name of several functions among the arguments: the one of the type the chosen constructor's parameter
+            // takes, [over.over], as for a construction elsewhere. Unreal's uLangCore, `: CAllocatorInstance(Allocate,
+            // Reallocate, Deallocate)` beside a member `void * Allocate(uint32_t)`: until 2026-12-02 the name's first
+            // function, "no constructor of CAllocatorInstance takes (void*(uint32), ...)")
+            bindOverloadSetsOfConstruction(initialized, init.args);
             arrangeConstructionByType(initialized, init.args, f->token); // `: build(position, BuildMode::Forced)` (design.md 32)
             packText(init.args, textConstructor(initialized, init.args), f->token);
             // `: targetData(input)` that no constructor takes (until 2026-11-20 codegen's "does not support a
