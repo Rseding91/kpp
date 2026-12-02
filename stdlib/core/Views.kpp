@@ -1,8 +1,8 @@
 // kpp standard library: views, ranges computed on the fly from what they view (what std::views and
 // std::ranges::subrange convert to): Subrange (an iterator pair), iotaView (a run of numbers),
-// transformView (f of each element) and reverseView (backwards). A view is cheap to copy: it holds
-// iterators, numbers, a function, or a pointer to the container it views (a view of a view holds a
-// copy of it). Specified in docs/stdlib/views.md.
+// transformView (f of each element), reverseView (backwards), takeView (the first n) and filterView (the
+// elements f accepts). A view is cheap to copy: it holds iterators, numbers, a function, or a pointer to
+// the container it views (a view of a view holds a copy of it). Specified in docs/stdlib/views.md.
 
 // What views derive from: another view holds a view by value and a container by pointer.
 struct ViewBase
@@ -200,6 +200,9 @@ public:
   i64 operator-(const TransformIterator<It, F>& other) const { return distance(other.position, this.position); }
   bool operator==(const TransformIterator<It, F>& other) const { return this.position == other.position; }
 
+  // The viewed range's iterator at the same element.
+  It base() const { return this.position; }
+
 private:
   It position;
   const F* f = nullptr;
@@ -295,6 +298,9 @@ public:
 
   bool operator==(const ReverseViewIterator<It>& other) const { return this.position == other.position; }
 
+  // The viewed range's iterator one past the element (std::reverse_iterator's base()).
+  It base() const { return this.position; }
+
 private:
   It position; // one past the element *this yields
 };
@@ -321,4 +327,213 @@ ReverseView<RemoveCvRef<Range>> reverseView(Range&& range)
   static_assert(isViewable<Range>,
                 "reverseView of a temporary container would refer to it after the statement: keep it in a variable");
   return ReverseView<RemoveCvRef<Range>>(range);
+}
+
+// --- takeView ---
+
+// An iterator over the first elements of a range that is not random access: the range's iterator and how many elements
+// are still to be taken.
+template<typename It>
+class TakeIterator
+{
+public:
+  using value_type = typename IteratorTraits<It>::value_type;
+  using difference_type = i64;
+  using pointer = typename IteratorTraits<It>::pointer;
+  using reference = typename IteratorTraits<It>::reference;
+  using iterator_category = ForwardIteratorTag;
+
+  TakeIterator(It position, i64 left) : position(position), left(left) {}
+
+  decltype(auto) operator*() const { return *this.position; }
+  auto operator->() const { return toAddress(this.position); }
+
+  TakeIterator<It>& operator++()
+  {
+    ++this.position;
+    --this.left;
+    return this;
+  }
+
+  TakeIterator<It> operator++(i32)
+  {
+    TakeIterator<It> before = this;
+    ++this;
+    return before;
+  }
+
+  // The same element, or both with nothing left to take: the end is the range's end with nothing left, which an
+  // iterator reaches by either.
+  bool operator==(const TakeIterator<It>& other) const { return this.left == other.left || this.position == other.position; }
+
+  // The viewed range's iterator at the same element (std::counted_iterator's base()).
+  It base() const { return this.position; }
+
+private:
+  It position;
+  i64 left = 0;
+};
+
+// The first count elements of a range, or all of a shorter one (std::views::take(range, count)). Over a random access
+// range its iterators are the range's own.
+template<typename Range>
+class TakeView : public ViewBase
+{
+public:
+  TakeView(const Range& range, i64 count) : base(range), count(count) { assert(count >= 0, "takeView of ", count, " elements"); }
+
+  auto begin() const
+  {
+    if constexpr (isRandomAccessIterator<decltype(this.base.get().begin())>)
+      return this.base.get().begin();
+    return TakeIterator<decltype(this.base.get().begin())>(this.base.get().begin(), this.count);
+  }
+
+  auto end() const
+  {
+    auto first = this.base.get().begin();
+    auto last = this.base.get().end();
+    if constexpr (isRandomAccessIterator<decltype(first)>)
+      return first + (last - first < this.count ? last - first : this.count);
+    return TakeIterator<decltype(first)>(last, 0);
+  }
+
+  bool empty() const { return this.count == 0 || this.base.get().begin() == this.base.get().end(); }
+
+  i64 size() const
+  {
+    i64 all = distance(this.base.get().begin(), this.base.get().end());
+    return all < this.count ? all : this.count;
+  }
+
+private:
+  ViewedRange<Range> base;
+  i64 count = 0;
+};
+
+template<typename Range>
+TakeView<RemoveCvRef<Range>> takeView(Range&& range, i64 count)
+{
+  static_assert(isViewable<Range>,
+                "takeView of a temporary container would refer to it after the statement: keep it in a variable");
+  return TakeView<RemoveCvRef<Range>>(range, count);
+}
+
+// `range | takeView(count)`.
+struct TakeAdaptor
+{
+  i64 count = 0;
+};
+
+TakeAdaptor takeView(i64 count) { return TakeAdaptor{count}; }
+
+template<typename Range>
+TakeView<RemoveCvRef<Range>> operator|(Range&& range, TakeAdaptor adaptor)
+{
+  static_assert(isViewable<Range>,
+                "a temporary container | takeView(count) would refer to it after the statement: keep it in a variable");
+  return TakeView<RemoveCvRef<Range>>(range, adaptor.count);
+}
+
+// --- filterView ---
+
+template<typename It, typename F>
+class FilterIterator
+{
+public:
+  using value_type = typename IteratorTraits<It>::value_type;
+  using difference_type = i64;
+  using pointer = typename IteratorTraits<It>::pointer;
+  using reference = typename IteratorTraits<It>::reference;
+  using iterator_category = ForwardIteratorTag;
+
+  FilterIterator(It position, It last, const F* f) : position(position), last(last), f(f)
+  {
+    this.skipRejected();
+  }
+
+  decltype(auto) operator*() const { return *this.position; }
+  auto operator->() const { return toAddress(this.position); }
+
+  FilterIterator<It, F>& operator++()
+  {
+    ++this.position;
+    this.skipRejected();
+    return this;
+  }
+
+  FilterIterator<It, F> operator++(i32)
+  {
+    FilterIterator<It, F> before = this;
+    ++this;
+    return before;
+  }
+
+  bool operator==(const FilterIterator<It, F>& other) const { return this.position == other.position; }
+
+  // The viewed range's iterator at the same element.
+  It base() const { return this.position; }
+
+private:
+  // On to the first element from here that f accepts, or the end.
+  void skipRejected()
+  {
+    while (this.position != this.last && !invoke(*this.f, *this.position))
+      ++this.position;
+  }
+
+  It position;
+  It last;
+  const F* f = nullptr;
+};
+
+// The elements of a range that f accepts, in order (std::views::filter(range, f)); f a pointer to a member reads it
+// through std::invoke. Its iterators are forward iterators, and it has no size().
+template<typename Range, typename F>
+class FilterView : public ViewBase
+{
+public:
+  FilterView(const Range& range, F f) : base(range), f(f) {}
+
+  auto begin() const
+  {
+    return FilterIterator<decltype(this.base.get().begin()), F>(this.base.get().begin(), this.base.get().end(), &this.f);
+  }
+
+  auto end() const
+  {
+    return FilterIterator<decltype(this.base.get().begin()), F>(this.base.get().end(), this.base.get().end(), &this.f);
+  }
+
+  bool empty() const { return this.begin() == this.end(); }
+
+private:
+  ViewedRange<Range> base;
+  F f;
+};
+
+template<typename Range, typename F>
+FilterView<RemoveCvRef<Range>, F> filterView(Range&& range, F f)
+{
+  static_assert(isViewable<Range>,
+                "filterView of a temporary container would refer to it after the statement: keep it in a variable");
+  return FilterView<RemoveCvRef<Range>, F>(range, f);
+}
+
+// `range | filterView(f)`.
+template<typename F>
+struct FilterAdaptor
+{
+  F f;
+};
+
+template<typename F>
+FilterAdaptor<F> filterView(F f) { return FilterAdaptor<F>{f}; }
+
+template<typename Range, typename F>
+FilterView<RemoveCvRef<Range>, F> operator|(Range&& range, const FilterAdaptor<F>& adaptor)
+{
+  static_assert(isViewable<Range>,
+                "a temporary container | filterView(f) would refer to it after the statement: keep it in a variable");
+  return FilterView<RemoveCvRef<Range>, F>(range, adaptor.f);
 }

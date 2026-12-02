@@ -1,0 +1,67 @@
+// spec: the algorithms over a whole range (std::ranges) take a range whose end() is a DefaultSentinel: countIf, count, allOf and anyOf of one by value and by name, find, findIf and findIfNot (the end is the iterator that equals the sentinel), minElement, maxElement, distance, minmax with a comparator, transform (its in is the iterator at the end), lowerBound and binarySearch (from begin to the iterator walked to the sentinel), equal with an iotaView, forEach; clang++ and g++ print the same with std::ranges and std::default_sentinel_t
+// openttd: yapf_ship.cpp's `std::ranges::count_if(VehiclesOnTile(n.GetTile()), ...)`, VehiclesOnTile's end() a std::default_sentinel_t; until 2026-12-02 "codegen does not support a call that did not resolve yet (in std::countIf<VehiclesOnTile, ...>"
+// The numbers from 1 to limit: the iterator knows itself where the range ends.
+class UpTo
+{
+public:
+  class Iterator
+  {
+  public:
+    using value_type = i32;
+    using difference_type = i64;
+    using iterator_category = std::ForwardIteratorTag;
+    using pointer = void;
+    using reference = void;
+
+    Iterator(i32 value, i32 limit) : value(value), limit(limit) {}
+
+    i32 operator*() const { return this.value; }
+
+    Iterator& operator++()
+    {
+      ++this.value;
+      return this;
+    }
+
+    bool operator==(const Iterator& other) const { return this.value == other.value; }
+    bool operator==(const std::DefaultSentinel&) const { return this.value > this.limit; }
+
+  private:
+    i32 value = 0;
+    i32 limit = 0;
+  };
+
+  UpTo(i32 limit) : limit(limit) {}
+
+  Iterator begin() const { return Iterator(1, this.limit); }
+  std::DefaultSentinel end() const { return std::DefaultSentinel(); }
+
+private:
+  i32 limit = 0;
+};
+
+i32 main()
+{
+  UpTo ten(10);
+  std::println(std::ranges::countIf(UpTo(10), [](i32 x) { return x % 3 == 0; }), " ", std::ranges::count(ten, 4), " ",
+               std::ranges::allOf(ten, [](i32 x) { return x > 0; }), " ",
+               std::ranges::anyOf(UpTo(0), [](i32 x) { return x > 0; }));
+  auto found = std::ranges::find(ten, 7);
+  auto big = std::ranges::findIf(ten, [](i32 x) { return x * x > 50; });
+  auto none = std::ranges::findIfNot(ten, [](i32 x) { return x < 100; });
+  std::println(*found, " ", *big, " ", none == std::defaultSentinel);
+  std::println(*std::ranges::minElement(ten), " ", *std::ranges::maxElement(ten), " ", std::ranges::distance(ten), " ",
+               std::ranges::distance(UpTo(0)));
+  auto [least, greatest] = std::ranges::minmax(ten, std::Greater<>());
+  std::println(least, " ", greatest);
+  std::Vector<i32> squares;
+  auto [in, out] = std::ranges::transform(ten, std::backInserter(squares), [](i32 x) { return x * x; });
+  (void)out;
+  std::println(squares.size(), " ", squares.back(), " ", in == std::defaultSentinel);
+  std::println(*std::ranges::lowerBound(ten, 5), " ", std::ranges::binarySearch(ten, 11), " ",
+               std::ranges::equal(ten, std::iotaView(1, 11)));
+  i32 sum = 0;
+  std::ranges::forEach(UpTo(4), [&sum](i32 x) { sum += x; });
+  std::println(sum);
+  return 0;
+}

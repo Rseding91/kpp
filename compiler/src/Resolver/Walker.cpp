@@ -6192,8 +6192,9 @@ auto GlobalScope::Impl::Walker::addArgumentDependentCandidates(Lookup& l, uint32
                                                               InstanceArgs* instances) -> void
 {
   std::vector<Scope*> namespaces;
+  std::vector<const NamespaceDecl*> unnamed;
   for (const Ty* a : argTypes)
-    impl.associatedNamespaces(a, namespaces);
+    impl.associatedNamespaces(a, namespaces, 0, nullptr, &unnamed);
   for (Scope* ns : namespaces)
   {
     if (ns == l.foundIn || (l.foundIn && l.foundIn->privateTo && l.foundIn->parent == ns))
@@ -6204,7 +6205,8 @@ auto GlobalScope::Impl::Walker::addArgumentDependentCandidates(Lookup& l, uint32
       if (Scope* own = impl.privateScopeFor(scope, &locals); own && own->parent == ns && own->find(symbol))
         in = own;
     Lookup found;
-    if (!impl.lookupInScope(in, symbol, found, 0, false) || !found.decl || found.decl->kind != NodeKind::FunctionDecl || found.foundIn != in)
+    if (!impl.lookupInScope(in, symbol, found, 0, false) || !found.decl || found.decl->kind != NodeKind::FunctionDecl || found.foundIn != in ||
+        !impl.keepArgumentDependent(found, unnamed)) // (not an unnamed namespace's function, unless an argument's class is of it)
       continue;
     l = l.found == Found::No ? found : impl.mergeOverloads(l, found);
   }
@@ -11281,12 +11283,14 @@ auto GlobalScope::Impl::Walker::operatorFunction(P op, const Ty* lhs, const Ty* 
       return f;
     };
     std::vector<Scope*> places;
+    std::vector<const NamespaceDecl*> unnamed;
     for (const Ty* t : {l, types.stripRef(rhs)})
       if (t && (t->kind == TyKind::Class || t->kind == TyKind::Enum) && t->decl)
       {
         places.push_back(impl.operandScopeOf(t->decl));
-        impl.associatedNamespaces(t, places); // (its bases' and its arguments' too, [basic.lookup.argdep] 2)
+        impl.associatedNamespaces(t, places, 0, nullptr, &unnamed); // (its bases' and its arguments' too, [basic.lookup.argdep] 2)
       }
+    size_t argumentDependent = places.size(); // (the places before it argument-dependent lookup's: keepArgumentDependent)
     places.push_back(scope);
     // The file's private operators (design.md 15), where the scopes around the code do not pass its private
     // scope: a function's at the file's top level, in a namespace or out of its class's file (until 2026-12-01 none
@@ -11313,8 +11317,8 @@ auto GlobalScope::Impl::Walker::operatorFunction(P op, const Ty* lhs, const Ty* 
         all.push_back(Entry{look.decl, nullptr});
       allInstances.entry.resize(all.size(), -1);
     };
-    for (Scope* place : places)
-      for (Scope* s = place; s; s = s->parent)
+    for (size_t i = 0; i < places.size(); ++i)
+      for (Scope* s = places[i]; s; s = s->parent)
       {
         if (s->kind == ScopeKind::Class)
           continue;
@@ -11325,6 +11329,8 @@ auto GlobalScope::Impl::Walker::operatorFunction(P op, const Ty* lhs, const Ty* 
         // declaration hid the global ones, so another namespace's viable operator was called: language/
         // using_declaration_of_global_functions_in_a_namespace)
         look = impl.withNamespaceUsings(look, 0);
+        if (i < argumentDependent && !impl.keepArgumentDependent(look, unnamed))
+          continue; // (an unnamed namespace's operators alone, which argument-dependent lookup does not see)
         if (look.decl && look.decl->kind == NodeKind::FunctionDecl)
           add(look);
         break;
