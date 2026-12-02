@@ -2712,6 +2712,37 @@ auto GlobalScope::Impl::classInitializerNothrow(Expr* e, const Ty* part, const S
   if (!def)
     return std::nullopt;
   const Ty* given = e->ty && e->ty->isKnown() && !types.isDependent(e->ty) ? types.unqualified(types.stripRef(e->ty)) : nullptr;
+  // `T x = f()`, `T x = T::invalid()`: a call that returns the class by value is the object itself, built by the function
+  // with no constructor run here ([dcl.init.general] 16.6.1), so it throws as the call does: a function that is not
+  // noexcept makes it potentially-throwing ([except.spec] 6), a constexpr one too. (Until 2026-12-02 undecided, a copy
+  // from the call's result looked for: OpenTTD's EngineRenew, `EngineID from = EngineID::Invalid();`, left
+  // isNothrowDefaultConstructible of OldSaveLoadPool<OldEngineRenew>::Item no constant, and Vector::resize's
+  // `if constexpr` on it did not compile.)
+  if (e->kind == NodeKind::CallExpr && given == part)
+  {
+    auto* call = static_cast<CallExpr*>(e);
+    Expr* callee = call->callee;
+    while (callee && callee->kind == NodeKind::ParenExpr)
+      callee = static_cast<ParenExpr*>(callee)->inner;
+    Decl* d = !callee                                   ? nullptr
+              : callee->kind == NodeKind::NameExpr   ? static_cast<NameExpr*>(callee)->resolved
+              : callee->kind == NodeKind::MemberExpr ? static_cast<MemberExpr*>(callee)->resolved
+                                                     : nullptr;
+    if (d && d->kind == NodeKind::FunctionDecl && !(d->flags & DF_Constructor))
+    {
+      auto* f = static_cast<FunctionDecl*>(d);
+      Type* result = f->trailingReturn ? f->trailingReturn : f->returnType;
+      if (!result || result->kind == NodeKind::LRefType || result->kind == NodeKind::RRefType || result->kind == NodeKind::DecltypeType ||
+          (result->kind == NodeKind::AutoType && static_cast<AutoType*>(result)->isDecltypeAuto))
+        return std::nullopt; // (a reference's object is copied: not decided here)
+      if (!(f->flags & DF_Noexcept))
+        return false;
+      std::optional<bool> nothrow = f->templateParams.empty() ? isNoexcept(f, nullptr) : std::nullopt;
+      if (!nothrow || !*nothrow)
+        return nothrow;
+      return call->args.empty() && f->params.empty() ? std::optional<bool>(true) : std::nullopt; // (its arguments: not decided here)
+    }
+  }
   // `T{a, b}`, `{a, b}`, `T(a, b)`: these arguments; `= a`: a copy-initialization from a.
   Span<Expr*> list;
   bool braced = false, copyInit = false;
