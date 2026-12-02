@@ -14,10 +14,26 @@ auto codegen::Emitter::functionName(FunctionDecl* f, const TemplateArgs& args, c
 
 auto codegen::Emitter::withSpecialisationArgs(std::string q, Decl* d) -> std::string
 {
-  Decl* owner = global.owningClass(d);
-  if (!owner || owner->kind != NodeKind::ClassDecl || !(owner->flags & DF_Specialization))
-    return q;
-  const NamePart& last = static_cast<ClassDecl*>(owner)->name.last();
+  // The arguments of the specialisation d is a member of (`Flag<true>::set` beside `Flag<false>::set`), and of each one around
+  // d's class or enumeration: `Box<f32>::Inner::get` beside `Box<f64>::Inner::get`, `Box<T*>::Kind` beside Box's own Kind. Until
+  // 2026-12-02 a class nested in a specialisation had the template's name alone, "Box::Inner::get" for both, a function (and a
+  // static member's object) defined twice, which clang refused, and one function naming the enumerators of both enumerations.
+  size_t end = q.size(); // where the part of the class at this level ends: q is its classes' names, then d's
+  for (Decl* around = global.owningClass(d); around && (around->kind == NodeKind::ClassDecl || around->kind == NodeKind::EnumDecl); around = around->parent)
+  {
+    size_t pos = end == 0 ? std::string::npos : q.rfind("::", end - 1);
+    if (pos == std::string::npos)
+      break;
+    end = pos;
+    if (around->kind == NodeKind::ClassDecl && (around->flags & DF_Specialization))
+      q.insert(pos, "<" + specialisationArgs(static_cast<ClassDecl*>(around)) + ">");
+  }
+  return q;
+}
+
+auto codegen::Emitter::specialisationArgs(ClassDecl* spec) -> std::string
+{
+  const NamePart& last = spec->name.last();
   std::string spelled;
   for (Node* a : last.templateArgs)
   {
@@ -27,24 +43,21 @@ auto codegen::Emitter::withSpecialisationArgs(std::string q, Decl* d) -> std::st
       case NodeKind::NamedType: case NodeKind::PointerType: case NodeKind::LRefType: case NodeKind::RRefType:
       case NodeKind::ConstType: case NodeKind::ArrayType: case NodeKind::FunctionType: case NodeKind::BuiltinType:
       case NodeKind::DecltypeType: case NodeKind::AutoType: case NodeKind::MemberPointerType:
-        t = global.typeOfAst(static_cast<Type*>(a), owner);
+        t = global.typeOfAst(static_cast<Type*>(a), spec);
         break;
       default: break;
     }
     std::string one;
     if (t && t->isKnown())
       one = irString(t);
-    else if (owner->file && owner->file->tokens && a->token < owner->file->tokens->size())
+    else if (spec->file && spec->file->tokens && a->token < spec->file->tokens->size())
     {
-      const Token& tok = (*owner->file->tokens)[a->token];
-      one = std::string(owner->file->text.substr(tok.offset, tok.length));
+      const Token& tok = (*spec->file->tokens)[a->token];
+      one = std::string(spec->file->text.substr(tok.offset, tok.length));
     }
     spelled += (spelled.empty() ? "" : ", ") + one;
   }
-  size_t pos = q.rfind("::");
-  if (pos != std::string::npos)
-    q.insert(pos, "<" + spelled + ">");
-  return q;
+  return spelled;
 }
 
 auto codegen::Emitter::computeFunctionName(FunctionDecl* f, const TemplateArgs& args, const Ty* classTy) -> std::string

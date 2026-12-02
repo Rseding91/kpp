@@ -1007,7 +1007,7 @@ auto codegen::Emitter::variableTemplateObject(NameExpr* n, VariableDecl* v, Node
   // as a static member of one is (globalForOnce). Until 2026-12-01 `Wrapper<1>::val<2>` and `Wrapper<2>::val<2>` were one
   // object, "Wrapper::val<2>", holding the value of whichever module named it first: `*&Wrapper<2>::val<2>` read 3 for 4.
   const Ty* holder = staticMemberClass(v, n, at, nullptr);
-  std::string name = "@\"" + (holder ? irString(holder) + "::" + sym(v->name.last().symbol) : qualifiedName(v)) + "<" + spelled + ">\"";
+  std::string name = "@\"" + (holder ? irString(holder) + "::" + sym(v->name.last().symbol) : withSpecialisationArgs(qualifiedName(v), v)) + "<" + spelled + ">\"";
   if (!isConstValue(v))
   {
     // `template<class T> T value = T(3);`: one object for each arguments, whichever module names it

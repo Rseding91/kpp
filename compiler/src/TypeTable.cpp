@@ -982,6 +982,14 @@ std::string TypeTable::toString(const Ty* t, const SymbolTable* symbols, bool qu
   };
   // Which element of a `for constexpr` a class's copy of the body is for: each element's is a type of its own.
   auto elementOf = [](Decl* d) -> std::string { return d->elementMark ? "#e" + std::to_string(d->elementMark) : std::string(); };
+  // A specialisation's mark in the path of what is declared in it, as its own name has it (the class case below): Box<T*>'s
+  // Inner is not Box<T>'s, nor is Box<f32>'s Box<f64>'s. Until 2026-12-02 their names were one, "Box::Inner<int32>" for the
+  // Inner of Box<int32> and of Box<int32*>, "Box::Inner" for those of two explicit specialisations, so that one instance of a
+  // template over them (`std::Vector<Box<int32*>::Inner>`), and one member function of the classes, served both, silently.
+  auto specialisationOf = [](Decl* p) -> std::string
+  {
+    return p->kind == NodeKind::ClassDecl && (p->flags & DF_Specialization) ? "/spec" + numberInFile(p) : std::string();
+  };
   // A class or enum with the namespaces and classes around it (qualified), and a class declared
   // in a function with its number in its file, since its path alone may not be unique.
   auto declName = [&](Decl* d) -> std::string
@@ -1006,7 +1014,7 @@ std::string TypeTable::toString(const Ty* t, const SymbolTable* symbols, bool qu
       if (p->kind == NodeKind::NamespaceDecl && symbols && static_cast<NamespaceDecl*>(p)->name != UINT32_MAX)
         name = namespaceName(p, *symbols) + "::" + name;
       else if (p->kind == NodeKind::ClassDecl || p->kind == NodeKind::EnumDecl)
-        name = ownName(p) + elementOf(p) + "::" + name;
+        name = ownName(p) + elementOf(p) + specialisationOf(p) + "::" + name;
       else if (p->kind == NodeKind::FunctionDecl)
       {
         std::string function = ownName(p);
@@ -1125,7 +1133,7 @@ std::string TypeTable::toString(const Ty* t, const SymbolTable* symbols, bool qu
           if (p->kind == NodeKind::NamespaceDecl && symbols && static_cast<NamespaceDecl*>(p)->name != UINT32_MAX)
             path = namespaceName(p, *symbols) + "::" + path;
           else if (p->kind == NodeKind::ClassDecl)
-            path = ownName(p) + "::" + path;
+            path = ownName(p) + (qualified ? specialisationOf(p) : std::string()) + "::" + path;
         s += "&" + path;
         // (a member of a class template's instance: the declaration is every instance's)
         if (t->inner && t->inner->kind == TyKind::MemberPointer && !t->inner->args.empty() && t->inner->args[0] && !t->inner->args[0]->args.empty())
