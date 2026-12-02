@@ -839,7 +839,10 @@ auto codegen::Emitter::buildStruct(const Ty* key, Node* at, StructInfo& info, st
       undeclared("the member " + memberName(m), draft);
     // `char data[N]` with N no constant the checker could evaluate has the length 0; only a
     // struct's last data member may be such an array, written without a length (`char data[];`,
-    // a flexible array member), after another data member (C's rules; not in a union, above).
+    // a flexible array member), after another data member (C's rules; not in a union, above), the
+    // struct's own or a base's: OpenTTD's `struct LanguagePack : LanguagePackHeader { char data[]; }`,
+    // which clang and GCC take in C++, its elements after the base's whole size (2026-12-02; until
+    // then "with no data member before it").
     for (const Ty* a = types.unqualified(ft); a && a->kind == TyKind::Array; a = types.unqualified(a->inner))
       if (a->count == 0 && !(c->file && c->file->isImported))
       {
@@ -852,10 +855,13 @@ auto codegen::Emitter::buildStruct(const Ty* key, Node* at, StructInfo& info, st
         for (auto after = std::find(c->members.begin(), c->members.end(), m) + 1; after != c->members.end(); ++after)
           last = last && !((*after)->kind == NodeKind::VariableDecl && !((*after)->flags & (DF_Static | DF_Typedef | DF_Friend))) &&
                  !((*after)->kind == NodeKind::ClassDecl && static_cast<ClassDecl*>(*after)->name.empty() && static_cast<ClassDecl*>(*after)->isDefinition);
-        if (!last || info.fieldDecls.empty() || static_cast<VariableDecl*>(m)->bitfield)
+        bool baseData = false;
+        for (auto& [baseDef, index] : info.bases)
+          baseData = baseData || !structFor(info.fieldTypes[index], at).empty;
+        if (!last || (info.fieldDecls.empty() && !baseData) || static_cast<VariableDecl*>(m)->bitfield)
           fail(at, "the layout of " + types.toString(key, &symbols) + ": the member " + memberName(m) + " is a flexible array member " +
-                      (!last ? "before another data member" : info.fieldDecls.empty() ? "with no data member before it" : "with a bit width") +
-                      " (a flexible array member is the last data member of a struct with others)");
+                      (!last ? "before another data member" : info.fieldDecls.empty() && !baseData ? "with no data member before it" : "with a bit width") +
+                      " (a flexible array member is the last data member of a struct with others, its own or a base's)");
         info.flexible = true;
       }
     // A lambda held by value (FunctionImpl<F>'s `F f`, TransformView's): its closure, laid out

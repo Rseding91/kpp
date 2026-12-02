@@ -470,7 +470,12 @@ builds win less unless machine code is cached per function.
   - **Flexible array members.** `T items[];` as a struct's last data member, with another data
     member before it, has C's meaning: `sizeof` ends where the array starts (rounded up to the
     alignment), offsetof gives its start, and the elements are past the struct, indexed through a
-    pointer or a reference. Errors (C's and clang's): one before another data member, alone, in a
+    pointer or a reference. The member before it may be a base's (2026-12-02, OpenTTD's `struct
+    LanguagePack : LanguagePackHeader { char data[]; }`, a file's header and its strings, which clang
+    and GCC take in C++): the elements start after the base's whole size, as a derived class's members
+    do (section 9), so where clang has them for a base with no tail padding (spec
+    language/flexible_array_member_after_a_bases_data). Errors (C's and clang's): one before another
+    data member, alone (no data before it, the struct's or a base's: an empty base is none), in a
     union, in a base, or held by value in another class; `sizeof` of the member, a range-for over it
     and a value for it in an aggregate's braces (it has no length). The struct's default constructor
     makes none of its elements, of a class type too (`std::Atomic<Bucket*> buckets[];`), as clang has

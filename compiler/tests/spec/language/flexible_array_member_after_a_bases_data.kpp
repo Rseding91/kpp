@@ -1,0 +1,58 @@
+// spec: a flexible array member after the data of a struct's base, with no data member of the struct's own before it (OpenTTD's `struct LanguagePack : LanguagePackHeader { char data[]; }`, a file's header and the strings after it, which clang and GCC take in C++): its elements start where the base ends, as a member would, after the base's whole size (design.md 9: where clang has them too for a base with no tail padding), and the struct's size ends there, rounded up to its alignment; with no data before it in the struct or a base it stays an error (language/flexible_array_member_placement_is_error)
+// factorio: no; OpenTTD's strings.cpp (its language packs)
+extern "C" import "stdlib.h";
+extern "C" import "stddef.h";
+extern "C" import "string.h";
+
+struct Header
+{
+  u32 ident = 0;
+  u16 count = 0;
+  char name[6] = "";
+
+  i32 firstOffset() const { return this.count > 0 ? 0 : -1; }
+};
+
+struct Pack : Header
+{
+  char data[];
+};
+
+struct Wide : Header
+{
+  u64 values[];
+};
+
+i32 total(const Wide& wide)
+{
+  u64 sum = 0;
+  for (u16 i = 0; i < wide.count; ++i)
+    sum += wide.values[i];
+  return i32(sum);
+}
+
+i32 main()
+{
+  std::println(i32(sizeof(Header)), " ", i32(sizeof(Pack)), " ", i32(offsetof(Pack, data)), " ", i32(alignof(Pack)));
+  std::println(i32(sizeof(Wide)), " ", i32(offsetof(Wide, values)), " ", i32(alignof(Wide)));
+  // a file's bytes, the header and then the strings, read through the struct as OpenTTD reads a language pack
+  char* raw = (char*)malloc(sizeof(Header) + 9);
+  Header header;
+  header.ident = 0x474E414C;
+  header.count = 2;
+  memcpy(header.name, "test", 5);
+  memcpy(raw, &header, sizeof(Header));
+  memcpy(raw + sizeof(Header), "one\0three", 9);
+  Pack* pack = reinterpret_cast<Pack*>(raw);
+  std::println(std::StringView(pack->name), " ", pack->count, " ", std::StringView(pack->data), " ", std::StringView(pack->data + 4), " ",
+               pack->firstOffset());
+  std::println(i32(pack->data - raw));
+  free(raw);
+  Wide* wide = (Wide*)malloc(sizeof(Wide) + 3 * sizeof(u64));
+  wide->count = 3;
+  for (u16 i = 0; i < 3; ++i)
+    wide->values[i] = u64(i + 1) * 100;
+  std::println(total(*wide), " ", i32((char*)&wide->values[2] - (char*)wide));
+  free(wide);
+  return 0;
+}
