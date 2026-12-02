@@ -4856,10 +4856,14 @@ auto GlobalScope::Impl::deduceParams(Span<Decl*> params, Span<const Ty*> pattern
       // clang and g++ find no g to call).
       std::vector<Decl*> packs;
       packParamsIn(pattern, packs);
-      if (packs.empty())
+      if (packs.empty() || expandsEnclosingPack(pd))
       {
         // The enclosing class template's pack, which the function's type has expanded (`pairs(A... a, B... b)` of
         // `Outer<i32, i32>`): its elements are patterns of their own, as many as the type has more than the declaration.
+        // An empty one has none, and the pattern here is the next parameter's: `TSRef<T>::New(a, b)` of uLang's
+        // `static TSPtrG New(AllocatorArgsType&&... AllocatorArgs, CtorArgsType&&... CtorArgs)`, TSRef<T> giving no
+        // allocator arguments, took CtorArgs's pattern for this pack's and left CtorArgs empty (until 2026-12-02 "a call
+        // that did not resolve yet", spec templates/enclosing_pack_empty_before_a_deduced_pack).
         size_t width = patterns.size() + 1 - std::min(params.size(), patterns.size() + 1);
         for (size_t k = 0; k < width && i < patterns.size(); ++k, ++i, ++a)
           if (a < argTypes.size())
@@ -4975,6 +4979,28 @@ auto GlobalScope::Impl::deduceParams(Span<Decl*> params, Span<const Ty*> pattern
     ++i;
     ++a;
   }
+}
+
+auto GlobalScope::Impl::expandsEnclosingPack(ParamDecl* pd) -> bool
+{
+  Decl* owner = pd ? pd->parent : nullptr;
+  if (!owner || owner->kind != NodeKind::FunctionDecl)
+    return false;
+  auto* f = static_cast<FunctionDecl*>(owner);
+  auto at = std::find(f->params.begin(), f->params.end(), static_cast<Decl*>(pd));
+  if (at == f->params.end())
+    return false;
+  // The declaration's own type, under no substitution: a pattern for each parameter, the class's packs not expanded.
+  const Ty* declared = declaredTypeOf(f, nullptr, 0);
+  size_t index = size_t(at - f->params.begin());
+  if (!declared || declared->kind != TyKind::Function || index >= declared->args.size())
+    return false;
+  std::vector<Decl*> packs;
+  packParamsIn(declared->args[index], packs);
+  for (Decl* pack : packs)
+    if (std::find(f->templateParams.begin(), f->templateParams.end(), pack) != f->templateParams.end())
+      return false;
+  return !packs.empty();
 }
 
 // (whoever asks, from how deep: the match is computed as if asked from the top, CachedEvaluation;
