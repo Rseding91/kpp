@@ -1,0 +1,54 @@
+// spec: an imported setjmp returns twice, and its call says so to LLVM (returns_twice, as clang marks it by its name): after a longjmp from a call however deep it returns where it was called, with the value given (1 for a 0) and the locals not changed since as they were; glibc's _setjmp (its setjmp macro's) and __sigsetjmp with siglongjmp (its sigsetjmp macro's) alike. Until 2026-12-02 kpp's calls of them were plain ones, which LLVM may give a stack slot of a value live across the call to another value after it, or end with a tail call
+// factorio: none; OpenTTD's libpng errors (`if (setjmp(png_jmpbuf(png_ptr)))`)
+// target: linux (glibc's setjmp.h; MSVC's setjmp takes a hidden argument: interop/setjmp_on_windows_is_error)
+extern "C" import "setjmp.h";
+
+jmp_buf env;
+sigjmp_buf signalEnv;
+
+[[noinline]] i64 opaque(i64 x) { return x; }
+
+[[noinline]] void failAt(i32 depth, i32 code)
+{
+  if (depth == 0)
+    longjmp(env, code);
+  failAt(depth - 1, code);
+}
+
+i64 attempt(i64 seed, i32 code)
+{
+  i64 a = opaque(seed * 3);
+  i64 b = opaque(seed * 5);
+  i64 c = opaque(seed * 7);
+  i32 jumped = setjmp(env);
+  if (jumped != 0)
+    return jumped * 1000 + a + b + c;
+  i64 d = opaque(a + b);
+  failAt(3, code);
+  return d;
+}
+
+i32 withoutMask()
+{
+  i32 jumped = _setjmp(env);
+  if (jumped != 0)
+    return jumped;
+  failAt(1, 0);
+  return -1;
+}
+
+i32 withMask()
+{
+  i32 jumped = __sigsetjmp(signalEnv, 1);
+  if (jumped != 0)
+    return jumped;
+  siglongjmp(signalEnv, 7);
+  return -1;
+}
+
+i32 main()
+{
+  std::println(attempt(10, 2), " ", attempt(1, 9));
+  std::println(withoutMask(), " ", withMask());
+  return 0;
+}

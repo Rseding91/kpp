@@ -432,6 +432,15 @@ builds win less unless machine code is cached per function.
   was a constant of that file's line or count, a silent wrong answer. Specs interop/c_macro_constant_with_a_comparison,
   c_macro_constant_with_a_string_in_sizeof, c_macro_string_concatenation,
   c_macro_constant_of_a_choice_or_a_comma_expression, c_macro_of_a_list_is_error, c_macro_of_the_place_of_its_use_is_error.
+- **setjmp (2026-12-02).** A call of an imported setjmp, _setjmp, __sigsetjmp (glibc's sigsetjmp), _setjmpex, _setjmp3,
+  savectx, qsetjmp, vfork or getcontext returns twice, and its declaration says so to LLVM (`returns_twice`, as clang
+  marks those names): after a longjmp the caller resumes at the call, so LLVM gives no stack slot of a value live
+  across it to another value and makes no tail call after it. Until then the calls were plain ones (nothing in kpp's
+  programs called one; OpenTTD's libpng errors do). glibc's setjmp is a macro of _setjmp, which saves no signal mask;
+  kpp's `setjmp` is glibc's function of that name, which saves it as sigsetjmp(env, 1) does, and longjmp then restores
+  it: write `_setjmp` for C's. On Windows a call of one is an error: MSVC's setjmp takes its caller's frame as a
+  hidden argument (clang's EmitMSVCRTSetJmp), which kpp does not pass yet. Specs interop/setjmp_returns_twice,
+  setjmp_on_windows_is_error.
 - **Converted code imports once per library (kovarex, 2026-11-02).** An import is the whole program's
   wherever it is written, so the converter writes no import into a converted file: each library's
   (each converted root's) C headers are imported once, in its `c-imports.kpp` (src/c-imports.kpp for

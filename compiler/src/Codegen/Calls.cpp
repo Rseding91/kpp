@@ -210,6 +210,13 @@ auto codegen::Emitter::useFunction(FunctionDecl* f, const TemplateArgs& args, co
     if (longDouble && cDefinition)
       fail(at ? at : f, "a C function of long double (" + sym(f->name.last().symbol) + "): C's long double is " + (sh.target.arm64() ? "128 bits" : "x87's 80 bits") + " on " + sh.target.name + ", kpp's is double (design.md, \"Targets and hosts\")");
   }
+  // MSVC's setjmp (setjmp.h's `#define setjmp _setjmp`) takes its caller's frame as a hidden second argument, which clang
+  // passes (EmitMSVCRTSetJmp: x64's _setjmp(buf, frame address), x86's _setjmp3, arm64's _setjmpex(buf, sponentry)) and
+  // kpp does not yet: a call would store whatever that register held as the frame longjmp unwinds to. An error, as the
+  // long double functions are (design.md 5, "setjmp").
+  if (sh.target.windows() && isCFunction(f) && returnsTwice(sym(f->name.last().symbol)))
+    fail(at ? at : f, "a call of " + sym(f->name.last().symbol) + " on Windows: MSVC's setjmp takes its caller's frame as a hidden argument, "
+                      "which kpp does not pass yet (design.md 5, \"setjmp\")");
   std::string key = functionName(f, args, classTy);
   if (auto mine = usedFunctions.find(key); mine != usedFunctions.end())
   {
@@ -361,7 +368,11 @@ auto codegen::Emitter::useFunctionOnce(FunctionDecl* f, const TemplateArgs& args
   }
   // (a narrow result extended by the callee, a C function's as the target's C says and every kpp
   // definition's: narrowExtension; the declaration as the definition has it)
-  decls += "declare" + std::string(s.resultExtension) + " " + returnType + " " + name + "(" + params + ")\n";
+  // setjmp and its relatives return twice, which LLVM must be told (returns_twice): the caller resumes at the call after a
+  // longjmp, so it gives no stack slot of a value live across the call to another value, and makes no tail call after
+  // it. clang marks them by name (its builtins' `j`), as here; until 2026-12-02 kpp's calls were plain ones.
+  const char* twice = isCFunction(f) && returnsTwice(sym(f->name.last().symbol)) ? " returns_twice" : "";
+  decls += "declare" + std::string(s.resultExtension) + " " + returnType + " " + name + "(" + params + ")" + twice + "\n";
   return name;
 }
 
