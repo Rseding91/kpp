@@ -1,0 +1,66 @@
+// spec: a pack expansion in an alias's or a class member's type expands the packs its names find there, never a pack of the same name of the code that names it: `template <typename... Ts> using Wrapped = std::Tuple<Wrap<Ts>...>;` named as Wrapped<i8, i16> in a template whose own Ts are three is a tuple of two; so a member alias whose expansion names the class's E, named in a template whose pack is E, a base's member alias named in a class template whose pack has the base's pack's name, and an expansion written in a member alias template's arguments beside the class's pack of that name; clang and g++ print the same
+// found by thread UE (2026-12-02), writing templates/member_alias_in_an_expansion_has_the_packs_whole: an expansion expanded each pack of the name, the lengths differed, and the expansion was no type, so the tuple had one element, silently (`12 2 12 3` printed `11 1 11` and "a use of the global Count::value, whose definition failed")
+template <typename T>
+struct Wrap
+{
+  T value;
+};
+
+template <typename... Ts>
+struct Count
+{
+  static constexpr i32 value = i32(sizeof...(Ts));
+};
+
+template <typename... Ts>
+using Wrapped = std::Tuple<Wrap<Ts>...>;
+
+template <typename E, typename S = std::MakeIndexSequence<std::tupleSize<E>>>
+struct ElementsOf
+{
+};
+
+template <typename E, i32... I>
+struct ElementsOf<E, std::IndexSequence<I...>>
+{
+  using Type = std::Tuple<std::TupleElementType<I, E>...>;
+};
+
+template <typename... Ts>
+struct Base
+{
+  using V = std::Tuple<Wrap<Ts>...>;
+  template <typename... Us>
+  using Apply = Count<Us...>;
+};
+
+template <typename... Ts>
+struct Derived : Base<i8>
+{
+  static i32 size() { return i32(std::tupleSize<V>) * 10 + i32(std::tupleSize<Base<i8, i16>::V>); }
+};
+
+template <typename... Ts>
+i32 throughAlias()
+{
+  return i32(std::tupleSize<Wrapped<i8>>) * 10 + i32(std::tupleSize<Wrapped<i8, i16>>);
+}
+
+template <typename... E>
+i32 throughMember()
+{
+  return i32(std::tupleSize<ElementsOf<std::Pair<i32, f64>>::Type>);
+}
+
+template <typename... Ts>
+i32 written()
+{
+  return Base<i8>::Apply<Wrap<Ts>...>::value;
+}
+
+i32 main()
+{
+  std::println(throughAlias<i16, i32, i64>(), " ", throughMember<i8, i16, i32>(), " ", Derived<i16, i32, i64>::size(), " ",
+               written<i16, i32, i64>());
+  return 0;
+}
