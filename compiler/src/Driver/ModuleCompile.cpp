@@ -580,6 +580,9 @@ void runCodegen(Build& build)
   // passes and only the back end finds (LLVM's diagnostics, not its verifier).
   const char* brokenModule = getenv("KPP_TEST_BROKEN_MODULE");
   const char* brokenAsm = getenv("KPP_TEST_BROKEN_ASM");
+  // KPP_TEST_STOP_AFTER_OBJECT=1 (linux_host's "an interrupted build" in CI): the process ends at once when a module's new
+  // object is written, before its hash file, as a build cut short there (Ctrl+C, a crash, a killed server) ends.
+  const char* stopAfterObject = getenv("KPP_TEST_STOP_AFTER_OBJECT");
   // Whether module k keeps the last build's object (counted unchanged): its hash file has the hash of
   // its text (a KPP_TEST_BROKEN_* function added first), the optimisation level, --clang-flags and
   // whether its functions have sections of their own.
@@ -629,11 +632,18 @@ void runCodegen(Build& build)
         h = (h ^ c) * 1099511628211ull;
     hashText = std::to_string(h);
     std::error_code ec;
-    if (readWholeFile(options.exe + "." + std::to_string(k) + ".hash") == hashText && std::filesystem::exists(objects[k], ec))
+    std::string hashPath = options.exe + "." + std::to_string(k) + ".hash";
+    if (readWholeFile(hashPath) == hashText && std::filesystem::exists(objects[k], ec))
     {
       ++cached;
       return true;
     }
+    // Its object is replaced now (fetched from the shared cache or compiled): its hash file goes first, and the new one is
+    // written once the new object is whole, so that a build cut short in between (Ctrl+C, a crash, a compile server that
+    // died) leaves no object under another text's hash. Until 2026-12-02 the old hash stayed beside the new object, and
+    // the next build of the old text linked the new text's object: a program printed what an edit since undone printed,
+    // silently (CI's "an interrupted build", KPP_TEST_STOP_AFTER_OBJECT; seen when ASan killed a compile server).
+    std::filesystem::remove(hashPath, ec);
     // Another output's object of the same text, flags and compiler (the shared cache), and of the
     // same module number: an object holds its IR file's name (its .file symbol; a release build's
     // bitcode its source file name, which ThinLTO's names of internal functions are made from), so
@@ -642,7 +652,7 @@ void runCodegen(Build& build)
     if (!objectCacheDir.empty())
     {
       objectCacheKeys[k] = objectcache::key(text, std::string(level) + " " + objectCacheFlags + " module " + std::to_string(k), objectCacheCompiler);
-      if (objectcache::fetch(objectCacheDir, objectCacheKeys[k], objects[k]) && writeFile(options.exe + "." + std::to_string(k) + ".hash", hashText))
+      if (objectcache::fetch(objectCacheDir, objectCacheKeys[k], objects[k]) && writeFile(hashPath, hashText))
       {
         ++cached;
         ++sharedHits;
@@ -658,6 +668,12 @@ void runCodegen(Build& build)
   // compiler said (code: clang's exit code, 0 for the back end's).
   auto moduleCompiled = [&](size_t k, const std::string& hashText)
   {
+    if (stopAfterObject && std::string(stopAfterObject) == "1")
+    {
+      fprintf(stderr, "kpp: KPP_TEST_STOP_AFTER_OBJECT: the build ends after module %zu's object, before its hash file\n", k);
+      fflush(stderr);
+      std::_Exit(1);
+    }
     writeFile(options.exe + "." + std::to_string(k) + ".hash", hashText);
     if (!objectCacheKeys[k].empty())
       objectcache::store(objectCacheDir, objectCacheKeys[k], objects[k]);

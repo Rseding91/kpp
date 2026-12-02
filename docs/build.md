@@ -11,10 +11,14 @@ in one process. It takes every `.kpp` under the given roots plus the standard li
 next to kpp, or `--std DIR`, or none with `--no-std`). It runs the front end and code generation
 on all threads and splits the IR into modules (two per thread by default, `--modules N`). It
 compiles each module, skipping modules whose IR hash is unchanged (the `.N.hash` and `.N.o` files
-next to the executable are the object cache), and links. A debug build for Windows (windows or
-windows-gnu) compiles its modules in kpp, with LLVM's back end linked in (src/backend.cpp,
-docs/codegen-speed.md), when kpp was built with it; every other build runs the bundled clang per
-module on its `.N.ll` file. Either way LLVM's verifier checks every module first (clang with
+next to the executable are the object cache), and links. A module compiled again loses its hash
+file first and gets the new one once its new object is whole, so that a build cut short (Ctrl+C, a
+crash, a compile server that died) leaves no object under another text's hash (until 2026-12-02 the
+next build of the earlier text linked the cut build's object, silently; CI's linux_host "an
+interrupted build"). A debug build for Windows (windows or windows-gnu) compiles its modules in
+kpp, with LLVM's back end linked in (src/backend.cpp, docs/codegen-speed.md), when kpp was built
+with it; every other build runs the bundled clang per module on its `.N.ll` file. Either way
+LLVM's verifier checks every module first (clang with
 `-fverify-intermediate-code`, which a release clang leaves off: it compiled an IR bug of kpp's at
 -O0 and hung on it at -O2; tests\verifier.ps1), at no measurable cost (the game's release modules
 compiled in 9.3 to 10.2 s with it, 9.3 to 9.7 s without). There
