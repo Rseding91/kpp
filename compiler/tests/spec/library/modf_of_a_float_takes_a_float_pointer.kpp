@@ -1,0 +1,16 @@
+// spec: modf of a float splits it into its integral part, which a float pointer takes, and its fractional part, a float, as <cmath>'s std::modf(float, float*) does (C's modff); a double's, and a float given a double pointer, stay the double function's (`2.75: 2 0.75 / -1.5: -1 -0.5 / 3: 3 0 / 0.125: 0 0.125 / 2 -0.25 8`); clang and g++ print the same; until 2026-12-02 "a pointer (float*) does not convert to double* without a cast"
+// openttd: window.cpp's `_cursor.v_wheel = std::modf(_cursor.v_wheel, &temp);` with `float temp;` and a float v_wheel
+i32 main()
+{
+  for (f32 value : { 2.75f, -1.5f, 3.0f, 0.125f })
+  {
+    f32 whole = 0;
+    f32 fraction = ::modf(value, &whole);
+    std::println(value, ": ", whole, " ", fraction);
+  }
+  f64 wholeDouble = 0;
+  f64 fractionDouble = ::modf(-7.25, &wholeDouble);
+  auto same = ::modf(2.5f, &wholeDouble);
+  std::println(wholeDouble, " ", fractionDouble, " ", sizeof(same));
+  return 0;
+}
