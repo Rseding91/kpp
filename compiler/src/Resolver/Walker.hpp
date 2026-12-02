@@ -75,6 +75,27 @@
     // While an expansion's pattern is typed for one of its elements (typeOfExpansion): the substitution
     // binding the packs whole, which an expansion inside the pattern expands; null outside.
     const Subst* expansionWhole = nullptr;
+    // The elements the patterns around the walk are typed for, the outermost first: typeOfExpansion's, and the code
+    // generator's element (elementIndex) where its pattern is typed once. A lambda there is a closure of its own for
+    // each ([temp.variadic] 5), its type told apart by them (TypeTable::lambda's element, the instance's hash): the same
+    // type in the instance's walk and in the code generator's for that element, so that the closure it builds is the
+    // one a call deduced (`sumOf([&args] { ... }...)`, Unreal's TStaticArray).
+    std::vector<uint32_t> expansionTrail;
+    struct TrailScope
+    {
+      TrailScope(Walker& w, bool on, uint32_t element) : walker(w), add(on)
+      {
+        if (add)
+          walker.expansionTrail.push_back(element);
+      }
+      ~TrailScope()
+      {
+        if (add)
+          walker.expansionTrail.pop_back();
+      }
+      Walker& walker;
+      bool add;
+    };
     // Inside the pattern of a `...` (an expansion, a fold, `sizeof...`, a member initializer's, a `for constexpr`'s list):
     // the one place a function parameter pack may be named.
     int packPatterns = 0;
@@ -732,6 +753,9 @@
     // Lvalues present themselves as lvalue references (argumentType).
     // The parameter pack an expansion pattern expands (the first pack parameter named in it), or null.
     Decl* packParamIn(Node* n, int depth = 0);
+    // The parameter pack a lambda's capture names without `...` (`[&args]`, `[args]`): one element of it, the lambda a part
+    // of an expansion's pattern; null for any other capture (`[&args...]` every element, an init-capture, `this`).
+    Decl* capturedElementPack(const LambdaCapture& cap);
     // Whether an expansion's or a fold's pattern is typed for the one element the code generator
     // emits: the pattern it names (elementPattern), or any outside such a pattern.
     bool typedForElement(const Node* pattern) const;

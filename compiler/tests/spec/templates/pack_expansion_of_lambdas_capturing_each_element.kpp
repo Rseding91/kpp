@@ -1,5 +1,4 @@
-// spec: a lambda in a pack expansion is a closure per element, each capturing its own element (`sumOf([&args] { return i32(args) * 10; }...)`), as Unreal's TStaticArray's per-element constructor writes it (`TStaticArray{PerElement, [&Args] { return InElementType(Forward<ArgTypes>(Args)); }...}`); clang and g++ print the same
-// pending: codegen does not support a pack expansion that does not name a parameter pack yet (the pattern is the lambda, whose capture names the pack)
+// spec: a lambda in a pack expansion's pattern is a closure per element, each of a type of its own, whose capture of the pack without `...` holds its own element (`sumOf([&args] { return i32(args) * 10; }...)`): by reference and by copy (a copy taken before the call's other arguments change the elements), elements of different types, a generic lambda, a lambda called in a fold's pattern, beside `[&args...]`, which holds every element, and a delegating constructor's braces as Unreal's TStaticArray writes them (`TStaticArray{PerElement, [&Args] { return InElementType(Forward<ArgTypes>(Args)); }...}`); clang's and g++'s output for the same program in C++. Until 2026-12-02 the parser dropped a capture's `...`, the instance's walk typed such a pattern once, one argument, and the code generator found no pack in it: "a pack expansion that does not name a parameter pack"
 template <typename... Generators>
 i32 sumOf(Generators... generators)
 {
@@ -12,8 +11,86 @@ i32 viaLambdas(ArgTypes&&... args)
   return sumOf([&args] { return i32(args) * 10; }...);
 }
 
+template <typename... Generators>
+i32 zeroThenSum(i32& x, i32& y, Generators... generators)
+{
+  x = 0;
+  y = 0;
+  return (generators() + ... + 0);
+}
+
+template <typename... Args>
+i32 byCopy(Args... args)
+{
+  return zeroThenSum(args..., [args] { return i32(args) * 100; }...);
+}
+
+template <typename... Args>
+i32 mixedCopies(Args... args)
+{
+  return sumOf([args] { return i32(args * 2); }...);
+}
+
+template <typename... Fs>
+f64 applyAll(f64 x, Fs... fs)
+{
+  return (fs(x) + ... + 0.0);
+}
+
+template <typename... Args>
+f64 generic(Args... args)
+{
+  return applyAll(0.5, [&args](auto x) { return f64(args) * x; }...);
+}
+
+template <typename... Args>
+f64 halves(Args... args)
+{
+  return (0.0 + ... + [&args] { return f64(args) / 2; }());
+}
+
+template <typename A, typename B>
+bool sameTypes(A, B)
+{
+  return std::isSame<A, B>;
+}
+
+template <typename... Args>
+bool shareType(Args... args)
+{
+  return sameTypes([&args] { return args; }...);
+}
+
+template <typename... Args>
+i32 wholePack(Args... args)
+{
+  auto all = [&args...] { return (args + ... + 0); };
+  return all();
+}
+
+enum EPerElement { PerElement };
+
+template <typename T, u32 N>
+class StaticArray
+{
+public:
+  template <typename... Args> requires (sizeof...(Args) > 0 && (std::isConvertible<Args, T> && ...))
+  StaticArray(Args&&... args) : StaticArray{PerElement, [&args] { return T(std::forward<Args>(args)); }...} {}
+
+  T elements[N];
+
+private:
+  template <typename... Generators>
+  StaticArray(EPerElement, Generators... generators) : elements{generators()...} {}
+};
+
 int main()
 {
   std::println(viaLambdas(1, 2, 3), " ", viaLambdas(4));
+  std::println(byCopy(5, 6), " ", mixedCopies(1, 2.5, i64(4)));
+  std::println(generic(1, 2.0, 3.0f), " ", halves(1, 2.5f, i64(7)));
+  std::println(shareType(1, 2), " ", wholePack(1, 2, 3));
+  StaticArray<i64, 3> values(1, 2, 3);
+  std::println(values.elements[0], " ", values.elements[1], " ", values.elements[2]);
   return 0;
 }

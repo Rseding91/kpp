@@ -2736,6 +2736,7 @@ auto GlobalScope::Impl::typeOfSignatureExpression(Expr* e, const TypeContext& ct
     probe.elementPattern = copy;
     probe.inElementPattern = true;
     probe.retypingElements = true;
+    probe.expansionTrail.push_back(ctx.elementIndex); // (a lambda in it: that element's closure)
   }
   if (ctx.locals)
     probe.locals = *ctx.locals;
