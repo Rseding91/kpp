@@ -1,0 +1,52 @@
+// spec: a typedef local to a generic lambda's body that names its template parameter's members (`typedef ListType::ThePrototypeType PrototypeType;`) is the instance's type, as a local `using` alias is: `auto& loader = Loader<IDType>::instance();` is typed, and a requires-expression over `const PrototypeType&` holds where the expression is valid for it
+// found by the OpenTTD thread (2026-12-02), comparing typedefs with aliases: its declaration's own context does not see the lambda's template parameters, so the type was unknown: "codegen does not support a local of unknown type (loader)", and the requires-expression false, silently
+struct ItemPrototype
+{
+  using IDType = int;
+  int getIconSprite() const { return 1; }
+};
+
+struct TilePrototype
+{
+  using IDType = short;
+};
+
+template<class P> struct PrototypeList
+{
+  typedef P ThePrototypeType;
+};
+
+template<class ID> struct Loader
+{
+  static Loader& instance()
+  {
+    static Loader l;
+    return l;
+  }
+
+  int count = sizeof(ID);
+};
+
+template<class... Args> struct Types
+{
+  template<class F> static void forEach(F&& f) { (f(Args()), ...); }
+};
+
+int main()
+{
+  int total = 0;
+  Types<PrototypeList<ItemPrototype>, PrototypeList<TilePrototype>>::forEach([&]<class ListType>(ListType)
+  {
+    typedef ListType::ThePrototypeType PrototypeType;
+    typedef PrototypeType::IDType IDType;
+    auto& loader = Loader<IDType>::instance();
+    total += loader.count;
+  });
+  auto hasIcon = []<class ListType>(ListType)
+  {
+    typedef ListType::ThePrototypeType PrototypeType;
+    return requires(const PrototypeType& value) { value.getIconSprite(); };
+  };
+  std::println(total, " ", hasIcon(PrototypeList<ItemPrototype>()), " ", hasIcon(PrototypeList<TilePrototype>()));
+  return 0;
+}

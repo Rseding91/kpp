@@ -2143,6 +2143,11 @@ auto GlobalScope::Impl::typeOfTypeDecl(Decl* d, const Lookup& l, const NamePart&
     case NodeKind::VariableDecl:
       if (d->flags & DF_Typedef)
       {
+        // A typedef local to a function body named as a qualifier, as an alias is above (`typedef L::ThePrototypeType T;` in
+        // a generic lambda: until 2026-12-02 its declaration's own context, which does not see the lambda's template
+        // parameters, so no type, and a requires-expression over `const T&` was false, silently).
+        if (ctx.locals && d->parent && d->parent->kind == NodeKind::FunctionDecl)
+          return convertType(static_cast<VariableDecl*>(d)->type, ctx, depth + 1);
         const Ty* t = declaredTypeOf(d, ctx.subst, depth + 1);
         // An imported C header's typedef of a name kpp builds in (int64_t, uint64_t, size_t,
         // ptrdiff_t, intptr_t, uintptr_t) is kpp's own type where the two agree in width and
@@ -2247,11 +2252,14 @@ auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) 
             return m;
         }
       }
-      // An alias local to a function body (`using T = VectorType::value_type;`), as the walk
-      // found it: also where the context has no locals (the code generator's typeOfAstIn).
+      // An alias local to a function body (`using T = VectorType::value_type;`, `typedef VectorType::value_type T;`), as the
+      // walk found it: also where the context has no locals (the code generator's typeOfAstIn).
       if (n->name.parts.size() == 1 && n->resolved && n->resolved->kind == NodeKind::UsingAliasDecl &&
           n->resolved->parent && n->resolved->parent->kind == NodeKind::FunctionDecl && n->resolved->templateParams.empty())
         return convertType(static_cast<UsingAliasDecl*>(n->resolved)->type, ctx, depth + 1);
+      if (n->name.parts.size() == 1 && n->resolved && n->resolved->kind == NodeKind::VariableDecl && (n->resolved->flags & DF_Typedef) &&
+          n->resolved->parent && n->resolved->parent->kind == NodeKind::FunctionDecl)
+        return convertType(static_cast<VariableDecl*>(n->resolved)->type, ctx, depth + 1);
       // `sizeof(prefixes)` with prefixes a local array: the parser read a type, the walk found a
       // variable, so this is the variable's type (C++ reads `sizeof(name)` by what the name is;
       // template arguments that name constants never get here). Only there: anywhere else a variable's

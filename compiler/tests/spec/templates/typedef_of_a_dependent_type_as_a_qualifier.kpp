@@ -1,0 +1,130 @@
+// spec: a typedef names a qualifier as the alias `using` declares does: one of a dependent member type in a class template (`typedef Types::TrackFollower TrackFollower;`, then `TrackFollower::ErrorCode::None`, `TrackFollower::Limits::max`), of a template parameter, local to a member function, a base template's named through its base or inherited by a class deriving from its instance, and one a using-declaration names (`using Super::AllocatorType;`): each the instance's type; clang prints the same
+// found by the OpenTTD thread (2026-12-02): CYapfCostRailT::PfCalcCost (yapf_costrail.h), `assert(follower_local.err != TrackFollower::ErrorCode::None);`, was "codegen does not support an unresolved name (None) yet" in each of its six instances, where `using TrackFollower = Types::TrackFollower;` named the enumerator
+enum class Mode : u8
+{
+  Rail,
+  Road,
+};
+
+template<Mode M>
+class Follower
+{
+public:
+  enum class ErrorCode : u8
+  {
+    None,
+    Owner,
+    RailRoadType,
+  };
+  struct Limits
+  {
+    static const i32 max = 10 + i32(M);
+  };
+
+  ErrorCode follow(i32 tile) { return tile > Limits::max ? ErrorCode::RailRoadType : tile < 0 ? ErrorCode::Owner : ErrorCode::None; }
+  static bool masking() { return M == Mode::Road; }
+};
+
+template<class Types>
+class Cost
+{
+public:
+  typedef Types::TrackFollower TrackFollower;
+  typedef Types Self;
+
+  i32 reason(i32 tile)
+  {
+    TrackFollower follower;
+    TrackFollower::ErrorCode err = follower.follow(tile);
+    i32 r = err == TrackFollower::ErrorCode::None ? 0 : err == TrackFollower::ErrorCode::Owner ? 1 : 2;
+    if (TrackFollower::masking())
+      r += 10;
+    return r + TrackFollower::Limits::max * 100;
+  }
+
+  i32 local(i32 tile)
+  {
+    typedef Types::TrackFollower F;
+    return F().follow(tile) == F::ErrorCode::RailRoadType ? 1000 + F::Limits::max : 0;
+  }
+
+  i32 self() { return i32(Self::kind) + i32(Self::Kind::Second); }
+};
+
+template<typename T>
+struct Base
+{
+  typedef T Param;
+};
+
+template<typename T>
+struct Derived : Base<T>
+{
+  i32 kind() { return i32(Base<T>::Param::Kind::Second) * 7; }
+};
+
+struct RailTypes
+{
+  typedef Follower<Mode::Rail> TrackFollower;
+  enum class Kind : u8
+  {
+    First,
+    Second,
+  };
+  static const Kind kind = Kind::First;
+};
+
+struct RoadTypes
+{
+  typedef Follower<Mode::Road> TrackFollower;
+  enum class Kind : u8
+  {
+    First,
+    Second,
+    Third,
+  };
+  static const Kind kind = Kind::Third;
+};
+
+struct Leaf : Base<RoadTypes>
+{
+  i32 kind() { return i32(Param::Kind::Third) + i32(Param::TrackFollower::ErrorCode::Owner) * 10; }
+};
+
+template<typename T>
+struct Store
+{
+  typedef T AllocatorType;
+};
+
+struct Arena
+{
+  enum class Range : u8
+  {
+    Checked,
+    Unchecked,
+  };
+};
+
+template<typename T>
+struct Compact : Store<T>
+{
+  using Super = Store<T>;
+  using Super::AllocatorType;
+
+  i32 range() { return i32(AllocatorType::Range::Unchecked); }
+};
+
+int main()
+{
+  Cost<RailTypes> rail;
+  Cost<RoadTypes> road;
+  std::println(rail.reason(3), " ", rail.reason(-1), " ", rail.reason(20), " ", road.reason(3), " ", road.reason(11), " ", road.reason(12));
+  std::println(rail.local(11), " ", road.local(11), " ", road.local(12));
+  std::println(rail.self(), " ", road.self());
+  Derived<RoadTypes> derived;
+  Leaf leaf;
+  Compact<Arena> compact;
+  std::println(derived.kind(), " ", leaf.kind(), " ", compact.range());
+  return 0;
+}
