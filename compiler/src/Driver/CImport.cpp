@@ -936,6 +936,24 @@ std::string macroConstants(const std::string& defines, const std::map<std::strin
     {
       char c = body[i];
       bool prevIdent = i > 0 && (isalnum((unsigned char)body[i - 1]) || body[i - 1] == '_');
+      if (c == '\'' && quotes % 2 == 0)
+      {
+        // A character literal is a number, C's int, and its letters are no names: winsock2.h's `#define FIONREAD
+        // _IOR('f',127,u_long)`, expanded `(0x40000000|(((long)sizeof(u_long)&0x7f)<<16)|(('f')<<8)|(127))`. Until
+        // 2026-12-02 its f was read as a name no header declares, so FIONREAD and FIONBIO were no constants: "'FIONREAD' is
+        // not declared" (Unreal's Sockets, SocketsBSD.cpp's ioctlsocket).
+        size_t close = i + 1;
+        while (close < body.size() && body[close] != '\'')
+          close += body[close] == '\\' ? 2 : 1;
+        if (close >= body.size())
+        {
+          ok = false;
+          break;
+        }
+        hasNumber = true;
+        i = close;
+        continue;
+      }
       if (c == '"')
         ++quotes;
       else if (isdigit((unsigned char)c))
@@ -1081,7 +1099,16 @@ std::string macroConstants(const std::string& defines, const std::map<std::strin
           i = j;
           continue;
         }
-        if (c == '.' || c == '"' || c == '\'')
+        if (c == '\'')
+        {
+          // (a character literal: C's int, which kpp's C reads as a char alone, so that `#define LETTER 'A'` would be a
+          // char, A where C prints 65)
+          for (++i; i < body.size() && body[i] != '\''; ++i)
+            i += body[i] == '\\';
+          ++i;
+          continue;
+        }
+        if (c == '.' || c == '"')
           integer = false;
         ++i;
       }
@@ -1763,7 +1790,7 @@ void importCHeaders(std::vector<SourceFile>& files, std::vector<LexResult>& lexe
   }
   uint64_t hash = 1469598103934665603ull;
   // the version of what the cache holds (macroConstants' rules, vaListForSysV: 12 for AAPCS64's va_list), then what it is made from
-  for (unsigned char c : "kpp import 18\n" + wrapper + includeArgs + "\n" + toolchain)
+  for (unsigned char c : "kpp import 19\n" + wrapper + includeArgs + "\n" + toolchain)
     hash = (hash ^ c) * 1099511628211ull;
   std::filesystem::path cacheDir = std::filesystem::temp_directory_path(ec) / "kpp-imports";
   std::filesystem::create_directories(cacheDir, ec);

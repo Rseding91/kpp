@@ -1499,6 +1499,12 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
             .insert(std::string(symbols.name(declared->last().symbol)));
         if (n->kind == NodeKind::UsingAliasDecl && static_cast<UsingAliasDecl*>(n)->name != UINT32_MAX)
           programNames.typeNames.insert(std::string(symbols.name(static_cast<UsingAliasDecl*>(n)->name)));
+        // (a class template's or an alias template's: `TMap < FString, TSharedPtr<FArchive>>` is its template-id)
+        if (n->kind == NodeKind::ClassDecl && !static_cast<Decl*>(n)->templateParams.empty() && declared && !declared->empty() &&
+            declared->last().symbol != UINT32_MAX)
+          programNames.templateNames.insert(std::string(symbols.name(declared->last().symbol)));
+        if (n->kind == NodeKind::UsingAliasDecl && !static_cast<Decl*>(n)->templateParams.empty() && static_cast<UsingAliasDecl*>(n)->name != UINT32_MAX)
+          programNames.templateNames.insert(std::string(symbols.name(static_cast<UsingAliasDecl*>(n)->name)));
         if (n->kind == NodeKind::EnumeratorDecl && static_cast<EnumeratorDecl*>(n)->name != UINT32_MAX)
           programNames.valueNames.insert(std::string(symbols.name(static_cast<EnumeratorDecl*>(n)->name)));
         if (n->kind == NodeKind::NameExpr)
