@@ -1,0 +1,32 @@
+// cppinput: a {fmt} call whose fields read their arguments out of order, or one of them twice, is the pieces in the
+// fields' order, in code as in a macro's expansion: OpenTTD's `fmt::format("{1}{0}{1}", method_name, suspendable ? "@" :
+// "")` (squirrel.cpp) and the dummy script's text, which reads `{0}` nine times (script_info_dummy.cpp). An argument read
+// twice is one whose text may be (a name, a member, a literal, a cast, a condition choosing between them), and every
+// argument is evaluated once, as C++ evaluates it, in an order it leaves unspecified. Until 2026-12-02 such a call in
+// code stayed as it is (counted), an error in kpp.
+
+void format_append(std::String &out, std::Text text) { out << text; }
+
+i32 calls = 0;
+
+i32 Next() { return ++calls; }
+
+i32 main()
+{
+	std::String method_name = "Sleep";
+	bool suspendable = true;
+	std::StringView type = "AI";
+	i32 failures = 0;
+	if (std::toString(suspendable ? "@" : "", method_name, suspendable ? "@" : "") != "@Sleep@") ++failures;
+	std::String script = std::toString(
+			"class Dummy", type, " extends ", type, "Info {\nfunction GetName() { return \"Dummy", type, "\"; }\n} /* ", "ai", "/ */\n");
+	if (script != "class DummyAI extends AIInfo {\nfunction GetName() { return \"DummyAI\"; }\n} /* ai/ */\n") ++failures;
+	std::String controller;
+	format_append(controller, type, "Controller ", method_name.size(), " ", type);
+	if (controller != "AIController 5 AI") ++failures;
+	if (std::toString(method_name, ":", Next()) != "Sleep:1" || calls != 1) ++failures;
+	std::String twice;
+	{ format_append(twice, type, "b"); format_append(twice, type, "b"); }
+	if (twice != "AIbAIb") ++failures;
+	return failures;
+}

@@ -1,0 +1,35 @@
+// spec: `const` before `virtual` belongs to the function's return type, as after it ([dcl.spec] 1: the specifiers in any order): `const virtual bool isLoop() const` is a virtual function returning const bool, and its overrides override it (`true false 7 2`)
+// unreal: CADKernel's IsoNode.h, `const virtual bool IsALoopNode() const = 0;`: "expected declaration (at 'const')", and each override "says override and overrides no virtual function"
+class Node
+{
+public:
+  const virtual bool isLoop() const = 0;
+};
+
+class Loop : public Node
+{
+public:
+  const virtual bool isLoop() const override { return true; }
+};
+
+class Inner : public Node
+{
+public:
+  virtual const bool isLoop() const override { return false; }
+};
+
+struct Limits
+{
+  const static i32 most = 7;
+  const inline static i32 least = 2;
+};
+
+i32 main()
+{
+  Loop loop;
+  Inner inner;
+  Node& a = loop;
+  Node& b = inner;
+  std::println(a.isLoop(), " ", b.isLoop(), " ", Limits::most, " ", Limits::least);
+  return 0;
+}

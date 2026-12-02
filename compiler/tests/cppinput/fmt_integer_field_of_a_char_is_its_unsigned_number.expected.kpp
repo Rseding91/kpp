@@ -1,0 +1,31 @@
+// cppinput: a {fmt} field of a char with an integer presentation type (`{:02X}`, `{:x}`, `{:o}`, `{:d}`) is the char's
+// number as an unsigned char, as {fmt} writes it (format.h: "char is formatted as unsigned char for consistency across
+// platforms"): `{:02X}` of '\xC3' is C3, `{:d}` of it 195. OpenTTD escapes a search text's characters with
+// `format_append(url, "%{:02X}", search)` (network_content_gui.cpp) and reports a byte with GrfMsg's `'{:02X}'`
+// (newgrf_act14.cpp). Until 2026-12-02 such a call was left as it is (counted), an error in kpp.
+
+std::String last;
+
+void Record(std::String &&message) { last = message; }
+void format_append(std::String &out, std::Text text) { out << text; }
+
+i32 main()
+{
+	char space = ' ';
+	char high = '\xC3';
+	i32 failures = 0;
+	if (std::toString(std::hexUpper(u8(space), 2), "|", std::hex(u8(high)), "|", std::octal(u8(space)), "|", u8(high)) != "20|c3|40|195") ++failures;
+	std::String text = "a&b";
+	std::String url = "q=";
+	for (char search : text) {
+		if (static_cast<u8>(search) < 0x30) {
+			format_append(url, "%", std::hexUpper(u8(search), 2));
+		} else {
+			url.push_back(search);
+		}
+	}
+	if (url != "q=a%26b") ++failures;
+	Record(std::toString("unexpected value '", std::hexUpper(u8(high), 2), "'"));
+	if (last != "unexpected value 'C3'") ++failures;
+	return failures;
+}

@@ -1,0 +1,23 @@
+// spec: an attribute before the declaration of a for's init-statement, a range-for's variable, and an if's init-statement or condition ([stmt.pre], [stmt.for], [stmt.ranged]): `[[maybe_unused]]` keeps every name the declaration declares, as before a declaration statement (`3 12 7 5`)
+// unreal: CADKernel's ConeSurface.cpp, `for (int32 Vndex = 0, Index = 0; Vndex < VCount; ++Vndex)`, whose unused Index the unused-names pass keeps with `[[maybe_unused]]` before the declaration: "expected a capture (at '[')"
+// kpp: --unused-checks
+i32 next(i32 x) { return x + 1; }
+
+i32 main()
+{
+  i32 total = 0;
+  for ([[maybe_unused]] i32 i = 0, unused = 5; i < 3; ++i)
+    total += i;
+  std::Vector<i32> values = {4, 8};
+  i32 sum = 0;
+  for ([[maybe_unused]] i32 value : values)
+    sum += 6;
+  i32 picked = 0;
+  if ([[maybe_unused]] i32 seven = next(6); total == 3)
+    picked = 7;
+  i32 found = 0;
+  if ([[maybe_unused]] i32 five = next(4))
+    found = five;
+  std::println(total, " ", sum, " ", picked, " ", found);
+  return 0;
+}

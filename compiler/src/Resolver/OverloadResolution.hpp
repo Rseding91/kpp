@@ -154,6 +154,15 @@
   bool builtinOperatorTakes(P op, const Ty* l, const Ty* r);
   // GlobalScope::builtinOperands says what it does.
   bool builtinOperands(P op, const Ty* l, const Ty* r, const Ty** lc, const Ty** rc, bool* ambiguousOut);
+  // A comparison (op) of a class with a pointer, an array or, for == and !=, nullptr (l and r in either order): the
+  // built-in candidates that take the pointer are those of pointer types, `bool operator==(T*, T*)` and the relational
+  // ones ([over.built] 16, 19), as it converts to no promoted arithmetic type, enumeration or pointer to member, so the
+  // class takes part through its conversion operators to pointers alone, whatever else it converts to (uLang's TSPtrG:
+  // `operator ObjectType*() const` beside `operator bool()`). out: the T* worth ranking, each pointer such an operator
+  // gives, the other operand's own and their composite pointer types; empty where the class converts to no pointer,
+  // or where an operator template or one to a pointer to member or nullptr_t makes candidates not taken here. False
+  // when the operands are not a class and a pointer.
+  bool pointerComparisonCandidates(P op, const Ty* l, const Ty* r, std::vector<const Ty*>& out);
   // A free operator function f (subst: its class's arguments, for a friend of an instance) against
   // the built-in operator on the class operands' conversions to scalars, as C++ ranks the two
   // ([over.match.oper]; the class has no member operator): operand by operand, the one that takes

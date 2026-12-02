@@ -1057,12 +1057,14 @@ FunctionDecl* GlobalScope::findFree(uint32_t symbol, const std::vector<const Ty*
                              each && substs.size() == candidates.size() ? &substs : nullptr);
   };
   std::vector<Scope*> places;
+  std::vector<const NamespaceDecl*> unnamed;
   for (const Ty* a : argTypes)
     if (const Ty* t = a ? impl->types.stripRef(a) : nullptr; t && (t->kind == TyKind::Class || t->kind == TyKind::Enum) && t->decl)
     {
       places.push_back(impl->operandScopeOf(t->decl));
-      impl->associatedNamespaces(t, places); // (its bases' and its arguments' too, [basic.lookup.argdep] 2)
+      impl->associatedNamespaces(t, places, 0, nullptr, &unnamed); // (its bases' and its arguments' too, [basic.lookup.argdep] 2)
     }
+  size_t argumentDependent = places.size(); // (the places before it argument-dependent lookup's: keepArgumentDependent)
   places.push_back(impl->lexicalScopeOf(context));
   // The private operators of the file context is written in (design.md 15), as the walk has them (the walk's
   // privateScopeFor: an out-of-line member's file, not its class's).
@@ -1085,8 +1087,8 @@ FunctionDecl* GlobalScope::findFree(uint32_t symbol, const std::vector<const Ty*
       all.push_back(Entry{look.decl, nullptr});
     allInstances.entry.resize(all.size(), -1);
   };
-  for (Scope* place : places)
-    for (Scope* s = place; s; s = s->parent)
+  for (size_t i = 0; i < places.size(); ++i)
+    for (Scope* s = places[i]; s; s = s->parent)
     {
       if (s->kind == ScopeKind::Class)
         continue; // members are not free operators, and do not hide them
@@ -1094,6 +1096,8 @@ FunctionDecl* GlobalScope::findFree(uint32_t symbol, const std::vector<const Ty*
       if (!impl->lookupInScope(s, symbol, look, 0))
         continue;
       look = impl->withNamespaceUsings(look, 0); // (a namespace's `using ::operator==;`: the functions it names)
+      if (i < argumentDependent && !impl->keepArgumentDependent(look, unnamed))
+        continue; // (an unnamed namespace's functions alone, which argument-dependent lookup does not see)
       if (look.decl && look.decl->kind == NodeKind::FunctionDecl)
         add(look);
       break;

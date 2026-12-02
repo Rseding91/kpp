@@ -3,8 +3,9 @@
 // const { out << this->base(); }` after base() in each class it formats, those whose own members meet the concept its
 // parameter is constrained by (Counter, with no BaseType, gets none), a class template's for all its instances when each
 // instance the program names has a number there (Slot, named as Slot<Legacy>, gets none: {fmt} wrote an enumeration's
-// number, kpp's text writes its name), or the one class a specialization names (Label's name()). The formatters go, the
-// enumerations' one too: an enumeration's field is its number (fmtKindOf).
+// number, kpp's text writes its name), or the one class a specialization names (Label's name()). The formatters go; the
+// enumerations' one becomes fmtText, which a field of a value of unknown type calls (an enumeration's number), where a
+// field of an enumeration is its number (fmtKindOf).
 #include <concepts>
 #include <cstdint>
 #include <string>

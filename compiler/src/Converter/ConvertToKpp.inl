@@ -1738,6 +1738,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   // it gave a class its appendTo, the enumerations' one always (fmtKindOf writes an enumeration's field as its number).
   std::map<const Decl*, std::string> fmtTextMembers;
   std::set<const Decl*> fmtFormatters;
+  const Decl* fmtEnumerationsFormatter = nullptr; // (becomes fmtText, which a field of a value of unknown type calls)
   {
     std::vector<const ClassDecl*> classes;
     std::vector<FileConverter::FmtFormatter> formatters;
@@ -1853,6 +1854,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
       if (f.enumerations)
       {
         fmtFormatters.insert(f.specialization);
+        fmtEnumerationsFormatter = f.specialization;
         continue;
       }
       std::vector<const ClassDecl*> covered;
@@ -2025,6 +2027,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     fc.classesByName = &classesByName;
     fc.fmtTextMembers = &fmtTextMembers;
     fc.fmtFormatters = &fmtFormatters;
+    fc.fmtEnumerationsFormatter = fmtEnumerationsFormatter;
     fc.leftOutTests = &leftOutTests;
     fc.leftOutTestsFound = &leftOutTestsFound;
     if (auto dropped = implicitDropped.find(key); dropped != implicitDropped.end())

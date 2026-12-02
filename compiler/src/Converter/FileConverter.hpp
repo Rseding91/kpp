@@ -1234,6 +1234,8 @@
       auto byOffset = [](const Edit& a, const Edit& b)
       { return a.offset != b.offset ? a.offset < b.offset : a.before != b.before ? a.before : a.length > b.length; };
       std::stable_sort(edits.begin(), edits.end(), byOffset);
+      // {fmt}'s calls whose fields read their arguments out of order, now that the rewrites inside them are known
+      applyFmtReordered(byOffset);
       // Local macros, now that their arguments' rewrites are known: each use becomes one replacement,
       // which cancels the edits inside it; the innermost first, as a use inside another's argument
       // is part of that argument. (The uses are in source order: one inside another comes after it.)

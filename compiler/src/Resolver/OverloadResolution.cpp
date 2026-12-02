@@ -1619,8 +1619,13 @@ auto GlobalScope::Impl::builtinOperands(P op, const Ty* l, const Ty* r, const Ty
   }
   const Ty* operands[2] = {l, r};
   size_t count = r ? 2 : 1;
-  bool anyClass = false;
-  for (size_t i = 0; i < count; ++i)
+  // A comparison of a class with a pointer: the candidates of the pointer types pointerComparisonCandidates gives,
+  // `bool operator==(T*, T*)` each (until 2026-12-02 none, "no operator== between const TSPtrG<CExpressionBase, true,
+  // CHeapRawAllocator> and const CExpressionBase*"); otherwise those of the promoted arithmetic types.
+  std::vector<const Ty*> pointers;
+  bool pointerComparison = r && pointerComparisonCandidates(op, l, r, pointers);
+  bool anyClass = pointerComparison;
+  for (size_t i = 0; i < count && !pointerComparison; ++i)
   {
     const Ty* t = operands[i] ? types.unqualified(types.stripRef(operands[i])) : nullptr;
     if (!t || !t->isKnown() || types.isDependent(t))
@@ -1726,16 +1731,21 @@ auto GlobalScope::Impl::builtinOperands(P op, const Ty* l, const Ty* r, const Ty
     Sequence sequences[2];
   };
   std::vector<Candidate> viable;
-  for (const Ty* p0 : promoted)
-    for (size_t j = 0; j < (r ? promoted.size() : 1); ++j)
-    {
-      Candidate c{{p0, r ? promoted[j] : nullptr}, {}};
-      bool ok = true;
-      for (size_t i = 0; i < count && ok; ++i)
-        ok = sequence(operands[i], c.params[i], c.sequences[i]);
-      if (ok)
-        viable.push_back(c);
-    }
+  auto consider = [&](const Ty* p0, const Ty* p1) {
+    Candidate c{{p0, p1}, {}};
+    bool ok = true;
+    for (size_t i = 0; i < count && ok; ++i)
+      ok = sequence(operands[i], c.params[i], c.sequences[i]);
+    if (ok)
+      viable.push_back(c);
+  };
+  if (pointerComparison)
+    for (const Ty* p : pointers)
+      consider(p, p);
+  else
+    for (const Ty* p0 : promoted)
+      for (size_t j = 0; j < (r ? promoted.size() : 1); ++j)
+        consider(p0, r ? promoted[j] : nullptr);
   const Candidate* best = nullptr;
   for (const Candidate& c : viable)
   {
@@ -1777,6 +1787,78 @@ auto GlobalScope::Impl::builtinOperands(P op, const Ty* l, const Ty* r, const Ty
     *lc = best->params[0];
   if (rc)
     *rc = best->params[1];
+  return true;
+}
+
+auto GlobalScope::Impl::pointerComparisonCandidates(P op, const Ty* l, const Ty* r, std::vector<const Ty*>& out) -> bool
+{
+  switch (op)
+  {
+    case P::EqEq: case P::NotEq: case P::Less: case P::Greater: case P::LessEq: case P::GreaterEq: case P::Spaceship:
+      break;
+    default:
+      return false;
+  }
+  const Ty* a = l && r ? types.unqualified(types.stripRef(l)) : nullptr;
+  const Ty* b = a ? types.unqualified(types.stripRef(r)) : nullptr;
+  if (!a || !b || !a->isKnown() || !b->isKnown() || types.isDependent(a) || types.isDependent(b))
+    return false;
+  if (b->kind == TyKind::Class)
+    std::swap(a, b);
+  if (a->kind != TyKind::Class || b->kind == TyKind::Class)
+    return false;
+  bool null = b->kind == TyKind::Nullptr;
+  if (b->kind != TyKind::Pointer && b->kind != TyKind::Array && !(null && (op == P::EqEq || op == P::NotEq)))
+    return false;
+  // The pointers the class's implicit conversion operators give, its own and inherited ones; a pointer converts to no
+  // other result (an arithmetic type, an enumeration, a class), so those make no candidate here.
+  bool notTaken = false;
+  std::function<void(const Ty*, int)> scan = [&](const Ty* k, int level) {
+    ClassDecl* kd = k && k->kind == TyKind::Class ? classDefinition(k) : nullptr;
+    if (!kd || level > 8)
+      return;
+    Subst ks = substFor(k);
+    for (Decl* m : membersRead(kd))
+    {
+      if (m->kind != NodeKind::FunctionDecl || !(m->flags & DF_Conversion) || isExplicit(static_cast<FunctionDecl*>(m), ks.empty() ? nullptr : &ks))
+        continue;
+      if (!m->templateParams.empty())
+      {
+        notTaken = true;
+        continue;
+      }
+      const Ty* ft = declaredTypeOf(m, ks.empty() ? nullptr : &ks, 0);
+      const Ty* res = ft && ft->kind == TyKind::Function && ft->inner ? types.unqualified(types.stripRef(ft->inner)) : nullptr;
+      if (!res || !res->isKnown() || types.isDependent(res))
+        notTaken = true;
+      else if (res->kind == TyKind::MemberPointer || res->kind == TyKind::Nullptr)
+        notTaken = notTaken || null; // (nullptr converts to a pointer to member too, and is a nullptr_t)
+      else if (res->kind == TyKind::Pointer && std::find(out.begin(), out.end(), res) == out.end())
+        out.push_back(res);
+    }
+    std::vector<const Ty*> bases;
+    if (directBases(k, kd, bases))
+      for (const Ty* base : bases)
+        scan(base, level + 1);
+  };
+  scan(a, 0);
+  if (notTaken || out.empty())
+  {
+    out.clear();
+    return true;
+  }
+  // Beside them the other operand's pointer and each one's composite pointer type with it (`const Node*` for a
+  // TSPtrG<Node>'s `operator Node*() const` and a `const Node*`, a `Base*` for one giving a Derived*): the candidates
+  // one of which C++'s overload resolution chooses, by the conversion sequences builtinOperands ranks.
+  if (!null)
+  {
+    const Ty* other = types.decay(b);
+    for (size_t i = 0, n = out.size(); i < n; ++i)
+      if (const Ty* composite = compositePointer(out[i], other); composite && std::find(out.begin(), out.end(), composite) == out.end())
+        out.push_back(composite);
+    if (std::find(out.begin(), out.end(), other) == out.end())
+      out.push_back(other);
+  }
   return true;
 }
 

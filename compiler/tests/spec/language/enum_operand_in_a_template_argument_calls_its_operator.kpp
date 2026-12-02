@@ -1,0 +1,50 @@
+// spec: an operator on an enumeration in a template argument of a declaration calls the enumeration's operator function, as in a body ([over.match.oper]): `Value<-S>` of `template<Sign S> Value<-S> negate(const Value<S>&)` is Value<operator-(S)>, `Width<A | B>` takes `operator|(Bits, Bits)`'s value, and a kpp enum's own member operator- in `Facing<-D>` too (`-5 Negative 11 South`). clang's and g++'s output for the C++ of the first three (an enum's own operator is kpp's)
+// unreal: VerseCompiler's IntOrInfinity.h, `template<EInfinitySign OperandSign> TIntOrInfinity<-OperandSign> operator-(const TIntOrInfinity<OperandSign>&)` beside `constexpr EInfinitySign operator-(EInfinitySign)`: the result was TIntOrInfinity<-1> (the built-in minus of Positive), "a TIntOrInfinity<-1> does not convert to uLang::FIntOrNegativeInfinity", and where nothing asked for the type the value was silently that
+enum class Sign
+{
+  Negative,
+  Positive
+};
+constexpr Sign operator-(Sign s) { return s == Sign::Negative ? Sign::Positive : Sign::Negative; }
+enum Bits : i32
+{
+  BitA = 1,
+  BitB = 2
+};
+constexpr Bits operator|(Bits a, Bits b) { return Bits(i32(a) | i32(b) | 8); }
+enum class Dir : u8
+{
+  { North, East, South, West }
+
+  Dir operator-() const { return Dir((u8(this) + 2) % 4); }
+};
+template<Sign S>
+struct Value
+{
+  static constexpr Sign sign = S;
+
+  i32 v = 0;
+};
+template<Sign S>
+Value<-S> negate(const Value<S>& x) { return Value<-S>{-x.v}; }
+template<i32 N>
+struct Width
+{
+  static constexpr i32 bits = N;
+};
+template<Bits A, Bits B>
+Width<A | B> combine() { return Width<A | B>{}; }
+template<Dir D>
+struct Facing
+{
+  static constexpr Dir dir = D;
+};
+template<Dir D>
+Facing<-D> opposite() { return Facing<-D>{}; }
+i32 main()
+{
+  Value<Sign::Positive> p{5};
+  auto n = negate(p);
+  std::println(n.v, " ", n.sign, " ", decltype(combine<BitA, BitB>())::bits, " ", decltype(opposite<Dir::North>())::dir);
+  return 0;
+}
