@@ -259,7 +259,9 @@
   // the chosen guide's parameter. Null when no guide takes them; of several, the one with the
   // better conversions (C++'s ranking), the first on a tie. An explicit guide is none for
   // copy-initialisation (`Overload o = {f, g};`).
-  const Ty* deduceFromGuides(ClassDecl* cls, const std::vector<const Ty*>& argTypes, bool copyInit, std::vector<int>& ranks);
+  // outer: a member class template's enclosing instance's arguments (a member guide of Parser<Gen>'s When), or null.
+  const Ty* deduceFromGuides(ClassDecl* cls, const std::vector<const Ty*>& argTypes, bool copyInit, std::vector<int>& ranks,
+                             const Subst* outer = nullptr);
   // Whether the constraints of class template cls (its parameters' and its requires clause) hold for
   // the arguments d gives; true where they cannot be told (dependent arguments).
   bool classConstraintsHold(ClassDecl* cls, const Subst& d);

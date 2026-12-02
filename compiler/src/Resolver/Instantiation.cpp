@@ -1462,10 +1462,14 @@ auto GlobalScope::Impl::isUndeducedClassTemplate(const Ty* t) -> bool
   if (!t || t->kind != TyKind::Class || !t->decl)
     return false;
   Span<Decl*> params = t->decl->templateParams;
-  if (params.empty() || t->args.size() != params.size())
+  // (A class template declared in a class template has the enclosing instance's arguments first, its own after them,
+  // ClassDecl::instanceParams: `When` named in a member of Parser<Gen> is When<Gen, C>, which until 2026-12-02 was no
+  // template to deduce, and `auto w = When(prec, outer, f);` had no type.)
+  size_t enclosing = enclosingParamCount(t->decl);
+  if (params.empty() || t->args.size() != enclosing + params.size())
     return false;
   for (size_t i = 0; i < params.size(); ++i)
-    if (t->args[i] != types.param(params[i]))
+    if (t->args[enclosing + i] != types.param(params[i]))
       return false;
   return true;
 }
@@ -1507,7 +1511,8 @@ auto GlobalScope::Impl::takesArgumentCount(const FunctionDecl* f, size_t count) 
   return count >= required && (pack || count <= f->params.size());
 }
 
-auto GlobalScope::Impl::deduceFromGuides(ClassDecl* cls, const std::vector<const Ty*>& argTypes, bool copyInit, std::vector<int>& ranks) -> const Ty*
+auto GlobalScope::Impl::deduceFromGuides(ClassDecl* cls, const std::vector<const Ty*>& argTypes, bool copyInit, std::vector<int>& ranks,
+                                         const Subst* outer) -> const Ty*
 {
   auto it = guidesOf.find(cls);
   if (it == guidesOf.end())
@@ -1519,10 +1524,10 @@ auto GlobalScope::Impl::deduceFromGuides(ClassDecl* cls, const std::vector<const
   {
     if ((copyInit && (g->flags & DF_Explicit)) || !takesArgumentCount(g, argTypes.size()))
       continue;
-    const Ty* ft = declaredTypeOf(g, nullptr, 0);
+    const Ty* ft = declaredTypeOf(g, outer, 0);
     if (!ft || ft->kind != TyKind::Function)
       continue;
-    Subst d;
+    Subst d = outer ? *outer : Subst{}; // (a member guide's: the enclosing instance's arguments, bound before deduction)
     deduceCall(g, ft, argTypes, d);
     // What deduction leaves takes its default (`template<typename T, typename U = f64> G(T) -> G<T, U>;`): until
     // 2026-11-29 such a guide was no candidate, and `G g(1)` took the constructor's G<i32, i32>.
@@ -1631,6 +1636,20 @@ auto GlobalScope::Impl::deduceClassArgs(const Ty* primary, const std::vector<con
                      : nullptr;
   if (!cls)
     return nullptr;
+  // A class template declared in a class template (`auto w = When(prec, outer, f);` in a member of Parser<Gen>, uLang's
+  // SWhenExpr in CParser<SGenerateVst>): primary's first arguments are the enclosing instance's (ClassDecl::
+  // instanceParams), bound before the constructors and guides deduce the class's own, and kept before them in the class.
+  Subst outer;
+  std::vector<const Ty*> outerArgs;
+  if (size_t enclosing = enclosingParamCount(cls); enclosing && primary->args.size() >= enclosing)
+  {
+    Span<Decl*> params = effectiveParams(cls);
+    for (size_t i = 0; i < enclosing && i < params.size(); ++i)
+    {
+      outer.pairs.push_back({params[i], primary->args[i]});
+      outerArgs.push_back(primary->args[i]);
+    }
+  }
   // `Pairish p = Pairish<int, double>(1, 2.5);`, `Duration budget = Milliseconds(5);`: a value of
   // an instantiation of the same template gives its arguments (C++'s copy deduction candidate).
   if (argTypes.size() == 1 && argTypes[0])
@@ -1673,7 +1692,7 @@ auto GlobalScope::Impl::deduceClassArgs(const Ty* primary, const std::vector<con
     }
   }
   std::vector<int> guideRanks;
-  const Ty* fromGuide = deduceFromGuides(cls, argTypes, copyInit, guideRanks);
+  const Ty* fromGuide = deduceFromGuides(cls, argTypes, copyInit, guideRanks, outer.empty() ? nullptr : &outer);
   // The class's arguments from what d deduced: what it does not say takes its default, a pack is empty.
   auto argumentsFrom = [&](Subst& d, std::vector<const Ty*>& args)
   {
@@ -1726,10 +1745,10 @@ auto GlobalScope::Impl::deduceClassArgs(const Ty* primary, const std::vector<con
     }
     if (argTypes.size() < required || (!pack && argTypes.size() > ctor->params.size()))
       continue;
-    const Ty* ft = declaredTypeOf(ctor, nullptr, 0);
+    const Ty* ft = declaredTypeOf(ctor, outer.empty() ? nullptr : &outer, 0);
     if (!ft || ft->kind != TyKind::Function)
       continue;
-    Subst d;
+    Subst d = outer;
     deduceCall(ctor, ft, argTypes, d);
     // A constructor template whose own parameters the arguments leave undeduced (and without
     // a default) failed deduction: no candidate. `template<class PrototypeType> Set(StringView,
@@ -1742,7 +1761,7 @@ auto GlobalScope::Impl::deduceClassArgs(const Ty* primary, const std::vector<con
     }
     if (undeduced)
       continue;
-    std::vector<const Ty*> args;
+    std::vector<const Ty*> args = outerArgs;
     if (!argumentsFrom(d, args))
       continue;
     // The constructor's own parameters deduction leaves take their defaults, which its constraint may name (until
@@ -1775,8 +1794,8 @@ auto GlobalScope::Impl::deduceClassArgs(const Ty* primary, const std::vector<con
   // A class of no constructor has the guide of `C()` ([over.match.class.deduct] 1.2).
   if (!fromGuide && !hasConstructor && argTypes.empty())
   {
-    Subst d;
-    std::vector<const Ty*> args;
+    Subst d = outer;
+    std::vector<const Ty*> args = outerArgs;
     if (argumentsFrom(d, args))
       return resolveSpecialization(types.classType(cls, Span<const Ty*>{args.data(), uint32_t(args.size())}), 0);
   }

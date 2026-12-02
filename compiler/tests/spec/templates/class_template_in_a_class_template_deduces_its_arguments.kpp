@@ -1,0 +1,74 @@
+// spec: a class template declared in a class template deduces its own arguments where a member of an instance names it without them (CTAD: `auto w = When(prec, gen, f);` in a member of Parser<Wide> is Parser<Wide>::When<F>), from its constructor and from a deduction guide declared beside it in the class, the enclosing instance's arguments kept: a constructor parameter of the enclosing template's type takes that instance's (`6 108 8`, `11 101 1`, `42.5 2.5`, as clang and g++ print)
+// unreal: uLang's VerseGrammar, `auto Target = SWhenExpr(FinishPrec, OuterExpr, AllowPostfixes, Cursor, ExprLeading, Func, QualIdentTarget0);` of CParser<SGenerateVst>'s member class template SWhenExpr and its guide: until 2026-12-02 Parser<Wide>::When<C> was no template to deduce, "a local of unknown type (Target)"
+struct Wide
+{
+  i64 value = 0;
+};
+
+struct Narrow
+{
+  u8 value = 0;
+};
+
+template <typename G>
+class Parser
+{
+public:
+  template <class C>
+  struct When
+  {
+    When(i32 prec, G* gen, const C& callable, bool marked = false) : func(callable), prec(prec), marked(marked) { (void)gen; }
+
+    i32 run() const { return this.func(this.prec) + (this.marked ? 100 : 0); }
+    usize genSize() const { return sizeof(G); }
+
+    C func;
+    i32 prec = 0;
+    bool marked = false;
+  };
+
+  template <class C>
+  When(i32, G*, const C&, bool b = false, i32 unused = 0) -> When<C>;
+
+  template <class C>
+  i32 whenExpr(i32 prec, const C& f, bool marked)
+  {
+    auto w = When(prec, &this.gen, f, marked);
+    return w.run();
+  }
+
+  usize sizes()
+  {
+    When w(3, &this.gen, [](i32 p) { return p * 2; });
+    return w.genSize();
+  }
+
+  template <class T>
+  struct Box
+  {
+    Box(T value, const G& gen) : value(value), genValue(i64(gen.value)) {}
+
+    T value;
+    i64 genValue = 0;
+  };
+
+  f64 boxed(f64 x)
+  {
+    auto box = Box(x, this.gen);
+    return box.value + f64(box.genValue);
+  }
+
+  G gen;
+};
+
+i32 main()
+{
+  Parser<Wide> wide;
+  Parser<Narrow> narrow;
+  wide.gen.value = 40;
+  narrow.gen.value = 2;
+  std::println(wide.whenExpr(5, [](i32 p) { return p + 1; }, false), " ", wide.whenExpr(7, [](i32 p) { return p + 1; }, true), " ", wide.sizes());
+  std::println(narrow.whenExpr(10, [](i32 p) { return p + 1; }, false), " ", narrow.whenExpr(1, [](i32 p) { return p; }, true), " ", narrow.sizes());
+  std::println(wide.boxed(2.5), " ", narrow.boxed(0.5));
+  return 0;
+}
