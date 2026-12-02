@@ -46,8 +46,10 @@ std::string configSource(const ConfigValues& values, const std::map<std::string,
     s += std::string(&p == platformNames ? " " : ", ") + p.enumerator;
   // config::arch's (Arch::Arm64 for linux-arm64 and macos).
   s += " };\nenum class Arch {";
-  for (const char* a : archEnumerators)
-    s += std::string(a == archEnumerators[0] ? " " : ", ") + a;
+  // (by index: a string literal's address is not its identity, and ASan's build keeps the array's "X86_64" apart
+  // from the one archEnumerators[0] names, so that every enumerator had a comma before it)
+  for (size_t i = 0; i < std::size(archEnumerators); ++i)
+    s += std::string(i == 0 ? " " : ", ") + archEnumerators[i];
   s += " };\nnamespace config\n{\n  const char* platformName(Platform platform)\n  {\n";
   for (const PlatformName& p : platformNames)
     s += std::string("    if (platform == Platform::") + p.enumerator + ")\n      return \"" + p.name + "\";\n";

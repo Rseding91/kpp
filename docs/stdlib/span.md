@@ -45,4 +45,5 @@ value-initialized as a C array's; `Array a = {1, 2, 3}` deduces both). `size()`,
 b)`; `==`, `<=>` and what they give, by the elements in order. Tuple-like (tuple.md). `Array<T, 0>` has no
 storage: `begin() == end()`, `at` always throws, `[]`, `front()` and `back()` must not be called.
 `toArray(cArray)`, `toArray({a, b, c})` (std::to_array): an Array of the elements, copied, or moved from an
-rvalue array.
+rvalue array, each copy- or move-constructed in its place as std::to_array's is (an element type with no default
+constructor or no assignment, a const member, works too).

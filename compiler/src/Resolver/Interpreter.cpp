@@ -2669,12 +2669,12 @@ auto GlobalScope::Impl::constCall(CallExpr* c, const TypeContext& ctx, int depth
       return constEmpty(t, true, depth + 1); // `Point()`: value-initialized
     return std::nullopt;
   }
-  if (d->kind == NodeKind::ClassDecl || (d->kind == NodeKind::UsingAliasDecl && !callee->name.last().hasTemplateArgs) ||
-      (d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef)) ||
+  if (d->kind == NodeKind::ClassDecl || d->kind == NodeKind::UsingAliasDecl || (d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef)) ||
       (d->kind == NodeKind::TemplateParamDecl && static_cast<TemplateParamDecl*>(d)->isType))
   {
     // `BoundingBox(a, b)`, `V(x, y)` with V a type parameter (a CRTP base's derived class): the
-    // object the constructor the arguments choose makes.
+    // object the constructor the arguments choose makes. An alias template's with its arguments too,
+    // `std::MakeIndexSequence<3>()`, `Pairs<i32>(3, 4)` (until 2026-12-02 no constant).
     NamedType named{};
     named.kind = NodeKind::NamedType;
     named.token = callee->token;
