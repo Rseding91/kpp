@@ -1,0 +1,112 @@
+// spec: an overloaded function's name given for a function pointer parameter whose type depends on a template parameter is the function of the parameter's type once the call's arguments have decided it: `callT(Project(4), &toJson)` of `template<typename T> i32 callT(const T&, bool (*)(const T&, Doc*))` passes toJson(const Project&, Doc*), where two of toJson's overloads would deduce T, so the first argument alone does ([temp.deduct.call] 6, [over.over] 1); so too a member template's call, with its template argument written or not, a name of static member functions, and a set of which one function deduces T (clang's and g++'s output)
+// unreal: VerseCompiler's SourceProjectWriter, `WriteJSONFile(ProjectDesc, &ToJSON, ...)` of `template<typename T> bool WriteJSONFile(const T& Object, bool (*ToJSON)(const T& Value, JSONDocument* JSON), ...)`: the set's first function was passed, codegen's "a pointer (bool(bool, Value*)*) does not convert" (2 errors)
+struct Doc
+{
+  i32 n = 0;
+};
+
+struct Value
+{
+  i32 n = 0;
+};
+
+struct Project
+{
+  i32 id = 0;
+};
+
+struct Workspace
+{
+  i32 id = 0;
+};
+
+struct Pair
+{
+  i32 a = 0;
+};
+
+bool toJson(bool value, Value* json)
+{
+  json->n = value ? 1 : 0;
+  return true;
+}
+
+bool toJson(const Project& value, Doc* json)
+{
+  json->n = 100 + value.id;
+  return true;
+}
+
+bool toJson(const Workspace& value, Doc* json)
+{
+  json->n = 200 + value.id;
+  return true;
+}
+
+bool toText(bool value, Value* json)
+{
+  json->n = value ? 1 : 0;
+  return true;
+}
+
+bool toText(const Pair& value, Doc* json)
+{
+  json->n = 300 + value.a;
+  return true;
+}
+
+template<typename T>
+i32 callT(const T& object, bool (*convert)(const T& value, Doc* json))
+{
+  Doc doc;
+  convert(object, &doc);
+  return doc.n;
+}
+
+class Writer
+{
+public:
+  template<typename T>
+  i32 write(const T& object, bool (*convert)(const T& value, Doc* json)) const
+  {
+    Doc doc;
+    convert(object, &doc);
+    return doc.n + 1000;
+  }
+
+  i32 writeProject(const Project& p) const { return this.write(p, &toJson); }
+  i32 writeWorkspace(const Workspace& w) const { return this.write(w, toJson); }
+};
+
+struct Convert
+{
+  static i32 twice(i32 x) { return 2 * x; }
+  static i32 twice(const Project& p) { return 2 * p.id; }
+};
+
+template<typename T>
+i32 apply(const T& value, i32 (*f)(const T&)) { return f(value); }
+
+template<typename T>
+i32 applyValue(T value, i32 (*f)(T)) { return f(value); }
+
+struct Counter
+{
+  i32 n = 3;
+
+  i32 get() const { return this.n; }
+  i32 get(i32 by) const { return this.n * by; }
+};
+
+template<typename T>
+i32 run(const T& object, i32 (T::*read)(i32) const) { return (object.*read)(7); }
+
+i32 main()
+{
+  Writer w;
+  Counter c;
+  std::println(callT(Project(4), &toJson), " ", callT(Workspace(5), toJson), " ", callT(Pair(6), &toText), " ",
+               w.writeProject(Project(6)), " ", w.writeWorkspace(Workspace(7)), " ", w.write<Project>(Project(8), &toJson), " ",
+               apply(Project(9), &Convert::twice), " ", applyValue(10, &Convert::twice), " ", run(c, &Counter::get));
+  return 0;
+}

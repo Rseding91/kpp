@@ -6099,23 +6099,8 @@ auto GlobalScope::Impl::Walker::returnTypeOfCall(FunctionDecl* f, const Subst* c
     return unknown(Why::AutoReturn);
   }
   Subst subst = classSubst ? *classSubst : Subst{};
-  // The callee's type for deduction: the enclosing instantiation's arguments apply, but never
-  // to the callee's own parameters (a template calling itself, `sum(rest...)` inside
-  // `sum<int, int, int>`, deduces them afresh from the arguments).
   Subst outer;
-  const Subst* forType = classSubst ? classSubst : activeSubst;
-  if (!classSubst && activeSubst && !f->templateParams.empty())
-  {
-    for (const Subst::Pair& p : activeSubst->pairs)
-    {
-      bool own = false;
-      for (Decl* tp : f->templateParams)
-        own = own || tp == p.param;
-      if (!own)
-        outer.pairs.push_back(p);
-    }
-    forType = outer.pairs.empty() ? nullptr : &outer;
-  }
+  const Subst* forType = argumentsToDeduceFrom(f, classSubst, outer);
   const Ty* fnTy = impl.declaredTypeOf(f, forType, 0);
   if (!f->templateParams.empty())
   {
@@ -6346,6 +6331,26 @@ auto GlobalScope::Impl::Walker::setHasFunctionOf(const OverloadSetArgument& set,
           t == target || impl.losesNoexcept(t, target))
         return true;
   return false;
+}
+
+auto GlobalScope::Impl::Walker::argumentsToDeduceFrom(FunctionDecl* f, const Subst* classSubst, Subst& outer) -> const Subst*
+{
+  // The enclosing instantiation's arguments apply, but never to the callee's own parameters (a template calling itself,
+  // `sum(rest...)` inside `sum<int, int, int>`, deduces them afresh from the arguments).
+  const Subst* forType = classSubst ? classSubst : activeSubst;
+  if (!classSubst && activeSubst && !f->templateParams.empty())
+  {
+    for (const Subst::Pair& p : activeSubst->pairs)
+    {
+      bool own = false;
+      for (Decl* tp : f->templateParams)
+        own = own || tp == p.param;
+      if (!own)
+        outer.pairs.push_back(p);
+    }
+    forType = outer.pairs.empty() ? nullptr : &outer;
+  }
+  return forType;
 }
 
 auto GlobalScope::Impl::Walker::takesCallSets(FunctionDecl* f, Subst& s) -> bool
@@ -6700,6 +6705,32 @@ auto GlobalScope::Impl::Walker::bindOverloadSets(const std::vector<OverloadSetAr
   for (const OverloadSetArgument& s : sets)
     if (s.index < fnTy->args.size())
       bindOverloadSet(s, fnTy->args[s.index]);
+}
+
+auto GlobalScope::Impl::Walker::bindCallOverloadSets(const std::vector<OverloadSetArgument>& sets, FunctionDecl* f, const Subst* classSubst,
+                                                     const NamePart& namePart, const std::vector<const Ty*>& argTypes, const Ty* fnTy) -> void
+{
+  if (sets.empty())
+    return;
+  if (f->templateParams.empty())
+  {
+    bindOverloadSets(sets, fnTy);
+    return;
+  }
+  // A template's parameter takes the function of its type under the template's arguments: those written (`call<int,
+  // C>(&C::get, k)`) and those the call deduces, from the other arguments where the set leaves the parameter to them
+  // ([temp.deduct.call] 6: `write(project, &toJson)` for `write(const T&, bool (*)(const T&, Doc*))` beside several
+  // toJson that would deduce T) or from the set's one function that deduces it ([over.over] 1). Until 2026-12-02 only the
+  // written ones did: the generic parameter took nothing, and the name's first function was passed, codegen's "does not
+  // convert" (VerseCompiler's WriteJSONFile). Spec templates/overloaded_function_name_for_a_parameter_the_other_arguments_deduce.
+  Subst written = classSubst ? *classSubst : Subst{};
+  bindExplicitArgs(f, namePart, Span<Expr*>{}, written, false);
+  Subst deduced = written;
+  Subst outer;
+  takesCallSets(f, deduced);
+  impl.deduceCall(f, impl.declaredTypeOf(f, argumentsToDeduceFrom(f, classSubst, outer), 0), argTypes, deduced);
+  impl.fillDefaultTemplateArgs(f, deduced);
+  bindOverloadSets(sets, impl.declaredTypeOf(f, deduced.failed ? &written : &deduced, 0));
 }
 
 auto GlobalScope::Impl::Walker::checkClassToScalar(const Ty* from, const Ty* to, uint32_t token, bool ambiguousOnly, const Expr* source) -> void
@@ -10652,15 +10683,7 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
       n->resolved = f;
       const Ty* fnTy = impl.declaredTypeOf(f, classSubst, 0);
       record(n, fnTy);
-      if (!sets.empty() && !f->templateParams.empty() && n->name.last().hasTemplateArgs)
-      {
-        // `call<int, C>(&C::get, k)`: the parameter's type under the arguments written picks the function.
-        Subst written = classSubst ? *classSubst : Subst{};
-        bindExplicitArgs(f, n->name.last(), Span<Expr*>{}, written, false);
-        bindOverloadSets(sets, impl.declaredTypeOf(f, &written, 0));
-      }
-      else
-        bindOverloadSets(sets, fnTy);
+      bindCallOverloadSets(sets, f, classSubst, n->name.last(), argTypes, fnTy);
       if (fnTy && fnTy->kind == TyKind::Function)
         for (size_t i = 0; i < c->args.size() && i < fnTy->args.size(); ++i)
           noteZeroNull(c->args[i], fnTy->args[i]); // `count(0)` for a Node*
@@ -10894,7 +10917,7 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
         ++stats.membersDependent;
       else
         ++stats.membersBound;
-      bindOverloadSets(sets, fnTy);
+      bindCallOverloadSets(sets, f, &r.subst, last, argTypes, fnTy);
       return deducedResult ? deducedResult : returnTypeOfCall(f, &r.subst, c->args, &last, c);
     }
     if (r.type && types.isDependent(r.type))
