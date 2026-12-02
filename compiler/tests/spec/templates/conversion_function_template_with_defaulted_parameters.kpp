@@ -1,0 +1,84 @@
+// spec: a conversion function template's parameters after the one the type wanted deduces take their defaults (`template<typename T, typename = std::EnableIf<std::isFunction<T>>> implicit operator T*() const`, a constant one's `std::EnableIf<std::isPointer<T>, i32> = 0`, one its body reads), and where a default names no type for a target the template is no candidate for it, so the class's other operator takes that target, in a constant expression too, as C++ deduces and substitutes a conversion function template ([temp.deduct.conv], [temp.deduct] 5)
+// found by the OpenTTD thread (2026-12-02): LibraryLoader::Function's `template <typename T, typename = std::enable_if_t<std::is_function_v<T>>> operator T *() const`, which converts a library's symbol to social_integration.cpp's plugin function pointer types, was "a class (Function) does not convert to void(OpenTTD_SocialIntegration_v1_PluginInfo*)*: it has no implicit conversion operator to a scalar" (3 errors): a parameter deduction left unbound made the template no candidate, its default never taken; where the class had another operator, that one took every target, silently (`99 99 99 99` here, where clang prints `99 99 50 50`)
+struct Info
+{
+  i32 value = 0;
+};
+
+i32 getInfo(Info* info)
+{
+  info->value = 42;
+  return 7;
+}
+
+i64 twice(i64 x) { return x * 2; }
+
+class Function
+{
+public:
+  Function(void* p) : p(p) {}
+
+  template<typename T, typename = std::EnableIf<std::isFunction<T>>>
+  implicit operator T*() const { return reinterpret_cast<T*>(this.p); }
+
+private:
+  void* p;
+};
+
+struct Number
+{
+  template<typename T, typename = std::EnableIf<(sizeof(T) >= 4)>>
+  implicit operator T() const { return T(this.stored * 10); }
+  implicit operator i8() const { return 99; }
+
+  i32 stored = 5;
+};
+
+struct Handle
+{
+  template<typename T, std::EnableIf<std::isPointer<T>, i32> = 0>
+  implicit operator T() const { return static_cast<T>(this.p); }
+  implicit operator bool() const { return this.p != nullptr; }
+
+  void* p = nullptr;
+};
+
+struct Sized
+{
+  template<typename T, typename N = std::IntegralConstant<i32, i32(sizeof(T))>>
+  implicit operator T() const { return T(N::value * 100); }
+};
+
+using GetInfo = i32 (*)(Info*);
+using Twice = i64 (*)(i64);
+
+constexpr i64 NUMBER_AS_I64 = Number();
+constexpr i32 SIZED_AS_I32 = Sized();
+
+int main()
+{
+  Function f(reinterpret_cast<void*>(&getInfo));
+  GetInfo g = f;
+  Info info;
+  i32 r = g(&info);
+  Twice t = Function(reinterpret_cast<void*>(&twice));
+  std::println(r, " ", info.value, " ", t(21));
+  Number n;
+  i8 c = n;
+  i16 s = n;
+  i32 i = n;
+  i64 l = n;
+  std::println(c, " ", s, " ", i, " ", l);
+  Info other;
+  Handle h(&other);
+  Info* pointer = h;
+  pointer->value = 9;
+  bool held = h;
+  std::println(other.value, " ", held);
+  Sized z;
+  i16 zs = z;
+  i32 zi = z;
+  i64 zl = z;
+  std::println(zs, " ", zi, " ", zl, " ", NUMBER_AS_I64, " ", SIZED_AS_I32);
+  return 0;
+}

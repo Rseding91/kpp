@@ -388,6 +388,13 @@ auto GlobalScope::Impl::chooseConversion(const Ty* from, const Ty* to, Conversio
         if (!target)
           continue;
         deduce(types.unqualified(types.stripRef(result)), target, fargs);
+        // The parameters deduction leaves unbound take their defaults, and one naming no type for this target makes the
+        // template no candidate for it, as for a call (fillDefaultTemplateArgs): OpenTTD's LibraryLoader::Function, `template
+        // <typename T, typename = EnableIf<isFunction<T>>> operator T*() const`. Until 2026-12-02 such a template was no
+        // candidate for any type, "no implicit conversion operator", and silently none where the class has another one:
+        // `template<typename T, typename = EnableIf<(sizeof(T) >= 4)>> operator T()` beside `operator i8()` gave an i32 99.
+        if (!fillDefaultTemplateArgs(f, fargs))
+          continue;
         bool bound = true;
         for (Decl* p : f->templateParams)
           bound = bound && fargs.find(p) && fargs.find(p)->isKnown() && !types.isDependent(fargs.find(p));
