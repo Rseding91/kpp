@@ -1222,6 +1222,57 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
         carriedTemplateDefaults[def].push_back({i, mapStd(std::string(in.text.substr(a, b - a)))});
       }
     };
+    // A parameter's default argument as its file writes it (after the `=`: the expression node's token can sit inside
+    // it, `std::string()` starts at its parenthesis), its tokens one space apart (two defaults are the same when these
+    // are) and where it starts; none when the parameter has none or its end is not found.
+    struct GivenDefault
+    {
+      std::string text, tokens;
+      const ConvertInput* in = nullptr;
+      uint32_t offset = 0;
+    };
+    auto defaultOf = [&](const ConvertInput& in, Decl* param) -> std::optional<GivenDefault>
+    {
+      Expr* dv = static_cast<ParamDecl*>(param)->defaultValue;
+      if (!dv)
+        return std::nullopt;
+      const std::vector<Token>& tk = *in.tokens;
+      uint32_t end = parameterEndIn(tk, dv->token);
+      if (end == UINT32_MAX || end <= dv->token)
+        return std::nullopt;
+      uint32_t fromTok = dv->token;
+      for (uint32_t k = param->token, depth = 0; k < end; ++k)
+        if (tk[k].is(P::LParen) || tk[k].is(P::LBracket) || tk[k].is(P::LBrace))
+          ++depth;
+        else if (tk[k].is(P::RParen) || tk[k].is(P::RBracket) || tk[k].is(P::RBrace))
+          --depth;
+        else if (tk[k].is(P::Assign) && depth == 0)
+        {
+          fromTok = k + 1;
+          break;
+        }
+      GivenDefault given;
+      given.in = &in;
+      given.offset = tk[fromTok].offset;
+      given.text = std::string(in.text.substr(given.offset, tk[end - 1].offset + tk[end - 1].length - given.offset));
+      for (uint32_t k = fromTok; k < end; ++k)
+        given.tokens.append(k == fromTok ? "" : " ").append(in.text.substr(tk[k].offset, tk[k].length));
+      return given;
+    };
+    // The first default of each definition's parameter: its own, or the first declaration's carried to it.
+    std::map<std::pair<FunctionDecl*, size_t>, GivenDefault> firstDefaults;
+    auto lineAt = [](const ConvertInput& in, uint32_t offset)
+    { return unsigned(1 + std::count(in.text.begin(), in.text.begin() + std::min<size_t>(offset, in.text.size()), '\n')); };
+    auto oneLine = [](const std::string& text)
+    {
+      std::string line;
+      for (char c : text)
+        if (!isspace((unsigned char)c))
+          line += c;
+        else if (!line.empty() && line.back() != ' ')
+          line += ' ';
+      return line;
+    };
     std::function<void(Span<Decl*>)> scan = [&](Span<Decl*> decls)
     {
       for (Decl* d : decls)
@@ -1271,33 +1322,43 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
         if (it == inputOf.end() || !it->second->tokens)
           continue;
         const ConvertInput& in = *it->second;
+        auto defIt = inputOf.find(def->file);
+        const ConvertInput* defIn = defIt != inputOf.end() && defIt->second->tokens ? defIt->second : nullptr;
         for (size_t i = 0; i < f->params.size(); ++i)
         {
-          Expr* dv = static_cast<ParamDecl*>(f->params[i])->defaultValue;
-          if (!dv || static_cast<ParamDecl*>(def->params[i])->defaultValue)
+          std::optional<GivenDefault> given = defaultOf(in, f->params[i]);
+          if (!given)
             continue;
-          uint32_t end = parameterEndIn(*in.tokens, dv->token);
-          if (end == UINT32_MAX || end <= dv->token)
-            continue;
-          // The text after the parameter's `=` (the expression node's token can sit inside it:
-          // `std::string()` starts at its parenthesis), with std:: names mapped as elsewhere.
-          uint32_t fromTok = dv->token;
-          for (uint32_t k = f->params[i]->token, depth = 0; k < end; ++k)
+          // The default the definition gives, or the one carried from a declaration before: the same one again is
+          // carried once (OpenTTD's TrainController, declared with `bool reverse = true` in train_cmd.cpp and again in
+          // saveload/vehicle_sl.cpp, was `bool reverse = true = true`). Another is an error: C++ gives each file's
+          // calls the default its own declaration says, and kpp's one function has one (both were carried, or the
+          // definition's was kept for the declaring file's calls too, silently).
+          auto first = firstDefaults.find({def, i});
+          if (first == firstDefaults.end())
           {
-            const Token& tk = (*in.tokens)[k];
-            if (tk.is(P::LParen) || tk.is(P::LBracket) || tk.is(P::LBrace))
-              ++depth;
-            else if (tk.is(P::RParen) || tk.is(P::RBracket) || tk.is(P::RBrace))
-              --depth;
-            else if (tk.is(P::Assign) && depth == 0)
+            if (!static_cast<ParamDecl*>(def->params[i])->defaultValue)
             {
-              fromTok = k + 1;
-              break;
+              firstDefaults.emplace(std::make_pair(def, i), *given);
+              carriedDefaults[def].push_back({i, mapStd(given->text)});
+              continue;
             }
+            std::optional<GivenDefault> own = defIn ? defaultOf(*defIn, def->params[i]) : std::nullopt;
+            if (!own)
+              continue;
+            first = firstDefaults.emplace(std::make_pair(def, i), *own).first;
           }
-          uint32_t from = (*in.tokens)[fromTok].offset;
-          uint32_t to = (*in.tokens)[end - 1].offset + (*in.tokens)[end - 1].length;
-          carriedDefaults[def].push_back({i, mapStd(std::string(in.text.substr(from, to - from)))});
+          if (given->tokens == first->second.tokens)
+            continue;
+          auto* param = static_cast<ParamDecl*>(f->params[i]);
+          auto* defParam = static_cast<ParamDecl*>(def->params[i]);
+          uint32_t named = param->name != UINT32_MAX ? param->name : defParam->name;
+          std::string parameter = named != UINT32_MAX ? std::string(symbols.name(named)) : std::to_string(i + 1);
+          fprintf(stderr, "%s:%u: error: %s's parameter %s defaults to `%s` here and to `%s` at %s:%u: a C++ call takes the default its own file declares, and kpp's one function has one\n",
+                  in.path.string().c_str(), lineAt(in, given->offset), std::string(symbols.name(def->name.last().symbol)).c_str(), parameter.c_str(),
+                  oneLine(given->text).c_str(), oneLine(first->second.text).c_str(), relativeTo(first->second.in->path, roots).c_str(),
+                  lineAt(*first->second.in, first->second.offset));
+          ++convertErrors;
         }
       }
     };
