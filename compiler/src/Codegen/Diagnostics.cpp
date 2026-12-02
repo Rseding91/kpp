@@ -6,7 +6,7 @@
 auto codegen::Emitter::error(Node* at, const std::string& message, bool shown) -> void
 {
   if (shown)
-    errors.push_back(locationOf(at, currentFile, true) + ": error: " + message + instantiationNotes()); // every codegen error is labelled, the gaps too
+    errors.push_back(locationOf(at, fileOf(at), true) + ": error: " + message + instantiationNotes()); // every codegen error is labelled, the gaps too
   else
     ++hiddenErrors;
   // A program function's own emission (not an instance's, a lambda's operator on demand, a
@@ -85,6 +85,13 @@ auto codegen::Emitter::programLocationOf(Node* at, ParsedFile* file) -> std::str
   size_t line = lineOf(at, file);
   // (the path as the program's text gives it: --file-prefix-map's, no path of this machine in a release)
   return line ? programPathOf(file) + ":" + std::to_string(line) : std::string("?");
+}
+
+auto codegen::Emitter::fileOf(Node* at) -> ParsedFile*
+{
+  if (at && at->kind >= NodeKind::NamespaceDecl && at->kind <= NodeKind::ImportDecl && static_cast<Decl*>(at)->file)
+    return static_cast<Decl*>(at)->file;
+  return currentFile;
 }
 
 auto codegen::Emitter::lineOf(Node* at, ParsedFile* file) -> size_t

@@ -26,6 +26,11 @@
 
     // The line a node starts on in its file (from 1), 0 when unknown.
     size_t lineOf(Node* at, ParsedFile* file);
+    // The file whose tokens a node's index is into: a declaration's own (a callee's or a member's, which emitting another
+    // file's function meets: `*it` of a library view whose operator's type is not known, said at the operator), else the
+    // file being emitted, an expression's or a statement's. Until 2026-12-02 an error at another file's declaration was
+    // said at whatever line of the emitted file that index fell on.
+    ParsedFile* fileOf(Node* at);
 
     struct Unsupported
     {

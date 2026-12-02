@@ -1,0 +1,18 @@
+// spec: an error code generation finds at a declaration in another file than the function it emits (a callee's: here a function template whose decltype(auto) has no type in an instance, which calls a pointer to a data member, no function in C++ either) is said at that declaration's line in its own file
+// error: project.kpp:4: error: codegen does not support the type decltype(auto) of FunctionDecl yet (in main())
+// error: project.kpp:4: error: codegen does not support the type decltype(auto) of FunctionDecl yet (in project<int32 Range::*, Range>(int32 Range::* const&, const Range&), requested by main())
+// found by the OpenTTD thread (2026-12-02): such an error was said at the line of the emitted function's file that the declaration's token index fell on (here line 8 of this file, struct Range's closing brace; OpenTTD's graph_gui.kpp:174, a member of a struct, for the operator* of the library's TransformIterator)
+struct Range
+{
+  i32 label = 0;
+};
+
+i32 twice(const Range& range) { return range.label * 2; }
+
+i32 main()
+{
+  Range range{3};
+  i32 doubled = project(twice, range);
+  i32 label = project(&Range::label, range);
+  return doubled + label;
+}
