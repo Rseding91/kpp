@@ -1,8 +1,6 @@
 // spec: the array of an InitializerList that an object of static or thread storage holds lives as long as the object, as a temporary a reference binds does ([dcl.init.list] 6, [class.temporary] 6): a global aggregate's list member (its own braces or a list naming its type, `{InitializerList<i32>{1, 2}, 8}`, in an array of aggregates too), a global list, a static local's and a thread_local's, of elements computed at run time and of elements with a destructor, which are destroyed at the program's exit after the object (a thread_local's at its thread's), the last made first
 // found by the OpenTTD thread (2026-12-02): table/airport_defaults.h's `static const std::initializer_list<AirportTileLayout> _tile_table_country = {...}`, of layouts that hold a vector, was "codegen does not support an InitializerList in static storage of elements that need destruction yet" (11 errors); and the list of a global aggregate or of a thread_local pointed at its initializer's own frame once the initializer returned, a silent wrong answer: `385552305 7 65538` for three such sums where clang prints `6 7 15`
-extern "C" import "stdlib.h";
-
-i32 runtime(i32 x) { return x + i32(getenv("KPP_NO_SUCH_VARIABLE_XYZ") != nullptr); }
+i32 runtime(i32 x) { return x + i32(std::getenv("KPP_NO_SUCH_VARIABLE_XYZ") != nullptr); }
 
 class Tracer
 {
