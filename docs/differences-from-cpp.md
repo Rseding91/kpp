@@ -93,11 +93,15 @@ const int limit = 2;   // error: top-level names are global
   namespace only; inside a namespace it is an error. A private function overloads the global functions of its
   name in its file's calls, as a static one does those its headers declare, but a call it takes that a global
   one takes better is an error, where C++ calls the global one if the file includes it: kpp sees every file's
-  global names, so it cannot tell.
+  global names, so it cannot tell. A library template's instance made in a file does not see that file's private
+  operators for a global class, where C++ finds a static one from the point of instantiation: the instance is one
+  for the program, and its call is an error; a lambda written in the file passes the comparison (kept by
+  kovarex, 2026-12-05).
 - **Why:** one word for every kind of declaration, and C's many reused static names convert directly.
 - **See:** [design 15][d15]; specs `kpp/private_names_of_two_files_do_not_clash`,
   `kpp/private_name_from_another_file_is_error`, `kpp/private_operators_of_two_files`,
-  `kpp/private_function_taking_a_call_a_global_function_takes_better_is_error`.
+  `kpp/private_function_taking_a_call_a_global_function_takes_better_is_error`,
+  `kpp/private_operator_of_a_global_class_in_an_instance_made_in_its_file_is_error`.
 
 ```cpp
 private int helper() { return 1; }   // another file may have its own helper

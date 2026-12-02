@@ -1,0 +1,20 @@
+// spec: a library template's instance made in a file does not see that file's `private` operator for a global class, where a C++ source file's static operator is found from a point of instantiation in its translation unit ([temp.dep.candidate]): the instance is one for the program, made from its template's file, so `std::sort` of Shown here has no operator< (kovarex, 2026-12-05: the difference is kept, design.md 15); a lambda written in the file passes the comparison (kpp/private_operator_of_a_global_class_through_a_lambda_in_an_instance)
+// factorio: none; OpenTTD's newgrf_badge_gui.cpp sorted its badge classes with its `static auto operator<=>` this way (a nested class's), and script_priorityqueue.cpp's std::find compared with its static operator== (a std::pair's): both pass a lambda in the fork
+// error: no operator< between const Shown and const Shown
+struct Shown
+{
+  i32 key = 0;
+};
+
+private bool operator<(const Shown& a, const Shown& b) { return a.key > b.key; }
+
+i32 main()
+{
+  std::Vector<Shown> items;
+  items.push_back(Shown(1));
+  items.push_back(Shown(3));
+  items.push_back(Shown(2));
+  std::sort(items.begin(), items.end());
+  std::println(items[0].key);
+  return 0;
+}

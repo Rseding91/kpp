@@ -1,0 +1,26 @@
+// spec: a lambda written in a file sees the file's `private` operators, also where a library template's instance calls it: `std::sort` of Shown by a lambda that compares with this file's private operator< sorts by it, 3 first, and `std::findIf` with one that compares a std::Pair with a Shown by its private operator== finds the entry (an instance does not see the operators itself: kpp/private_operator_of_a_global_class_in_an_instance_made_in_its_file_is_error)
+// factorio: none; OpenTTD's newgrf_badge_gui.cpp and script_priorityqueue.cpp as changed in the fork
+struct Shown
+{
+  i32 key = 0;
+};
+
+private bool operator<(const Shown& a, const Shown& b) { return a.key > b.key; }
+private bool operator==(const std::Pair<i32, Shown>& entry, const Shown& shown) { return entry.second.key == shown.key; }
+
+i32 main()
+{
+  std::Vector<Shown> items;
+  items.push_back(Shown(1));
+  items.push_back(Shown(3));
+  items.push_back(Shown(2));
+  std::sort(items.begin(), items.end(), [](const Shown& a, const Shown& b) { return a < b; });
+  std::println(items[0].key, " ", items[1].key, " ", items[2].key);
+  std::Vector<std::Pair<i32, Shown>> queue;
+  queue.push_back(std::Pair<i32, Shown>(5, Shown(7)));
+  queue.push_back(std::Pair<i32, Shown>(6, Shown(8)));
+  Shown wanted(8);
+  auto found = std::findIf(queue.begin(), queue.end(), [&wanted](const std::Pair<i32, Shown>& entry) { return entry == wanted; });
+  std::println(found != queue.end(), " ", found->first);
+  return 0;
+}
