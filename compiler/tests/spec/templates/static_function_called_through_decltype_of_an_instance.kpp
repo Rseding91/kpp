@@ -1,9 +1,15 @@
-// spec: a static member function called through decltype of a class template's instance, `decltype(p)::code()` with p a Pair<i8, i16>, is the instance's, Pair<i8, i16>::code(), and so through a member class template's instance (`Outer::Node<i16>`); clang and g++ print the same
-// pending: the call is the template's function without the instance's arguments, codegen's "emitting Pair::code of the class template Pair without its argument A" (an error; a class that is no template is right, language/decltype_qualifier_names_a_function). Found by thread UE writing templates/member_template_named_through_another_instance (2026-12-02)
+// spec: a static member function called through decltype of a class template's instance, `decltype(p)::code()` with p a Pair<i8, i16>, is the instance's, Pair<i8, i16>::code(), and so through a member class template's instance (`Outer::Node<i16>`) and in a member of another instance of the same template (`decltype(wide)::code()` in Pair<i8, i16>::other is Pair<i32, i64>'s); clang and g++ print the same
+// found by thread UE writing templates/member_template_named_through_another_instance (2026-12-02): the call's walk left decltype's operand untyped, so code generation knew no class for it: the template's function without the instance's arguments, "emitting Pair::code of the class template Pair without its argument A", and in a member of another instance of the template that instance's own function, silently (12 for 48)
 template <typename A, typename B>
 struct Pair
 {
   static i32 code() { return i32(sizeof(A)) * 10 + i32(sizeof(B)); }
+
+  i32 other() const
+  {
+    Pair<i32, i64> wide;
+    return decltype(wide)::code();
+  }
 };
 
 struct Outer
@@ -19,6 +25,6 @@ i32 main()
 {
   Pair<i8, i16> p;
   Outer::Node<i16> n;
-  std::println(decltype(p)::code(), " ", decltype(n)::code());
+  std::println(decltype(p)::code(), " ", decltype(n)::code(), " ", p.other());
   return 0;
 }

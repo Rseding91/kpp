@@ -837,11 +837,13 @@ auto codegen::Emitter::callValue(CallExpr* c, const std::string& sret) -> Value
       if (classTy && isClass(classTy) && n->name.parts.size() == 1 && !thisArg.empty())
         if (int slot = slotOf(classTy, f, c); slot >= 0)
           indirect = virtualCallee(thisArg, classTy, slot, c);
-      if (!classTy && (f->flags & DF_Static) && n->name.parts.size() == 1 && currentClassTy && isClass(currentClassTy))
+      if (!classTy && (f->flags & DF_Static) && n->name.parts.size() == 1 && !n->name.typeQualifier && currentClassTy && isClass(currentClassTy))
         if (Decl* owner = global.owningClass(f); owner && owner->kind == NodeKind::ClassDecl)
         {
           // `listOptions()` inside Item<Mode>: a static member of the class being emitted (or
-          // of a base), with that instantiation's arguments.
+          // of a base), with that instantiation's arguments. (Not `decltype(wide)::code()`, whose class is the one decltype
+          // names, below: in a member of Pair<i8, i16> it called Pair<i8, i16>::code for a Pair<i32, i64> until 2026-12-02,
+          // silently.)
           if (classDef(owner, c) == classDef(currentClassTy->decl, c))
             classTy = currentClassTy;
           else if (const Ty* chosen = calleeInstance(c, c))
@@ -849,20 +851,13 @@ auto codegen::Emitter::callValue(CallExpr* c, const std::string& sret) -> Value
           else if (const Ty* base = baseInstantiation(currentClassTy, owner, c))
             classTy = base;
         }
-      if (!classTy && (f->flags & DF_Static) && n->name.parts.size() > 1 && global.owningClass(f))
+      if (!classTy && (f->flags & DF_Static) && (n->name.parts.size() > 1 || n->name.typeQualifier) && global.owningClass(f))
       {
-        // `Box<T>::get()`: the instantiation comes from the qualifier.
-        QualifiedName qualifier = n->name;
-        qualifier.parts.count -= 1;
-        NamedType tmp{};
-        tmp.kind = NodeKind::NamedType;
-        tmp.token = n->token;
-        tmp.name = qualifier;
-        TemplateArgs none;
-        const Ty* q = global.typeOfAstIn(&tmp, typingContext(), currentArgs ? *currentArgs : none);
-        if (!q || !q->isKnown() || types.isDependent(q))
-          if (const Ty* bound = boundParameter(qualifier))
-            q = bound;
+        // `Box<T>::get()`: the instantiation comes from the qualifier; `decltype(p)::code()` from the class decltype names
+        // (until 2026-12-02 the template's function without its arguments, "emitting Pair::code of the class template Pair
+        // without its argument A").
+        const Ty* q = qualifierOf(n);
+        q = q ? types.unqualified(types.stripRef(q)) : nullptr;
         // `T::computeHash(args...)` with T a class deriving from the template that declares it
         // (ComplexExpressionWithOperation<BasisNoise> from ComplexExpression<BasisNoise, 2, 6>):
         // the member of that base instance, with its arguments.

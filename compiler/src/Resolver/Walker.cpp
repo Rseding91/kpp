@@ -10435,6 +10435,9 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
     for (const NamePart& part : n->name.parts)
       for (Node* arg : part.templateArgs)
         walkNode(arg);
+    // `decltype(p)::code()`: p typed, as resolveName types it, where code generation reads the class decltype names (until
+    // 2026-12-02 it had no type there, so a class template's static function was called without the instance's arguments)
+    walkType(n->name.typeQualifier);
     checkQualifierTies(n->name, n->token); // `S<const int, int*>::v()`
     Lookup l = lookupHere(n->name);
     Impl::preferValue(l); // (`stat("/", &s)`: the function, not the struct's aggregate initialisation)
