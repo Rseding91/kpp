@@ -2843,6 +2843,12 @@ auto GlobalScope::Impl::declContextFor(Decl* d, DeclContext& out) -> void
       out.scope = it->second; // `template<class T> int Box<T*>::made = 20;`: the partial specialisation's scope
     else if (l.scope && l.scope->kind == ScopeKind::Class)
       out.scope = l.scope;
+    // And its own file's private names (design.md 15), as the walk has them (Walker's writtenIn), not its class's file's:
+    // OpenTTD's `BaseVehicleListWindow::vehicle_group_none_sorter_funcs = { &VehicleIndividualToGroupSorterWrapper<
+    // VehicleNumberSorter>, ... }` in vehicle_gui.cpp, whose sorters are that file's; until 2026-12-02 the instance's
+    // argument was converted where the class is declared, no function, "codegen does not support emitting the function
+    // template VehicleIndividualToGroupSorterWrapper without its argument func (?) yet".
+    out.params.writtenIn = d->file;
   }
   for (Decl* p = d; p; p = p->parent)
     if (p != d && (p->kind == NodeKind::ClassDecl || p->kind == NodeKind::EnumDecl) && p->ownScope)
@@ -2853,7 +2859,10 @@ auto GlobalScope::Impl::declContextFor(Decl* d, DeclContext& out) -> void
       // for the function and everything declared inside it.
       auto* f = static_cast<FunctionDecl*>(p);
       if (auto it = specializationMembers.find(f); it != specializationMembers.end())
+      {
         out.scope = it->second; // `int Flag<true>::f(Inner i)`: the specialisation's scope
+        out.params.writtenIn = f->file; // (its own file's private names, as an out-of-line static member's above)
+      }
       else if (f->name.parts.size() > 1)
       {
         QualifiedName qualifier = f->name;
@@ -2865,6 +2874,7 @@ auto GlobalScope::Impl::declContextFor(Decl* d, DeclContext& out) -> void
         if (l.scope && l.scope->kind == ScopeKind::Class)
         {
           out.scope = l.scope;
+          out.params.writtenIn = f->file;
           // An instance's copy of a specialisation's member, which specializationMembers does not hold (it holds the
           // original): that specialisation's scope too, whose members the body reads (`R r;` in `template <typename T>
           // usize P<T, bool>::g()` is P<T, bool>'s R, never the primary template's).

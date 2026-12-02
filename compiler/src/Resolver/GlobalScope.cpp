@@ -2574,7 +2574,12 @@ Expr* GlobalScope::instanceInitializer(VariableDecl* v, const TemplateArgs& args
   pushLoopVariables(w.locals, subst);
   w.scope = impl.lexicalScopeOf(v);
   if (v->name.parts.size() > 1)
+  {
+    // (and its own file's private names, as the walk of its declaration has them: `template<typename T> const i32
+    // Box<T>::value = helper();` in a file of its own took the class's file's private helper, silently, until 2026-12-02)
     w.scope = w.semanticScopeFor(v, v->name);
+    w.locals.writtenIn = v->file;
+  }
   w.activeSubst = &subst;
   if (Decl* cls = Impl::enclosingClassDecl(w.scope))
     w.thisType = impl.thisTypeOf(impl.substitute(impl.selfType(cls), subst));

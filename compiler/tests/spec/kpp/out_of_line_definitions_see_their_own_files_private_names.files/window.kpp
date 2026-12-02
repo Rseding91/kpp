@@ -1,0 +1,53 @@
+struct Vehicle
+{
+  i32 unitnumber = 0;
+};
+
+struct VehicleGroup
+{
+  const Vehicle* const* first = nullptr;
+};
+
+template<typename T>
+struct List
+{
+  using SortFunction = bool(const T&, const T&);
+};
+
+struct Window
+{
+  typedef List<VehicleGroup>::SortFunction GroupSort;
+  typedef List<const Vehicle*>::SortFunction IndividualSort;
+
+  static const std::InitializerList<GroupSort* const> sorters;
+
+  bool sortedBy(const VehicleGroup& a, const VehicleGroup& b) const;
+  i32 sizeOfHelper() const;
+};
+
+template<typename T>
+struct Box
+{
+  static const i32 value;
+  static i32 counted;
+
+  i32 get() const;
+};
+
+// This file's own private names, of the names the other file's have: never the ones the other file's definitions name.
+private bool byNumber(const Vehicle* const& a, const Vehicle* const& b) { return a->unitnumber > b->unitnumber; }
+private bool byReverse(const Vehicle* const& a, const Vehicle* const& b) { return a->unitnumber < b->unitnumber; }
+
+private struct Helper
+{
+  i64 a = 0;
+  i32 c = 9;
+};
+
+private i32 helper() { return 1; }
+private template<typename T> i32 twice() { return i32(sizeof(T)) * 200; }
+
+i32 classFile(const Vehicle* const& a, const Vehicle* const& b)
+{
+  return helper() + twice<u8>() + i32(sizeof(Helper)) + i32(byNumber(a, b)) * 1000 + i32(byReverse(a, b)) * 2000;
+}
