@@ -1,0 +1,97 @@
+// spec: a constructor template is never instantiated to take its class by value, its first parameter, with every other one defaulted ([class.copy.ctor] 5): `template<typename T> W(T)`, `template<typename... A> Many(A...)`, `template<typename T, typename... R> Rest(T, R...)` and `template<typename T> Defaulted(T, i32 extra = 5)` take no object of their class alone, which the implicit copy or move constructor takes, in a direct-initialization (`W c(a)`, `W c{a}`, `new W(a)`, `W(a)`, `W c(std::move(a))`), in a class template's member and at compile time as in a copy-initialization; an object of a derived class (`W sliced(derived)`: T is Derived) and one with arguments for a pack after it (`Rest more(r, 7)`) are the template's; clang and g++ print the same
+// found by the OpenTTD thread (2026-12-02): multimap.hpp's MultiMapIterator has `template <class Tnon_const> MultiMapIterator(Tnon_const mi) : map_iter(mi)`, which a std::Pair of two of them chose to move each one, code generation's "no constructor of std::RbIterator takes (MultiMapIterator<...>)"; a class whose template body compiled for its own class ran it silently where C++ copies
+struct W
+{
+  W() {}
+  template<typename T>
+  W(T) : marker(2) {}
+
+  i32 marker = 1;
+};
+
+struct Derived : W
+{
+};
+
+struct Many
+{
+  Many() {}
+  template<typename... A>
+  Many(A...) : marker(i32(sizeof...(A)) + 1) {}
+
+  i32 marker = 1;
+};
+
+struct Rest
+{
+  Rest() {}
+  template<typename T, typename... R>
+  Rest(T, R...) : marker(i32(sizeof...(R)) + 2) {}
+
+  i32 marker = 1;
+};
+
+struct Defaulted
+{
+  Defaulted() {}
+  template<typename T>
+  Defaulted(T, i32 extra = 5) : marker(extra) {}
+
+  i32 marker = 1;
+};
+
+template<typename T>
+struct Box
+{
+  Box() {}
+  template<typename U>
+  Box(U) : marker(2) {}
+
+  Box<T> copy() const
+  {
+    Box<T> c(this);
+    return c;
+  }
+
+  i32 marker = 1;
+};
+
+i32 copiedAtCompileTime()
+{
+  W a;
+  W c(a);
+  return c.marker;
+}
+
+constexpr i32 AT_COMPILE_TIME = copiedAtCompileTime();
+
+i32 main()
+{
+  W a;
+  const W d;
+  W direct(a);
+  W fromConst(d);
+  W moved(std::move(a));
+  W braces{a};
+  W* made = new W(a);
+  i32 functional = W(a).marker;
+  Derived derived;
+  W sliced(derived);
+  std::println(direct.marker, " ", fromConst.marker, " ", moved.marker, " ", braces.marker, " ", made->marker, " ", functional, " ", sliced.marker);
+  delete made;
+  Many m;
+  Many manyCopy(m);
+  Many two(m, m);
+  Rest r;
+  Rest restCopy(r);
+  Rest restMore(r, 7);
+  Defaulted f;
+  Defaulted defaultedCopy(f);
+  Defaulted defaultedInt(3);
+  std::println(manyCopy.marker, " ", two.marker, " ", restCopy.marker, " ", restMore.marker, " ", defaultedCopy.marker, " ", defaultedInt.marker);
+  Box<i32> box;
+  Box<i32> boxCopy(box);
+  std::println(boxCopy.marker, " ", box.copy().marker, " ", copiedAtCompileTime());
+  std::println(AT_COMPILE_TIME);
+  return 0;
+}

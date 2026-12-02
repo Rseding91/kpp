@@ -239,6 +239,34 @@ auto GlobalScope::Impl::chooseConstructor(const Ty* classType, const std::vector
   Subst all = substFor(p); // the class's arguments, then each base's whose constructors it inherits
   std::vector<const Ty*> inherited;
   inheritedConstructorSources(def, p, inherited, 0);
+  // A constructor template is never instantiated to take the class itself by value, its first parameter, with every other
+  // one defaulted ([class.copy.ctor] 5): `template<typename T> W(T value)` or `template<typename... A> W(A... values)` is no
+  // candidate for a W, which the implicit copy or move constructor takes (null here: constructInto's copy, the
+  // interpreter's). Until 2026-12-02 a direct-initialization ran the template's body where C++ copies, silently: `W c(a)`,
+  // `W c{a}`, `new W(a)`, `W(a)`, `W c(std::move(a))` of a class declaring no copy constructor.
+  const Ty* single = !argTypes.empty() && argTypes[0] ? types.unqualified(types.stripRef(argTypes[0])) : nullptr;
+  auto takesItselfByValue = [&](FunctionDecl* f)
+  {
+    if (single != p || f->templateParams.empty() || f->params.empty())
+      return false;
+    auto* first = static_cast<ParamDecl*>(f->params[0]);
+    const Ty* t = declaredTypeOf(first, all.empty() ? nullptr : &all, 0);
+    if (!t || t->kind != TyKind::Param || std::find(f->templateParams.begin(), f->templateParams.end(), t->decl) == f->templateParams.end())
+      return false; // (a reference, the class's own parameter, any other type: no copy constructor's signature)
+    if (first->isPack)
+      return f->params.size() == 1 && argTypes.size() == 1; // (its one element)
+    // The other parameters as the arguments leave them: those not given an argument keep their defaults, and a pack given
+    // one is a parameter with none.
+    size_t positional = 1;
+    for (size_t i = 1; i < f->params.size(); ++i)
+      if (auto* other = static_cast<ParamDecl*>(f->params[i]); !other->isPack)
+      {
+        if (!other->defaultValue)
+          return false;
+        ++positional;
+      }
+    return argTypes.size() <= positional;
+  };
   std::vector<FunctionDecl*> candidates;
   // Every own non-template constructor's parameters, an explicit one's too, which hides an inherited
   // one with the same parameters whether or not it converts (D's review); computed only when the
@@ -250,7 +278,7 @@ auto GlobalScope::Impl::chooseConstructor(const Ty* classType, const std::vector
       auto* f = static_cast<FunctionDecl*>(m);
       if (!inherited.empty() && f->templateParams.empty())
         ownParameters.push_back(parameterTypes(f, all));
-      if (implicitOnly && !converts(f, all))
+      if ((implicitOnly && !converts(f, all)) || takesItselfByValue(f))
         continue;
       candidates.push_back(f);
     }

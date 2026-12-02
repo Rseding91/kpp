@@ -1,0 +1,35 @@
+// spec: a forwarding constructor template (`template<typename T> implicit W(T&&)`) takes a non-const lvalue of its class as W(W&), which binds it better than the implicit copy constructor's const W& ([over.ics.rank] 3.2.6), in a copy-initialization (`W copied = a;`, `take(a)` given to a W parameter: [dcl.init] 17.6.2 considers the constructors for an object of the class itself) as in a direct-initialization, at compile time as at run time; a const lvalue is copied and an xvalue moved, where the implicit constructors tie with the template and win as no template ([over.match.best] 2.4); clang and g++ print the same
+// pending: code generation copies an object of the class itself in a copy-initialization without choosing among its constructors (`W copied = a;` and `take(a)` give 1), and the interpreter does in every initialization (at compile time `W direct(a)` gives 1, at run time 2): it prints `21111 11111`
+// found by the OpenTTD thread (2026-12-02) beside classes/constructor_template_never_takes_its_class_by_value (MultiMapIterator's by-value template)
+struct W
+{
+  W() {}
+  template<typename T>
+  implicit W(T&&) : marker(2) {}
+
+  i32 marker = 1;
+};
+
+i32 take(W w)
+{
+  return w.marker;
+}
+
+i32 initializations()
+{
+  W a;
+  const W d;
+  W direct(a);
+  W copied = a;
+  W fromConst = d;
+  W moved = std::move(a);
+  return direct.marker * 10000 + copied.marker * 1000 + take(a) * 100 + fromConst.marker * 10 + moved.marker;
+}
+
+constexpr i32 AT_COMPILE_TIME = initializations();
+
+i32 main()
+{
+  std::println(initializations(), " ", AT_COMPILE_TIME);
+  return 0;
+}
