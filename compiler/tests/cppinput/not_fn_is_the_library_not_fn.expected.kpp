@@ -1,0 +1,18 @@
+// cppinput: std::notFn is the library's std::notFn: OpenTTD's window_gui.h AllEqual, `return std::adjacentFind(begin,
+// end, std::notFn(pred)) == end;`. Until 2026-12-02 the library had no notFn and the converter wrote the bare
+// not_fn, "'not_fn' is not declared".
+
+template <class It, class Pred>
+inline bool AllEqual(It begin, It end, Pred pred) { return std::adjacentFind(begin, end, std::notFn(pred)) == end; }
+private bool SameParity(i32 a, i32 b) { return a % 2 == b % 2; }
+
+i32 main()
+{
+	std::Vector<i32> even = {2, 8, 4};
+	std::Vector<i32> mixed = {2, 8, 5};
+	i32 failures = 0;
+	if (!AllEqual(even.begin(), even.end(), SameParity)) ++failures;
+	if (AllEqual(mixed.begin(), mixed.end(), SameParity)) ++failures;
+	if (std::notFn([](i32 v) { return v > 3; })(5)) ++failures;
+	return failures;
+}

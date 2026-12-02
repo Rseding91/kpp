@@ -1,0 +1,2 @@
+other.cpp:3: error: Scaled's parameter by defaults to `3` here and to `2` at in/default_arguments_two_files_declare_differently_are_an_error.cpp:8: a C++ call takes the default its own file declares, and kpp's one function has one
+other.cpp:4: error: Offset's parameter by defaults to `4` here and to `1` at in/default_arguments_two_files_declare_differently_are_an_error.cpp:15: a C++ call takes the default its own file declares, and kpp's one function has one

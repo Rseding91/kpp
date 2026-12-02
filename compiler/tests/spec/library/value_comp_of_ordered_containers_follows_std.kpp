@@ -1,0 +1,38 @@
+// spec: the ordered containers' value_comp() is std's: a Set's and a MultiSet's value_compare is their Compare and value_comp() a copy of it, with the state of the one they were made with (as key_comp()); a Map's and a MultiMap's value_compare orders two entries by their keys alone with a copy of the comparator, whatever their values. Every line is what clang with libstdc++ prints for the C++ with std::set, std::multiset, std::map and std::multimap
+// found by the OpenTTD thread (2026-12-02): station_gui.cpp's `assert(this->children->value_comp().GetSortType() != CargoSortType::Count);` of an std::set<std::unique_ptr<CargoDataEntry>, CargoSorter> was "std::Set<CargoDataEntry^, CargoSorter> has no member 'value_comp'"
+extern "C" int printf(const char* format, ...);
+
+struct ByLastDigit
+{
+  i32 kind = 0;
+
+  bool operator()(i32 a, i32 b) const { return a % 10 < b % 10; }
+  i32 getKind() const { return this.kind; }
+};
+
+int main()
+{
+  std::Set<i32, ByLastDigit> set(ByLastDigit{7});
+  set.insert(13);
+  set.insert(21);
+  std::Set<i32, ByLastDigit>::value_compare byDigit = set.value_comp();
+  printf("set %d %d %d kind %d %d\n", (int)byDigit(21, 13), (int)byDigit(13, 21), (int)byDigit(3, 13), byDigit.getKind(), set.value_comp().getKind());
+  printf("set type %d\n", (int)std::isSame<std::Set<i32, ByLastDigit>::value_compare, ByLastDigit>);
+  std::MultiSet<i32, std::Greater<i32>> multiSet = {1, 3, 3, 2};
+  printf("multiset %d %d %d\n", (int)multiSet.value_comp()(3, 1), (int)multiSet.value_comp()(1, 3),
+         (int)std::isSame<std::MultiSet<i32, std::Greater<i32>>::value_compare, std::Greater<i32>>);
+  std::Map<i32, std::String, ByLastDigit> map(ByLastDigit{4});
+  map[12] = "twelve";
+  map[31] = "thirty-one";
+  std::Map<i32, std::String, ByLastDigit>::value_compare byKey = map.value_comp();
+  auto first = map.begin();
+  auto second = std::next(first);
+  printf("map %d %d %s %s\n", (int)byKey(*first, *second), (int)byKey(*second, *first), first->second.c_str(), second->second.c_str());
+  printf("same key %d %d\n", (int)byKey(std::Pair<i32, std::String>(5, "zz"), std::Pair<i32, std::String>(15, "a")),
+         (int)byKey(std::Pair<i32, std::String>(15, "a"), std::Pair<i32, std::String>(5, "zz")));
+  std::MultiMap<i32, i32> multiMap = {{2, 0}, {1, 9}, {2, 5}};
+  auto byKeyOnly = multiMap.value_comp();
+  printf("multimap %d %d %d\n", (int)byKeyOnly(*multiMap.begin(), *std::next(multiMap.begin())),
+         (int)byKeyOnly(std::Pair<i32, i32>(2, 0), std::Pair<i32, i32>(2, 5)), (int)byKeyOnly(std::Pair<i32, i32>(2, 5), std::Pair<i32, i32>(2, 0)));
+  return 0;
+}

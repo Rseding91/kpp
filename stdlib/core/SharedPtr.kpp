@@ -35,6 +35,15 @@ bool sharedTryLock(SharedControl* control)
 template<typename T>
 void sharedDestroy(void* p) noexcept { delete (T*)p; }
 
+// What makeShared made: destroyed and its block given back as they were made (T's destructor, then freeBytes), never
+// through T's own operator delete, as std::make_shared's object is.
+template<typename T>
+void sharedDestroyMade(void* p) noexcept
+{
+  ((T*)p)->~T();
+  freeBytes(p, alignof(T));
+}
+
 // What EnableSharedFromThis<T> holds for any T, so that a SharedPtr of any type can set it: a
 // weak reference to the control block of the first SharedPtr that takes the object.
 struct EnableSharedFromThisBase
@@ -196,14 +205,17 @@ public:
   i32 use_count() const { return this.control ? this.control->strong.load() : 0; }
   i32 useCount() const { return this.use_count(); }
 
-  // A new control block for an object that has no owner yet; an object that derives from
-  // EnableSharedFromThis learns its owner.
+  // A new control block for an object that has no owner yet, made with new (destroy: as makeShared made it); an object
+  // that derives from EnableSharedFromThis learns its owner.
   template<typename U>
-  void own(U* object)
+  void own(U* object) { this.own(object, &sharedDestroy<U>); }
+
+  template<typename U>
+  void own(U* object, void (*destroy)(void*) noexcept)
   {
     this.pointer = object;
     this.control = new SharedControl();
-    this.control->destroy = &sharedDestroy<U>;
+    this.control->destroy = destroy;
     this.control->object = (void*)object;
     if constexpr (isBaseOf<EnableSharedFromThisBase, U>)
       object->adoptSharedSelf(this.control);
@@ -218,8 +230,20 @@ private:
   SharedControl* control = nullptr;
 };
 
+// A SharedPtr owning a new T made of the arguments (std::make_shared): built in a block of its own with the global
+// placement new, as make_shared's `::new (pv) T(args...)` ([util.smartptr.shared.create] 2.4), so that T's own operator
+// new is never called, and destroyed and given back the same way (sharedDestroyMade).
 template<typename T, typename... Args>
-SharedPtr<T> makeShared(Args&&... args) { return SharedPtr<T>(new T(forward<Args>(args)...)); }
+SharedPtr<T> makeShared(Args&&... args)
+{
+  void* place = allocateBytes(sizeof(T), alignof(T));
+  OwnedBlock block(place, alignof(T)); // given back when T's constructor throws
+  T* object = ::new (place) T(forward<Args>(args)...);
+  block.release();
+  SharedPtr<T> made;
+  made.own(object, &sharedDestroyMade<T>);
+  return made;
+}
 
 template<typename T>
 class WeakPtr

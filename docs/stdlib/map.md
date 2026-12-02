@@ -33,8 +33,10 @@ O(n). `count` in a multi container: O(log n + number found).
   `Map(first, last, compare)` (the entries of a range, as insert(first, last)), copy and move (the
   comparator is copied too). `= {...}` replaces the entries with the listed ones, as the list
   constructor builds them (the comparator stays).
-- `key_comp()`: a copy of the comparator. Types `key_type`, `mapped_type` (maps), `value_type`,
-  `key_compare`.
+- `key_comp()`: a copy of the comparator. `value_comp()`: what orders two entries, a copy of the
+  comparator for a set; for a map a `value_compare` holding one, whose call with two entries compares
+  their keys alone (std::map::value_compare, which only the map constructs). Types `key_type`,
+  `mapped_type` (maps), `value_type`, `key_compare`, `value_compare`.
 - `size()`, `empty()`, `begin()`, `end()`. Iterators are bidirectional; `*it` is the entry. The
   key of an entry must not be changed through an iterator (the order would break); the value may.
 - `find(key)`: an iterator to the entry with an equivalent key, or `end()`. In a multi container,
@@ -102,4 +104,4 @@ O(n). `count` in a multi container: O(log n + number found).
 kpp additions (not in C++): `insert(key, value)` returning whether the key was new (Map), and the
 camel-case spellings `lowerBound`, `upperBound`.
 
-*Differences from C++*: no `value_comp()`, and no allocator parameter.
+*Differences from C++*: no allocator parameter.

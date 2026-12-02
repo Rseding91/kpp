@@ -1,0 +1,101 @@
+// spec: makeShared builds the object as std::make_shared does, in a block of its own with the global placement new (`::new (pv) T(args...)`, [util.smartptr.shared.create] 2.4), and destroys it and gives the block back the same way: T's own operator new and operator delete are never called, not when the last owner goes and not when T's constructor throws, so a class whose operator new allocates elsewhere (OpenTTD's PoolItem's, in its pool) or is deleted is made as any other; makeUnique is `new T(args...)`, which calls them, in both; an object of EnableSharedFromThis made so finds its owner. Every line is what clang with libstdc++ prints for the C++ with std::make_shared, std::make_unique and std::enable_shared_from_this
+// found by the OpenTTD thread (2026-12-02): the library's makeShared was `SharedPtr<T>(new T(args...))` (docs/stdlib/sharedptr.md said so), a new-expression without :: that looks in T first: a class's own operator new and delete ran where C++ runs neither, silently, as the containers' placement new did (library/containers_build_elements_with_the_global_placement_new)
+extern "C" int printf(const char* format, ...);
+extern "C" void* malloc(usize size);
+extern "C" void free(void* block);
+
+i32 allocated = 0;
+i32 released = 0;
+
+struct Counted
+{
+  i32 value = 0;
+
+  static void* operator new(usize size)
+  {
+    ++allocated;
+    return malloc(size);
+  }
+
+  static void operator delete(void* block)
+  {
+    ++released;
+    free(block);
+  }
+};
+
+struct Throws
+{
+  Throws(i32 value) { throw value; }
+
+  static void* operator new(usize size)
+  {
+    ++allocated;
+    return malloc(size);
+  }
+
+  static void operator delete(void* block)
+  {
+    ++released;
+    free(block);
+  }
+};
+
+struct Pooled
+{
+  i32 value = 0;
+
+  static void* operator new(usize) = delete;
+};
+
+struct Session : std::EnableSharedFromThis<Session>
+{
+  i32 id = 0;
+
+  static void* operator new(usize size)
+  {
+    ++allocated;
+    return malloc(size);
+  }
+
+  static void operator delete(void* block)
+  {
+    ++released;
+    free(block);
+  }
+};
+
+void report(const char* what) { printf("%-12s allocated %d released %d\n", what, allocated, released); }
+
+int main()
+{
+  {
+    std::SharedPtr<Counted> shared = std::makeShared<Counted>(Counted{4});
+    std::SharedPtr<Counted> other = shared;
+    printf("value %d owners %d\n", other->value, (int)shared.use_count());
+  }
+  report("make_shared");
+  try
+  {
+    std::makeShared<Throws>(1);
+  }
+  catch (i32 thrown)
+  {
+    printf("thrown %d\n", thrown);
+  }
+  report("throwing");
+  std::SharedPtr<Pooled> pooled = std::makeShared<Pooled>(Pooled{7});
+  printf("pooled %d\n", pooled->value);
+  {
+    std::SharedPtr<Session> session = std::makeShared<Session>();
+    std::SharedPtr<Session> again = session->sharedFromThis();
+    printf("session owners %d same %d\n", (int)session.use_count(), (int)(again.get() == session.get()));
+  }
+  report("session");
+  {
+    std::UniquePtr<Counted> unique = std::makeUnique<Counted>(Counted{5});
+    printf("unique %d\n", unique->value);
+  }
+  report("make_unique");
+  return 0;
+}

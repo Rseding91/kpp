@@ -35,7 +35,10 @@ Members:
 - `swap(other)`.
 - `element_type`: T.
 
-`makeShared<T>(args...)`: `SharedPtr<T>(new T(args...))`, with the arguments forwarded.
+`makeShared<T>(args...)`: a SharedPtr owning a new T made of the arguments, forwarded, in a block of its own with the
+global placement new (std::make_shared's `::new (pv) T(args...)`), and destroyed and given back the same way: T's own
+operator new and operator delete are never called, not when its constructor throws either
+(library/make_shared_never_calls_the_classs_operator_new). A `SharedPtr(new T(...))` deletes its object with `delete`.
 
 ## WeakPtr
 

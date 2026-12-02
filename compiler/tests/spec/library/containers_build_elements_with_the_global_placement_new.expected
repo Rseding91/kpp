@@ -1,0 +1,7 @@
+vector         placed 0
+deque          placed 0
+lists          placed 0
+set            placed 0
+optional       placed 0
+construct_at   placed 0
+vector 6 0 1, deque 3, list 2, forward 2, set 2, optional 0, buffer 5 0 1, pins 4 3 5

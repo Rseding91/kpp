@@ -384,7 +384,7 @@ OutIt setIntersection(It1 first1, It1 last1, It2 first2, It2 last2, OutIt out) {
 
 // Builds a T at p from args (T(args...)); returns p.
 template<typename T, typename... Args>
-T* constructAt(T* p, Args&&... args) { return new (p) T(forward<Args>(args)...); }
+T* constructAt(T* p, Args&&... args) { return ::new (p) T(forward<Args>(args)...); }
 
 template<typename T>
 void destroyAt(T* p) { p->~T(); }
@@ -404,9 +404,9 @@ It destroyN(It first, Size n)
   return first;
 }
 
-// (default-initialized, as `new (p) T`)
+// (default-initialized, as `::new (p) T`)
 template<typename T>
-void defaultConstructAt(T* p) { new (p) T; }
+void defaultConstructAt(T* p) { ::new (p) T; }
 
 template<typename It>
 void uninitializedDefaultConstruct(It first, It last)

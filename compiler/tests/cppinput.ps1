@@ -4,8 +4,9 @@
 # forms are the ones code bases beside Factorio's use (Unreal Engine's, 2026-11-20), written here by hand.
 # A case of several files has the others in NAME.files\ (its headers too, a .h converted as well), which convert
 # beside it and run with it. A case's NAME.options holds options of its conversion (`--convert-define UNICODE`: a wide
-# build's Windows names), a file of cppinput\ given by its name (`--convert-predefines NAME.predefines`). run_tests.cmd
-# runs it.
+# build's Windows names), a file of cppinput\ given by its name (`--convert-predefines NAME.predefines`). A case the
+# conversion refuses has NAME.errors instead of NAME.expected.kpp: the conversion returns 1, and each line of
+# NAME.errors ends a line it wrote (an error, after its file's directory). run_tests.cmd runs it.
 param([string]$KppExe = "$PSScriptRoot\..\build\kpp.exe")
 $ErrorActionPreference = 'Stop'
 $work = Join-Path $PSScriptRoot '..\build\tests\cppinput'
@@ -32,6 +33,20 @@ foreach ($case in $cases)
     $file = Join-Path "$PSScriptRoot\cppinput" $_
     if ($_ -notmatch '^-' -and (Test-Path -LiteralPath $file -PathType Leaf)) { $file } else { $_ }
   })
+  $errors = Join-Path $PSScriptRoot "cppinput\$name.errors"
+  if (Test-Path $errors)
+  {
+    # (through cmd: PowerShell's own redirection of a native command's stderr wraps long lines)
+    $ErrorActionPreference = 'Continue'
+    $quoted = @($options | ForEach-Object { "`"$_`"" }) -join ' '
+    cmd /c "`"$KppExe`" --no-std --quiet --convert `"$out`" --ext $extensions $quoted `"$in`" > `"$work\$name\log.txt`" 2>&1"
+    $code = $LASTEXITCODE
+    $ErrorActionPreference = 'Stop'
+    $lines = @([IO.File]::ReadAllText("$work\$name\log.txt") -split "`r?`n")
+    $missing = @(Get-Content $errors | Where-Object { $_ -ne '' } | Where-Object { $want = $_; -not @($lines | Where-Object { $_.EndsWith($want, [StringComparison]::Ordinal) }).Count })
+    if ($code -ne 1 -or $missing.Count) { $failed += "${name}: the conversion returned $code (1 expected), no line it wrote ends with: $($missing -join ' | ') (it wrote: $($lines -join ' | '))" }
+    continue
+  }
   $ErrorActionPreference = 'Continue' # (kpp writes its errors to stderr)
   $log = & $KppExe --no-std --quiet --convert $out --ext $extensions @options $in 2>&1 | Out-String
   $ErrorActionPreference = 'Stop'

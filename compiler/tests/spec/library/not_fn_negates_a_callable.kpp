@@ -1,0 +1,47 @@
+// spec: std::notFn(f) (std::not_fn) is a callable holding a copy of f whose call with arguments is the negation of f's with them, through std::invoke: of a function, a lambda of two parameters, a pointer to a member function, an object whose call changes it, a const one, and an rvalue one, which calls the copy as an rvalue; std::adjacentFind given one finds the first neighbours its predicate does not hold for (clang's C++ with std::not_fn prints the same)
+// found by the OpenTTD thread (2026-12-02): the library had no notFn, so OpenTTD's window_gui.h AllEqual, `return std::adjacent_find(begin, end, std::not_fn(pred)) == end;`, was "'not_fn' is not declared"
+struct Gauge
+{
+  i32 level = 0;
+
+  bool empty() const { return this.level == 0; }
+};
+
+struct Above
+{
+  i32 limit = 2;
+  i32 calls = 0;
+
+  bool operator()(i32 v)
+  {
+    ++this.calls;
+    return v > this.limit + this.calls;
+  }
+};
+
+struct Once
+{
+  bool operator()() & { return true; }
+  bool operator()() && { return false; }
+};
+
+bool isEven(i32 v) { return v % 2 == 0; }
+
+i32 main()
+{
+  auto odd = std::notFn(isEven);
+  auto notLess = std::notFn([](i32 a, i32 b) { return a < b; });
+  auto full = std::notFn(&Gauge::empty);
+  auto atMost = std::notFn(Above());
+  const auto constOdd = std::notFn([](i32 v) { return v % 2 == 0; });
+  std::println(odd(3), " ", odd(4), " ", notLess(1, 2), " ", notLess(2, 1), " ", full(Gauge(5)), " ", full(Gauge()), " ", constOdd(5));
+  bool first = atMost(5);
+  bool second = atMost(5);
+  bool third = atMost(5);
+  auto kept = std::notFn(Once());
+  std::println(first, " ", second, " ", third, " ", kept(), " ", std::notFn(Once())());
+  std::Vector<i32> values = {4, 4, 4, 7, 4};
+  auto differs = std::adjacentFind(values.begin(), values.end(), std::notFn([](i32 a, i32 b) { return a == b; }));
+  std::println(differs - values.begin(), " ", std::adjacentFind(values.begin(), values.begin() + 3, std::notFn([](i32 a, i32 b) { return a == b; })) == values.begin() + 3);
+  return 0;
+}

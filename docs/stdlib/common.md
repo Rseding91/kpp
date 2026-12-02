@@ -41,6 +41,11 @@ malloc's 16 bytes (`struct alignas(64)`) are taken with that alignment, as a new
 type takes one (_aligned_malloc on Windows, aligned_alloc elsewhere), and given back as they were
 taken.
 
+The library builds every element it holds, in a container, an Optional, or through constructAt and the uninitialized
+algorithms, with the global placement new (`::new (p) T(...)`, std::construct_at's, which allocator_traits::construct
+calls): an element class's own operator new is never called, so a class that declares a placement operator new, or
+deletes it, is held as any other (library/containers_build_elements_with_the_global_placement_new).
+
 ## Element requirements
 
 An element type needs a destructor and a move constructor; operations that copy elements (copying

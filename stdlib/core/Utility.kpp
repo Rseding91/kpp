@@ -41,7 +41,7 @@ void relocate(T* destination, T* source, i64 count)
 {
   for (i64 i = 0; i < count; ++i)
   {
-    new (destination + i) T(move(source[i]));
+    ::new (destination + i) T(move(source[i]));
     source[i].~T();
   }
 }
@@ -51,7 +51,7 @@ void relocateBackward(T* destination, T* source, i64 count)
 {
   for (i64 i = count; i-- > 0;)
   {
-    new (destination + i) T(move(source[i]));
+    ::new (destination + i) T(move(source[i]));
     source[i].~T();
   }
 }
@@ -67,7 +67,7 @@ void destroyObjects(void* first, i64 count)
 }
 
 // Objects built one at a time into unconstructed memory, in order, each by
-// `built.add(new (first + built.count()) T(args))`, counted once its constructor returned (the caller
+// `built.add(::new (first + built.count()) T(args))`, counted once its constructor returned (the caller
 // builds it, so that no element type instantiates a function per argument list). Unless the builder
 // keeps them, the destructor destroys the ones built through destroy (destroyObjects<T>), so that a
 // constructor that throws leaves no object behind: the containers' exception safety, written with a
@@ -142,7 +142,7 @@ void relocateApart(T* destination, T* source, i64 count)
   {
     BuiltObjects built(destroyObjects<T>);
     for (i64 i = 0; i < count; ++i)
-      built.add(new (destination + i) T(move(source[i])));
+      built.add(::new (destination + i) T(move(source[i])));
     built.keep();
     for (i64 i = 0; i < count; ++i)
       source[i].~T();
@@ -165,7 +165,7 @@ void relocateIfNoexcept(T* destination, T* source, i64 count)
     // (nothing throws: one pass, and no guard to instantiate)
     for (i64 i = 0; i < count; ++i)
     {
-      new (destination + i) T(static_cast<const T&>(source[i]));
+      ::new (destination + i) T(static_cast<const T&>(source[i]));
       source[i].~T();
     }
   }
@@ -173,7 +173,7 @@ void relocateIfNoexcept(T* destination, T* source, i64 count)
   {
     BuiltObjects built(destroyObjects<T>);
     for (i64 i = 0; i < count; ++i)
-      built.add(new (destination + i) T(static_cast<const T&>(source[i])));
+      built.add(::new (destination + i) T(static_cast<const T&>(source[i])));
     built.keep();
     for (i64 i = 0; i < count; ++i)
       source[i].~T();

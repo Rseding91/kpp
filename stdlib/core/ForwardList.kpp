@@ -216,7 +216,7 @@ public:
   {
     ForwardNode<T>* node = (ForwardNode<T>*)allocateBytes(sizeof(ForwardNode<T>), alignof(ForwardNode<T>));
     OwnedBlock block(node, alignof(ForwardNode<T>)); // freed when the element's constructor throws
-    new (&node->value) T(forward<Args>(args)...);
+    ::new (&node->value) T(forward<Args>(args)...);
     block.release();
     node->next = position.node->next;
     position.node->next = node;

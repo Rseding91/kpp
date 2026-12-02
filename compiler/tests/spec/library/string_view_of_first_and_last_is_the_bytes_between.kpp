@@ -1,0 +1,35 @@
+// spec: a StringView of a [first, last) pair of pointers is the bytes between them, as std::string_view's constructor of an iterator and a sentinel ([string.view.cons]): data() is first and size() last - first; a char array's std::begin and std::end view all of it, its zeros too, a Span's, a String's and a Vector's begin() and end() view their bytes, a char* and a const char* make a pair, first == last is an empty view at first, and (text, 0) is still a count. Every line is what clang with libstdc++ prints for the C++ with std::string_view, std::span, std::string and std::vector
+// found by the OpenTTD thread (2026-12-02): fileio.cpp's `StrMakeValid(std::string_view(buffer.begin(), buffer.end()))` of an std::span<char> and gamelog_sl.cpp's `std::string_view(std::begin(revision_text), std::end(revision_text))` of a char array were "no constructor of std::StringView takes (char*, char*)"
+extern "C" int printf(const char* format, ...);
+
+void text(const char* what, std::StringView v)
+{
+  printf("%-8s %d [", what, (int)v.size());
+  for (char c : v)
+    printf("%c", c == 0 ? '0' : c);
+  printf("]\n");
+}
+
+int main()
+{
+  char buffer[8] = "ab";
+  text("array", std::StringView(std::begin(buffer), std::end(buffer)));
+  std::Span<char> span(buffer, 3);
+  text("span", std::StringView(span.begin(), span.end()));
+  const char* raw = "hello world";
+  std::StringView hello(raw, raw + 5);
+  text("pointers", hello);
+  printf("data is first %d\n", (int)(hello.data() == raw));
+  std::String owned = "owned text";
+  text("string", std::StringView(owned.begin() + 6, owned.end()));
+  std::Vector<char> letters = {'x', 'y', 'z'};
+  text("vector", std::StringView(letters.begin(), letters.end() - 1));
+  char* first = buffer;
+  const char* last = buffer + 2;
+  text("mixed", std::StringView(first, last));
+  std::StringView none(raw + 3, raw + 3);
+  text("empty", none);
+  printf("empty at first %d %d\n", (int)none.empty(), (int)(none.data() == raw + 3));
+  text("count 0", std::StringView(raw, 0));
+  return 0;
+}

@@ -599,7 +599,7 @@ public:
       throwLengthError("map/set too long");
     RbNode<E>* node = (RbNode<E>*)allocateBytes(sizeof(RbNode<E>), alignof(RbNode<E>));
     OwnedBlock block(node, alignof(RbNode<E>)); // freed when the entry's constructor throws
-    new (&node->entry) E(forward<Args>(args)...);
+    ::new (&node->entry) E(forward<Args>(args)...);
     block.release();
     return node;
   }
@@ -687,7 +687,7 @@ private:
   {
     RbNode<E>* node = (RbNode<E>*)allocateBytes(sizeof(RbNode<E>), alignof(RbNode<E>));
     OwnedBlock block(node, alignof(RbNode<E>));
-    new (&node->entry) E(((const RbNode<E>*)source)->entry);
+    ::new (&node->entry) E(((const RbNode<E>*)source)->entry);
     block.release();
     node->red = source->red;
     node->parent = parent;
@@ -841,6 +841,23 @@ struct SetKey
   static const T& of(const T& entry) { return entry; }
 };
 
+// What a Map's and a MultiMap's value_comp() gives (std::map::value_compare): it orders two entries by their keys
+// alone, with a copy of the container's comparator, which only the containers make.
+template<typename K, typename V, typename Compare>
+class MapValueCompare
+{
+public:
+  bool operator()(const Pair<K, V>& a, const Pair<K, V>& b) const { return this.comp(a.first, b.first); }
+
+protected: // as std::map::value_compare's comp and constructor
+  template<typename, typename, typename> friend class Map;
+  template<typename, typename, typename> friend class MultiMap;
+
+  MapValueCompare(const Compare& comp) : comp(comp) {}
+
+  Compare comp;
+};
+
 // An ordered map with unique keys: entries are Pair<K, V> in key order, ordered by Compare.
 template<typename K, typename V, typename Compare = Less<K>>
 class Map
@@ -860,6 +877,7 @@ public:
   using key_type = K;
   using mapped_type = V;
   using key_compare = Compare;
+  using value_compare = MapValueCompare<K, V, Compare>;
 
   Map() {}
   Map(const Compare& compare) : tree(compare) {}
@@ -897,6 +915,7 @@ public:
   const_reverse_iterator crbegin() const { return this.rbegin(); }
   const_reverse_iterator crend() const { return this.rend(); }
   Compare key_comp() const { return this.tree.keyCompare(); }
+  value_compare value_comp() const { return value_compare(this.tree.keyCompare()); }
 
   // The lookups by K, and by any other type: with a transparent comparator that key itself is
   // compared, otherwise it is converted to K first.
@@ -1219,6 +1238,7 @@ public:
   using const_reverse_iterator = ReverseIterator<RbIterator<const T>>;
   using key_type = T;
   using key_compare = Compare;
+  using value_compare = Compare;
 
   Set() {}
   Set(const Compare& compare) : tree(compare) {}
@@ -1252,6 +1272,7 @@ public:
   auto crbegin() const { return this.rbegin(); }
   auto crend() const { return this.rend(); }
   Compare key_comp() const { return this.tree.keyCompare(); }
+  Compare value_comp() const { return this.tree.keyCompare(); }
 
   // The lookups by T, and by any other type: with a transparent comparator that key itself is
   // compared, otherwise it is converted to T first.
@@ -1436,6 +1457,7 @@ public:
   using key_type = K;
   using mapped_type = V;
   using key_compare = Compare;
+  using value_compare = MapValueCompare<K, V, Compare>;
 
   MultiMap() {}
   MultiMap(const Compare& compare) : tree(compare) {}
@@ -1469,6 +1491,7 @@ public:
   auto crbegin() const { return this.rbegin(); }
   auto crend() const { return this.rend(); }
   Compare key_comp() const { return this.tree.keyCompare(); }
+  value_compare value_comp() const { return value_compare(this.tree.keyCompare()); }
 
   // The lookups by K, and by any other type as in Map.
   iterator find(const K& key) { return this.tree.find(key); }
@@ -1644,6 +1667,7 @@ public:
   using const_reverse_iterator = ReverseIterator<RbIterator<const T>>;
   using key_type = T;
   using key_compare = Compare;
+  using value_compare = Compare;
 
   MultiSet() {}
   MultiSet(const Compare& compare) : tree(compare) {}
@@ -1675,6 +1699,7 @@ public:
   auto crbegin() const { return this.rbegin(); }
   auto crend() const { return this.rend(); }
   Compare key_comp() const { return this.tree.keyCompare(); }
+  Compare value_comp() const { return this.tree.keyCompare(); }
 
   // The lookups by T, and by any other type as in Set.
   const_iterator find(const T& value) const { return this.tree.find(value); }

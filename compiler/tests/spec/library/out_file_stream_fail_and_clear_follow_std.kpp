@@ -1,0 +1,57 @@
+// spec: OutFileStream's fail() and clear() are std::ofstream's: fail() is true after a failure (a file that did not open, a write with no file, an open of an open stream, a close of a closed one) and false while nothing failed (default constructed, opened, written and flushed, closed once), `!out` is fail() as `if (out)` is its negation; clear() forgets the failure, so a stream with a file writes again and one without fails at its next write; a moved stream takes its state along. Every line is what clang with libstdc++ prints (the C++ with std::ofstream in binary mode)
+// found by the OpenTTD thread (2026-12-02): ini.cpp's `std::ofstream os(...); if (os.fail()) return false;` was "std::OutFileStream has no member 'fail'"
+extern "C" import "stdio.h";
+
+void state(const char* label, const std::OutFileStream& out)
+{
+  bool asBool = false;
+  if (out)
+    asBool = true;
+  printf("%-24s bool %d not %d good %d fail %d\n", label, (int)asBool, (int)!out, (int)out.good(), (int)out.fail());
+}
+
+const char* path = "out_file_stream_fail_and_clear_follow_std.bin";
+
+i32 main()
+{
+  std::OutFileStream none;
+  state("default constructed", none);
+  none.write("x", 1);
+  state("write with no file", none);
+  none.clear();
+  state("cleared", none);
+  std::OutFileStream missing("out_file_stream_fail_and_clear_follow_std_missing/file.bin");
+  state("missing directory", missing);
+  missing.clear();
+  state("missing: cleared", missing);
+  missing.write("x", 1);
+  state("missing: write", missing);
+  std::OutFileStream out(path);
+  state("opened", out);
+  out.write("first\n", 6);
+  out.flush();
+  state("written and flushed", out);
+  out.open(path);
+  state("open while open", out);
+  out.write("lost\n", 5);
+  state("write after failing", out);
+  out.clear();
+  state("cleared", out);
+  out.write("second\n", 7);
+  state("written after clearing", out);
+  out.close();
+  state("closed", out);
+  out.close();
+  state("closed twice", out);
+  std::OutFileStream moved(std::move(out));
+  state("moved, failed", moved);
+  moved.clear();
+  state("moved, cleared", moved);
+  FILE* f = fopen(path, "rb");
+  char text[32] = {};
+  usize count = fread(text, 1, sizeof(text) - 1, f);
+  fclose(f);
+  remove(path);
+  printf("file: %d bytes, %s", (int)count, text);
+  return 0;
+}

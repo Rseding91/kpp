@@ -52,3 +52,10 @@ Thread runs its function through it) and returns what that call returns:
 - f is a pointer to a data member of C: the result is that member of the one argument, found the
   same way, as a reference (assignable through when the object is).
 - Otherwise f is called with all the arguments, forwarded as they were given.
+
+# notFn
+
+`notFn(f)` (what `std::not_fn` converts to) is a `NotFn<F>`, F the decayed type of f: a callable holding its own
+copy of f (moved from an rvalue), whose call with args returns `!invoke(f, args...)` (invoke above, so f may be a
+pointer to a member), with the copy as const as the NotFn and an rvalue when the NotFn is one. It is copyable and
+movable when F is, and a call that changes f's state changes the copy's, which the next call sees.

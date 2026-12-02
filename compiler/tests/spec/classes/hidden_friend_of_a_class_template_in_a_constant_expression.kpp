@@ -1,0 +1,84 @@
+// spec: a constant expression calls a hidden friend of a class template's instance (a function defined in a mixin the operand's class derives from, `friend constexpr TType operator-(const TType& lhs, const TBaseType& rhs)`) with that instance's arguments, as a call at run time does: a constexpr variable of `END - 1`, a static constexpr member of a class template of `This::ORIGINAL_END_YEAR - 1` read through a class derived from it, `year == 0` in a constexpr function, `<` and `!=` rewritten over the friend `<=>` and `==`, a friend called by name (`twice(LATER)`), and the friends of two instances of one mixin (Year's of i32, Tick's of i64) each with its own; static_asserts hold them. The output is what clang prints for the same C++
+// found by the OpenTTD thread (2026-12-02): timer_game_common.h's `static constexpr typename TimerGame<T>::Year DEF_END_YEAR{ORIGINAL_END_YEAR - 1};` was "the constexpr variable DEF_END_YEAR of CalendarTime::super is no constant the compiler could evaluate" (the interpreter chose no function where an operand's class had friends of an instance, whose class arguments it did not pass on), and MAX_DATE's and DAYS_TILL_ORIGINAL_BASE_YEAR's too
+// openttd: core/strong_typedef_type.hpp's StrongType::Compare and StrongType::Integer mixins, which the timer's Year and Date derive from: 5 of its build's errors
+extern "C" int printf(const char* format, ...);
+
+struct Compare
+{
+  template<typename TType, typename TBaseType>
+  struct mixin
+  {
+    friend constexpr bool operator==(const TType& lhs, const TType& rhs) { return lhs.value == rhs.value; }
+    friend constexpr bool operator==(const TType& lhs, const TBaseType& rhs) { return lhs.value == rhs; }
+    friend constexpr auto operator<=>(const TType& lhs, const TType& rhs) { return lhs.value <=> rhs.value; }
+  };
+};
+
+struct Integer
+{
+  template<typename TType, typename TBaseType>
+  struct mixin
+  {
+    friend constexpr TType operator+(const TType& lhs, const TBaseType& rhs) { return TType(lhs.value + rhs); }
+    friend constexpr TType operator-(const TType& lhs, const TBaseType& rhs) { return TType(lhs.value - rhs); }
+    friend constexpr TBaseType twice(const TType& t) { return t.value + t.value; }
+  };
+};
+
+template<typename TBaseType, typename TTag, typename... TProperties>
+class Typedef : public TProperties::mixin<Typedef<TBaseType, TTag, TProperties...>, TBaseType>...
+{
+public:
+  constexpr Typedef() = default;
+  constexpr Typedef(const TBaseType& value) : value(value) {}
+
+  constexpr TBaseType base() const { return this.value; }
+
+  friend struct Compare;
+  friend struct Integer;
+
+protected:
+  TBaseType value{};
+};
+
+using Year = Typedef<i32, struct YearTag, Compare, Integer>;
+using Tick = Typedef<i64, struct TickTag, Compare, Integer>;
+
+constexpr Year END{2051};
+constexpr Year DEF_END{END - 1};
+constexpr Tick LATER{Tick(40) + 2};
+
+constexpr i32 leapYears(Year year)
+{
+  i32 y = year.base();
+  return year == 0 ? 0 : (y - 1) / 4 - (y - 1) / 100 + (y - 1) / 400 + 1;
+}
+
+template<class T>
+class TimerConst
+{
+public:
+  static constexpr Year ORIGINAL_END_YEAR{2051};
+  static constexpr Year DEF_END_YEAR{This::ORIGINAL_END_YEAR - 1};
+  static constexpr i32 LEAP_YEARS = leapYears(This::DEF_END_YEAR + 1);
+};
+
+struct Calendar;
+
+class CalendarTime : public TimerConst<Calendar>
+{
+};
+
+static_assert(DEF_END.base() == 2050);
+static_assert(DEF_END == 2050 && DEF_END != END && DEF_END < END);
+static_assert(LATER.base() == 42 && LATER == 42);
+static_assert(twice(DEF_END) == 4100 && twice(LATER) == 84);
+static_assert(CalendarTime::DEF_END_YEAR.base() == 2050);
+static_assert(leapYears(Year(0)) == 0 && leapYears(Year(2000)) == 485);
+
+int main()
+{
+  printf("%d %d %lld %d %d %d %lld\n", DEF_END.base(), CalendarTime::DEF_END_YEAR.base(), (long long)LATER.base(), CalendarTime::LEAP_YEARS,
+         leapYears(Year(0)), (int)(DEF_END < END), (long long)twice(LATER));
+  return 0;
+}

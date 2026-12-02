@@ -154,8 +154,9 @@ game, and Filesystem's path).
 
 std::string_view's interface: a borrowed slice of bytes (`data()`, `size()`), not owning them and not
 zero-terminated, valid while what it was made from is. From nothing (no bytes: `data()` is null), a
-`const char*` (its zero-terminated text; a null pointer gives an empty view), `(text, count)` or a
-String; `String(view)` copies it. `"text"sv` is a view of the literal's bytes, its zeros too (C++'s
+`const char*` (its zero-terminated text; a null pointer gives an empty view), `(text, count)`, a
+`[first, last)` pair of `const char*` (the bytes between them, as String's pair) or a String;
+`String(view)` copies it. `"text"sv` is a view of the literal's bytes, its zeros too (C++'s
 `operator""sv`, as `"text"s` above). Member types as common.md's, with `iterator` and `const_iterator`
 `const char*`; `npos`, the largest size.
 
