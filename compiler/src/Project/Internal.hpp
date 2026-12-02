@@ -8,6 +8,7 @@
 #include "source.hpp"
 #include "target.hpp"
 #include "config.hpp"
+#include "Project/UserSettings.hpp"
 #include <algorithm>
 #include <atomic>
 #include <map>

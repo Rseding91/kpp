@@ -34,7 +34,7 @@ namespace projects
           "  std::println(\"Hello from kpp\");\n"
           "  return 0;\n"
           "}\n");
-    write(directory / ".gitignore", "build/\n.vscode/\n");
+    write(directory / ".gitignore", "build/\n.vscode/\nbuild.kpp.user\n"); // (build.kpp.user: each person's own, UserSettings.hpp)
     return 0;
   }
 

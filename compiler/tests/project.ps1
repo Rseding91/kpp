@@ -33,7 +33,7 @@ function Kpp([string[]]$arguments)
 
 # The sections, each started as `project.ps1 -Section NAME`, its output kept and shown in this order,
 # its exit code its failures; one that stops on an error of its own (not a Fail) is a failure too.
-$sections = 'basic', 'clibs', 'libraries', 'syslibs', 'matrix', 'sanitize', 'outside', 'runfile', 'measure', 'paths', 'readonly', 'linkinputs', 'pch', 'buildinfo', 'commands'
+$sections = 'basic', 'clibs', 'libraries', 'syslibs', 'matrix', 'sanitize', 'outside', 'runfile', 'measure', 'paths', 'readonly', 'linkinputs', 'pch', 'buildinfo', 'commands', 'usersettings'
 function Run([string]$name) { return $Section -eq $name }
 if (-not $Section)
 {
@@ -1349,6 +1349,85 @@ if (Run 'commands')
     $output = (Kpp @('--no-server')) -join "`n"
     if ($code -eq 0 -or -not $output.Contains('things: a kpp library''s build.kpp declares no command step (a, of app)')) { Fail "commands: a library with a step: exit $code`n$output" }
     if (Test-Path 'out\never.txt') { Fail 'commands: out\never.txt is there' }
+  }
+  finally { Pop-Location }
+}
+# build.kpp.user (docs/build.md, "build.kpp.user"; Project/UserSettings.hpp): a project's first command writes it with
+# each setting's default, maxConfigurationsInMemory = 2, and says so. Its compile servers keep the project within it, each
+# checking every 2 s (server.cpp, beyondProjectLimit): two targets built in debug, release and third, and debug's two
+# servers exit, each log's last line saying why; app built in debug again makes release the configuration built least
+# recently, and both its servers exit; the limit lowered to 1 leaves debug's alone; an error in the file builds nothing.
+# (CI's Linux step "a project's configurations within build.kpp.user's limit" checks the same.)
+if (Run 'usersettings')
+{
+  $settings = Join-Path $work 'usersettings'
+  New-Item -ItemType Directory -Force "$settings\src\app", "$settings\src\tool" | Out-Null
+  Push-Location $settings
+  try
+  {
+    Set-Content 'build.kpp' "void build(Project& project)`n{`n  project.executable(`"app`", {`"src/app`"});`n  project.executable(`"tool`", {`"src/tool`"});`n  project.configuration(`"third`", `"debug`");`n}"
+    foreach ($target in 'app', 'tool') { Set-Content "src\$target\main.kpp" "int main() { std::println(`"$target`"); return 0; }" }
+    $serverDirectory = Join-Path ([IO.Path]::GetTempPath()) 'kpp-server'
+    # The project's servers that run, CONFIGURATION\TARGET.exe to its key: each record (KEY.args, server.cpp: its
+    # directory, then its arguments, each ended by a zero) whose --exe is under build\, its copy kpp-server-KEY.exe running.
+    function Cells()
+    {
+      $running = @{}
+      foreach ($process in @(Get-Process))
+      {
+        $path = $process.Path
+        if ($path -and (Split-Path -Leaf $path) -match '^kpp-server-([0-9a-f]{16})\.exe$') { $running[$Matches[1]] = $true }
+      }
+      $cells = @{}
+      foreach ($record in @(Get-ChildItem (Join-Path $serverDirectory '*.args') -ErrorAction SilentlyContinue))
+      {
+        if (-not $running.ContainsKey($record.BaseName)) { continue }
+        try { $parts = [IO.File]::ReadAllText($record.FullName) -split "`0" } catch { continue }
+        $at = [array]::IndexOf($parts, '--exe')
+        if ($at -ge 0 -and $parts[$at + 1].StartsWith("$settings\build\", [StringComparison]::OrdinalIgnoreCase)) { $cells[$parts[$at + 1].Substring($settings.Length + 7)] = $record.BaseName }
+      }
+      return $cells
+    }
+    function Running() { return (@((Cells).Keys) | Sort-Object) -join ' ' }
+    # A wait of up to 30 s for the servers that run to be these.
+    function WaitFor([string]$expected, [string]$after)
+    {
+      $deadline = (Get-Date).AddSeconds(30)
+      while (($running = Running) -ne $expected -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 500 }
+      if ($running -ne $expected) { Fail "build.kpp.user's limit, after $after`: the servers that run are [$running], not [$expected]" }
+    }
+    $output = (Kpp @('debug')) -join "`n"
+    $written = Get-Content 'build.kpp.user' -Raw -ErrorAction SilentlyContinue
+    if ($code -ne 0 -or $output -notmatch [regex]::Escape("kpp: wrote $settings\build.kpp.user, your settings for building this project, each at its default") -or
+        $written -notmatch '(?m)^maxConfigurationsInMemory = 2\r?$')
+    { Fail "the first build did not write build.kpp.user with maxConfigurationsInMemory = 2: exit $code`n$output`n$written" }
+    $output = (Kpp @('release')) -join "`n"
+    if ($code -ne 0) { Fail "kpp release: exit $code`n$output" }
+    Start-Sleep -Seconds 3 # (a check of each server's, which keeps both configurations)
+    WaitFor 'debug\app.exe debug\tool.exe release\app.exe release\tool.exe' 'debug and release'
+    $debug = @((Cells).GetEnumerator() | Where-Object { $_.Key -like 'debug\*' } | ForEach-Object { $_.Value })
+    $output = (Kpp @('third')) -join "`n"
+    if ($code -ne 0) { Fail "kpp third: exit $code`n$output" }
+    WaitFor 'release\app.exe release\tool.exe third\app.exe third\tool.exe' 'debug, release and third'
+    # (read before app's debug build, whose server, of the same key, writes the same log)
+    $why = "the project's configuration debug was used before 2 of its others (release, third), and its build.kpp.user keeps 2 (maxConfigurationsInMemory): exiting"
+    if ($debug.Count -ne 2) { Fail "build.kpp.user's limit: debug's servers were $($debug.Count), not 2" }
+    foreach ($key in $debug)
+    {
+      $last = "$(Get-Content (Join-Path $serverDirectory "$key.log") -Tail 1 -ErrorAction SilentlyContinue)"
+      if (-not $last.EndsWith($why)) { Fail "build.kpp.user's limit: debug's server $key ended, its log's last line '$last', not '$why'" }
+    }
+    $output = (Kpp @('app', 'debug')) -join "`n"
+    if ($code -ne 0) { Fail "kpp app debug: exit $code`n$output" }
+    WaitFor 'debug\app.exe third\app.exe third\tool.exe' 'app built in debug again'
+    (Get-Content 'build.kpp.user' -Raw).Replace('maxConfigurationsInMemory = 2', 'maxConfigurationsInMemory = 1') | Set-Content -NoNewline 'build.kpp.user'
+    WaitFor 'debug\app.exe' 'the limit lowered to 1'
+    Set-Content 'build.kpp.user' 'maxConfigurationsInMemory = 0'
+    $output = (Kpp @('debug')) -join "`n"
+    if ($code -ne 1 -or $output -notmatch [regex]::Escape("$settings\build.kpp.user:1: error: maxConfigurationsInMemory is a whole number from 1 to 1000, not ``0``") -or
+        $output -match 'kpp: built')
+    { Fail "an error in build.kpp.user: exit $code`n$output" }
+    Kpp @('--stop-server') | Out-Null
   }
   finally { Pop-Location }
 }
