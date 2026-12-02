@@ -2135,8 +2135,8 @@ auto GlobalScope::Impl::variableTemplateSource(VariableDecl* v, const NamePart& 
   {
     size_t i = given.size() + packElements.size();
     Decl* param = v->templateParams[std::min(i, n - 1)];
-    EarlierArguments earlier{v->templateParams, Span<const Ty* const>{given.data(), uint32_t(given.size())}};
-    const Ty* a = templateArgument(written, param, ctx, depth + 1, &earlier);
+    EarlierArguments earlier = EarlierArguments::of(v->templateParams, Span<const Ty* const>{given.data(), uint32_t(given.size())});
+    const Ty* a = templateArgument(written, param, ctx, depth + 1, earlier.get());
     if (!a || !a->isKnown() || (types.isDependent(a) && !dependent))
       return nullptr;
     std::vector<const Ty*> elements;
@@ -2160,8 +2160,7 @@ auto GlobalScope::Impl::variableTemplateSource(VariableDecl* v, const NamePart& 
   {
     auto* p = static_cast<TemplateParamDecl*>(v->templateParams[i]);
     TypeContext dctx{lexicalScopeOf(v), &own, &bound, v->file ? v->file->tokens : nullptr, v->file ? v->file->text : std::string_view()};
-    EarlierArguments earlier{{}, {}, &bound};
-    const Ty* t = p->defaultArg ? templateArgument(p->defaultArg, p, dctx, depth + 1, &earlier) : nullptr;
+    const Ty* t = p->defaultArg ? templateArgument(p->defaultArg, p, dctx, depth + 1) : nullptr;
     if (!t || !t->isKnown() || (types.isDependent(t) && !dependent))
       return nullptr; // `isX<A>` naming fewer arguments than the template has, and no default
     bound.pairs.push_back({p, t});

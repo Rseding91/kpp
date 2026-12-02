@@ -116,8 +116,8 @@ auto GlobalScope::Impl::variableSpecialization(VariableDecl* primary, const std:
         continue;
       }
       Decl* param = primary->templateParams.empty() ? nullptr : primary->templateParams[std::min(i, primary->templateParams.size() - 1)];
-      EarlierArguments earlier{primary->templateParams, Span<const Ty* const>{m.patterns.data(), uint32_t(m.patterns.size())}};
-      const Ty* pattern = templateArgument(written[i], param, sctx, 0, &earlier);
+      EarlierArguments earlier = EarlierArguments::of(primary->templateParams, Span<const Ty* const>{m.patterns.data(), uint32_t(m.patterns.size())});
+      const Ty* pattern = templateArgument(written[i], param, sctx, 0, earlier.get());
       m.patterns.push_back(pattern);
       if (!pattern || !pattern->isKnown())
         ok = false;
@@ -2547,7 +2547,7 @@ auto GlobalScope::Impl::nothrowDefaultConstructionUncached(const Ty* t) -> std::
     std::optional<bool> nothrow = isNoexcept(f, sp);
     for (Decl* p : f->params)
       if (auto* param = static_cast<ParamDecl*>(p); nothrow && *nothrow && param->defaultValue)
-        nothrow = initializerNothrow(param->defaultValue, declaredTypeOf(param, sp, 0));
+        nothrow = initializerNothrow(param->defaultValue, declaredTypeOf(param, sp, 0), sp);
     return nothrow;
   }
   // The implicit one builds the bases and the members ([except.spec] 8), a typed union its first
@@ -2574,7 +2574,7 @@ auto GlobalScope::Impl::nothrowDefaultConstructionUncached(const Ty* t) -> std::
     if (plainUnion && !v->init)
       continue;
     const Ty* mt = declaredTypeOf(m, sp, 0);
-    std::optional<bool> r = v->init ? initializerNothrow(v->init, mt) : traitValue("nothrowDefaultConstruction", {mt});
+    std::optional<bool> r = v->init ? initializerNothrow(v->init, mt, sp) : traitValue("nothrowDefaultConstruction", {mt});
     if (r && !*r)
       return false; // (one part that may throw decides it, whatever the others)
     if (!r)
@@ -2583,7 +2583,7 @@ auto GlobalScope::Impl::nothrowDefaultConstructionUncached(const Ty* t) -> std::
   return answer;
 }
 
-auto GlobalScope::Impl::initializerNothrow(Expr* e, const Ty* part) -> std::optional<bool>
+auto GlobalScope::Impl::initializerNothrow(Expr* e, const Ty* part, const Subst* subst) -> std::optional<bool>
 {
   auto bare = [](Expr* x) {
     while (x && x->kind == NodeKind::ParenExpr)
@@ -2622,7 +2622,7 @@ auto GlobalScope::Impl::initializerNothrow(Expr* e, const Ty* part) -> std::opti
   if (part->isReference() || element->kind == TyKind::Lambda)
     return std::nullopt;
   if (element->kind == TyKind::Class)
-    return classInitializerNothrow(e, barePart);
+    return classInitializerNothrow(e, barePart, subst);
   // A scalar part (or an array of them): built-in operations on scalars throw nothing, a call throws
   // unless its function is noexcept, a throw throws.
   auto builtinScalarName = [&](const QualifiedName& n) {
@@ -2650,6 +2650,18 @@ auto GlobalScope::Impl::initializerNothrow(Expr* e, const Ty* part) -> std::opti
       case NodeKind::NameExpr:
       {
         Decl* d = static_cast<NameExpr*>(x)->resolved;
+        // A constant template parameter of the instance (`T value{Invalid}` of `template<typename T, T Invalid>`, OpenTTD's
+        // PoolID): its argument, a constant of a scalar type there, which a built-in conversion makes the part's value.
+        // (Until 2026-12-02 undecided, the name's type being the template's T: isNothrowDefaultConstructible of the
+        // instance was no constant, and Vector::resize's `if constexpr` on it did not compile.)
+        if (d && d->kind == NodeKind::TemplateParamDecl && !static_cast<TemplateParamDecl*>(d)->isType)
+        {
+          const Ty* argument = subst ? subst->find(d) : nullptr;
+          const Ty* type = argument && argument->kind == TyKind::Value && argument->inner ? types.unqualified(types.stripRef(argument->inner)) : nullptr;
+          if (!type || !type->isKnown() || types.isDependent(type) || type->kind == TyKind::Class || type->kind == TyKind::Lambda)
+            return combine(std::nullopt);
+          return;
+        }
         if (!d || (d->kind != NodeKind::EnumeratorDecl && d->kind != NodeKind::VariableDecl && d->kind != NodeKind::ParamDecl) || !scalar(x))
           return combine(std::nullopt);
         return;
@@ -2735,7 +2747,7 @@ auto GlobalScope::Impl::initializerNothrow(Expr* e, const Ty* part) -> std::opti
   return answer;
 }
 
-auto GlobalScope::Impl::classInitializerNothrow(Expr* e, const Ty* part) -> std::optional<bool>
+auto GlobalScope::Impl::classInitializerNothrow(Expr* e, const Ty* part, const Subst* subst) -> std::optional<bool>
 {
   if (part->kind == TyKind::Array)
   {
@@ -2744,7 +2756,7 @@ auto GlobalScope::Impl::classInitializerNothrow(Expr* e, const Ty* part) -> std:
       return std::nullopt;
     Span<Expr*> list = static_cast<BraceInitExpr*>(e)->args;
     size_t next = 0;
-    std::optional<bool> answer = aggregateInitializerNothrow(part, list, next, 0);
+    std::optional<bool> answer = aggregateInitializerNothrow(part, list, next, 0, subst);
     return !answer || !*answer || next >= list.size() ? answer : std::nullopt; // (more values than elements: not decided here)
   }
   if (part->kind != TyKind::Class)
@@ -2753,6 +2765,37 @@ auto GlobalScope::Impl::classInitializerNothrow(Expr* e, const Ty* part) -> std:
   if (!def)
     return std::nullopt;
   const Ty* given = e->ty && e->ty->isKnown() && !types.isDependent(e->ty) ? types.unqualified(types.stripRef(e->ty)) : nullptr;
+  // `T x = f()`, `T x = T::invalid()`: a call that returns the class by value is the object itself, built by the function
+  // with no constructor run here ([dcl.init.general] 16.6.1), so it throws as the call does: a function that is not
+  // noexcept makes it potentially-throwing ([except.spec] 6), a constexpr one too. (Until 2026-12-02 undecided, a copy
+  // from the call's result looked for: OpenTTD's EngineRenew, `EngineID from = EngineID::Invalid();`, left
+  // isNothrowDefaultConstructible of OldSaveLoadPool<OldEngineRenew>::Item no constant, and Vector::resize's
+  // `if constexpr` on it did not compile.)
+  if (e->kind == NodeKind::CallExpr && given == part)
+  {
+    auto* call = static_cast<CallExpr*>(e);
+    Expr* callee = call->callee;
+    while (callee && callee->kind == NodeKind::ParenExpr)
+      callee = static_cast<ParenExpr*>(callee)->inner;
+    Decl* d = !callee                                   ? nullptr
+              : callee->kind == NodeKind::NameExpr   ? static_cast<NameExpr*>(callee)->resolved
+              : callee->kind == NodeKind::MemberExpr ? static_cast<MemberExpr*>(callee)->resolved
+                                                     : nullptr;
+    if (d && d->kind == NodeKind::FunctionDecl && !(d->flags & DF_Constructor))
+    {
+      auto* f = static_cast<FunctionDecl*>(d);
+      Type* result = f->trailingReturn ? f->trailingReturn : f->returnType;
+      if (!result || result->kind == NodeKind::LRefType || result->kind == NodeKind::RRefType || result->kind == NodeKind::DecltypeType ||
+          (result->kind == NodeKind::AutoType && static_cast<AutoType*>(result)->isDecltypeAuto))
+        return std::nullopt; // (a reference's object is copied: not decided here)
+      if (!(f->flags & DF_Noexcept))
+        return false;
+      std::optional<bool> nothrow = f->templateParams.empty() ? isNoexcept(f, nullptr) : std::nullopt;
+      if (!nothrow || !*nothrow)
+        return nothrow;
+      return call->args.empty() && f->params.empty() ? std::optional<bool>(true) : std::nullopt; // (its arguments: not decided here)
+    }
+  }
   // `T{a, b}`, `{a, b}`, `T(a, b)`: these arguments; `= a`: a copy-initialization from a.
   Span<Expr*> list;
   bool braced = false, copyInit = false;
@@ -2817,7 +2860,7 @@ auto GlobalScope::Impl::classInitializerNothrow(Expr* e, const Ty* part) -> std:
     // An aggregate: the list's elements initialize the members in order, a member whose braces are elided taking as
     // many as its own elements, the rest by their default member initializers or their default construction.
     size_t next = 0;
-    std::optional<bool> answer = aggregateInitializerNothrow(part, list, next, 0);
+    std::optional<bool> answer = aggregateInitializerNothrow(part, list, next, 0, subst);
     return !answer || !*answer || next >= list.size() ? answer : std::nullopt; // (more values than members: not decided here)
   }
   if (unknownArgument)
@@ -2845,7 +2888,7 @@ auto GlobalScope::Impl::classInitializerNothrow(Expr* e, const Ty* part) -> std:
     {
       if (!param->defaultValue)
         return std::nullopt;
-      std::optional<bool> r = initializerNothrow(param->defaultValue, pt);
+      std::optional<bool> r = initializerNothrow(param->defaultValue, pt, sp);
       if (!r || !*r)
         return r;
       continue;
@@ -2864,14 +2907,14 @@ auto GlobalScope::Impl::classInitializerNothrow(Expr* e, const Ty* part) -> std:
     bool bound = bare->kind == TyKind::Class && pt->isReference() && named &&
                  (named->kind == NodeKind::VariableDecl || named->kind == NodeKind::ParamDecl) && arg->ty && arg->ty->isKnown() &&
                  types.unqualified(types.stripRef(arg->ty)) == bare;
-    std::optional<bool> r = bound ? std::optional<bool>(true) : initializerNothrow(list[i], pt->isReference() ? bare : pt);
+    std::optional<bool> r = bound ? std::optional<bool>(true) : initializerNothrow(list[i], pt->isReference() ? bare : pt, subst);
     if (!r || !*r)
       return r;
   }
   return list.size() <= f->params.size() ? answer : std::nullopt;
 }
 
-auto GlobalScope::Impl::aggregateInitializerNothrow(const Ty* part, Span<Expr*> list, size_t& next, int depth) -> std::optional<bool>
+auto GlobalScope::Impl::aggregateInitializerNothrow(const Ty* part, Span<Expr*> list, size_t& next, int depth, const Subst* subst) -> std::optional<bool>
 {
   part = part ? types.unqualified(types.stripRef(part)) : nullptr;
   if (!part || !part->isKnown() || types.isDependent(part) || depth > maxNestedLevels ||
@@ -2882,16 +2925,18 @@ auto GlobalScope::Impl::aggregateInitializerNothrow(const Ty* part, Span<Expr*> 
   // left two over, isNothrowDefaultConstructible of its class undecided, and Vector::resize's `if constexpr` on it did
   // not compile, kovarex's report). With no value left, by its default member initializer, else as it is default
   // constructed (copy-initialized from an empty list, [dcl.init.aggr] 5).
-  auto element = [&](const Ty* et, Expr* defaultInitializer) -> std::optional<bool> {
+  // (a value of the list in the instance it is written in, subst; a default member initializer in the aggregate's own,
+  // own)
+  auto element = [&](const Ty* et, Expr* defaultInitializer, const Subst* own) -> std::optional<bool> {
     if (!et)
       return std::nullopt;
     if (next >= list.size())
-      return defaultInitializer ? initializerNothrow(defaultInitializer, et) : traitValue("nothrowDefaultConstruction", {et});
+      return defaultInitializer ? initializerNothrow(defaultInitializer, et, own) : traitValue("nothrowDefaultConstruction", {et});
     Expr* value = list[next];
     if (!et->isReference() && bracesElided(et, value, value ? value->ty : nullptr, depth))
-      return aggregateInitializerNothrow(et, list, next, depth + 1);
+      return aggregateInitializerNothrow(et, list, next, depth + 1, subst);
     ++next;
-    return initializerNothrow(value, et);
+    return initializerNothrow(value, et, subst);
   };
   std::optional<bool> answer = true;
   if (part->kind == TyKind::Array)
@@ -2902,7 +2947,7 @@ auto GlobalScope::Impl::aggregateInitializerNothrow(const Ty* part, Span<Expr*> 
     {
       // The elements no value reaches are all alike: one answer for them.
       bool rest = next >= list.size();
-      std::optional<bool> r = rest ? traitValue("nothrowDefaultConstruction", {part->inner}) : element(part->inner, nullptr);
+      std::optional<bool> r = rest ? traitValue("nothrowDefaultConstruction", {part->inner}) : element(part->inner, nullptr, nullptr);
       if (r && !*r)
         return false; // (one element that may throw decides it, whatever the others)
       if (!r)
@@ -2933,7 +2978,7 @@ auto GlobalScope::Impl::aggregateInitializerNothrow(const Ty* part, Span<Expr*> 
     auto* v = static_cast<VariableDecl*>(m);
     if (v->bitfield && v->name.empty())
       continue; // an unnamed bit field: no element ([dcl.init.aggr] 3.1)
-    std::optional<bool> r = element(declaredTypeOf(m, sp, 0), v->init);
+    std::optional<bool> r = element(declaredTypeOf(m, sp, 0), v->init, sp);
     if (r && !*r)
       return false; // (one element that may throw decides it, whatever the others)
     if (!r)

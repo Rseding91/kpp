@@ -2314,8 +2314,7 @@ auto GlobalScope::Impl::constBindTemplate(FunctionDecl* f, const std::vector<con
       // the parameters before it.
       TypeContext dctx{lexicalScopeOf(f), &params, bound.empty() ? nullptr : &bound, f->file ? f->file->tokens : nullptr,
                        f->file ? f->file->text : std::string_view()};
-      EarlierArguments earlier{{}, {}, &bound};
-      t = param->isType ? convertType(static_cast<Type*>(param->defaultArg), dctx, depth + 1) : templateArgument(param->defaultArg, param, dctx, depth + 1, &earlier);
+      t = param->isType ? convertType(static_cast<Type*>(param->defaultArg), dctx, depth + 1) : templateArgument(param->defaultArg, param, dctx, depth + 1);
     }
     if (!t || !t->isKnown() || types.isDependent(t))
       return false;
@@ -2652,15 +2651,18 @@ auto GlobalScope::Impl::constCall(CallExpr* c, const TypeContext& ctx, int depth
   {
     out.clear();
     size_t n = g->templateParams.size();
+    EarlierArguments earlier;
     for (Node* w : written.templateArgs)
     {
-      Decl* param = n ? g->templateParams[std::min(out.size(), n - 1)] : nullptr;
-      EarlierArguments earlier{g->templateParams, Span<const Ty* const>{out.data(), uint32_t(out.size())}};
-      const Ty* t = templateArgument(w, param, ctx, depth + 1, &earlier);
-      if (w && w->kind == NodeKind::PackType && t && t->kind == TyKind::Pack)
+      size_t before = out.size();
+      Decl* param = n ? g->templateParams[std::min(before, n - 1)] : nullptr;
+      const Ty* t = templateArgument(w, param, ctx, depth + 1, earlier.get());
+      bool expansion = w && w->kind == NodeKind::PackType;
+      if (expansion && t && t->kind == TyKind::Pack)
         out.insert(out.end(), t->args.begin(), t->args.end());
       else
         out.push_back(t);
+      earlier.add(before < n && !expansion ? param : nullptr, t);
     }
   };
   auto fillsTemplate = [&](FunctionDecl* g, const std::vector<const Ty*>& given)
@@ -3015,8 +3017,8 @@ auto GlobalScope::Impl::constMemberCall(CallExpr* c, const TypeContext& ctx, int
     for (Node* w : part.templateArgs)
     {
       size_t n = f->templateParams.size();
-      EarlierArguments earlier{f->templateParams, Span<const Ty* const>{given.data(), uint32_t(given.size())}};
-      const Ty* t = templateArgument(w, f->templateParams[std::min(given.size(), n - 1)], ctx, depth + 1, &earlier);
+      EarlierArguments earlier = EarlierArguments::of(f->templateParams, Span<const Ty* const>{given.data(), uint32_t(given.size())});
+      const Ty* t = templateArgument(w, f->templateParams[std::min(given.size(), n - 1)], ctx, depth + 1, earlier.get());
       if (w && w->kind == NodeKind::PackType && t && t->kind == TyKind::Pack)
         given.insert(given.end(), t->args.begin(), t->args.end());
       else
@@ -6131,16 +6133,15 @@ auto GlobalScope::Impl::constFunctionAddress(FunctionDecl* f, const QualifiedNam
   bool deduced = written.templateArgs.size() != f->templateParams.size();
   if (deduced && (!want || want->kind != TyKind::Function || types.isDependent(want)))
     return std::nullopt; // a template's arguments are the target type's to deduce
-  std::vector<const Ty*> given;
+  EarlierArguments earlier; // (`&animate<Spec, u32, callback>` of `template<typename Tspec, typename Textra, u16 (*F)(const Tspec*, Textra)>`)
   if (!deduced)
     for (size_t i = 0; i < f->templateParams.size(); ++i)
     {
-      EarlierArguments earlier{f->templateParams, Span<const Ty* const>{given.data(), uint32_t(given.size())}};
-      const Ty* t = templateArgument(written.templateArgs[i], f->templateParams[i], ctx, depth + 1, &earlier);
+      const Ty* t = templateArgument(written.templateArgs[i], f->templateParams[i], ctx, depth + 1, earlier.get());
       if (!t || !t->isKnown() || types.isDependent(t))
         return std::nullopt;
+      earlier.add(written.templateArgs[i] && written.templateArgs[i]->kind == NodeKind::PackType ? nullptr : f->templateParams[i], t);
       target.args.push_back({f->templateParams[i], t});
-      given.push_back(t);
     }
   if (member)
   {
@@ -6167,16 +6168,18 @@ auto GlobalScope::Impl::constFunctionAddress(FunctionDecl* f, const QualifiedNam
         firstPack = i;
         break;
       }
+    std::vector<const Ty*> given;
     for (Node* arg : written.templateArgs)
     {
       if (n == 0)
         return std::nullopt;
-      auto* param = static_cast<TemplateParamDecl*>(f->templateParams[std::min(std::min(given.size(), n - 1), firstPack)]);
+      size_t before = given.size();
+      auto* param = static_cast<TemplateParamDecl*>(f->templateParams[std::min(std::min(before, n - 1), firstPack)]);
       bool expansion = arg && arg->kind == NodeKind::PackType;
-      EarlierArguments earlier{f->templateParams, Span<const Ty* const>{given.data(), uint32_t(given.size())}};
-      const Ty* t = templateArgument(arg, param, ctx, depth + 1, &earlier);
+      const Ty* t = templateArgument(arg, param, ctx, depth + 1, earlier.get());
       if (!t || !t->isKnown() || types.isDependent(t))
         return std::nullopt;
+      earlier.add(before < n && param == f->templateParams[before] && !expansion ? param : nullptr, t);
       if (expansion && t->kind == TyKind::Pack)
         given.insert(given.end(), t->args.begin(), t->args.end());
       else
@@ -9549,8 +9552,8 @@ auto GlobalScope::Impl::constPlaceOf(Expr* e, const TypeContext& ctx, int depth,
     if (const NamePart& part = m->member.parts[0]; part.hasTemplateArgs && !f->templateParams.empty())
       for (Node* w : part.templateArgs)
       {
-        EarlierArguments earlier{f->templateParams, Span<const Ty* const>{given.data(), uint32_t(given.size())}};
-        const Ty* t = templateArgument(w, f->templateParams[std::min(given.size(), f->templateParams.size() - 1)], ctx, depth + 1, &earlier);
+        EarlierArguments earlier = EarlierArguments::of(f->templateParams, Span<const Ty* const>{given.data(), uint32_t(given.size())});
+        const Ty* t = templateArgument(w, f->templateParams[std::min(given.size(), f->templateParams.size() - 1)], ctx, depth + 1, earlier.get());
         if (w && w->kind == NodeKind::PackType && t && t->kind == TyKind::Pack)
           given.insert(given.end(), t->args.begin(), t->args.end());
         else

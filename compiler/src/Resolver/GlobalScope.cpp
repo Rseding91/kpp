@@ -2107,8 +2107,8 @@ std::optional<std::string> GlobalScope::runBuild(std::string_view configuration,
 }
 
 // typeOfAstIn's and templateArgumentIn's context: the scope, parameters and aliases at node t written in context, under args.
-const Ty* GlobalScope::inTypeContextOf(Node* t, Decl* param, bool asArgument, Decl* context, const TemplateArgs& args,
-                                       const TemplateArgs* earlier, bool inClass)
+const Ty* GlobalScope::inTypeContextOf(Node* t, Decl* param, bool asArgument, Decl* context, const TemplateArgs& args, bool inClass,
+                                       const TemplateArgs* earlier)
 {
   Impl::DeclContext dc;
   impl->declContextFor(context, dc);
@@ -2152,11 +2152,8 @@ const Ty* GlobalScope::inTypeContextOf(Node* t, Decl* param, bool asArgument, De
     ctx.elementPacks = &args.elementPacks;
     ctx.elementIndex = args.elementIndex;
   }
-  if (!asArgument)
-    return impl->convertType(static_cast<Type*>(t), ctx, 0);
   Subst before = earlier ? toSubst(*earlier) : Subst{};
-  Impl::EarlierArguments given{{}, {}, &before};
-  return impl->templateArgument(t, param, ctx, 0, earlier ? &given : nullptr);
+  return asArgument ? impl->templateArgument(t, param, ctx, 0, earlier ? &before : nullptr) : impl->convertType(static_cast<Type*>(t), ctx, 0);
 }
 
 const Ty* GlobalScope::typeOfAstIn(Type* t, Decl* context, const TemplateArgs& args)
@@ -2166,7 +2163,7 @@ const Ty* GlobalScope::typeOfAstIn(Type* t, Decl* context, const TemplateArgs& a
 
 const Ty* GlobalScope::baseTypeIn(Type* t, ClassDecl* c, const TemplateArgs& args)
 {
-  return inTypeContextOf(t, nullptr, false, c, args, nullptr, false);
+  return inTypeContextOf(t, nullptr, false, c, args, false);
 }
 
 bool GlobalScope::methodDescriptorsOf(const Ty* cls, std::vector<const Ty*>& out)
@@ -2181,7 +2178,7 @@ bool GlobalScope::enumeratorDescriptorsOf(const Ty* enumType, std::vector<const 
 
 const Ty* GlobalScope::templateArgumentIn(Node* arg, Decl* param, Decl* context, const TemplateArgs& args, const TemplateArgs* earlier)
 {
-  return inTypeContextOf(arg, param, true, context, args, earlier);
+  return inTypeContextOf(arg, param, true, context, args, true, earlier);
 }
 
 std::optional<bool> GlobalScope::typeTraitValue(NameExpr* e, Decl* context, const TemplateArgs& args)

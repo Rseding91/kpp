@@ -507,6 +507,56 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
         functionMacroNames.insert(std::string(t.substr(n, e - n)));
     }
   }
+  // The names of the values the converted files declare that may differ between an object-like macro's definition and a
+  // use, or from one use to the next: a variable that is no constant, a local (each call's, a const one too), a data
+  // member (each object's), a parameter, a binding, a template's constant parameter. A macro whose body names one is
+  // written out at its uses (namesVaryingValue), not made a constant read once when the program starts. A constant is a
+  // variable of a namespace's scope or a class's static one that is constexpr or const.
+  std::set<std::string> varyingNames;
+  {
+    std::set<const Decl*> constants;
+    std::function<void(Decl*, bool)> collectConstants = [&](Decl* d, bool member)
+    {
+      if (d->kind == NodeKind::NamespaceDecl)
+        for (Decl* inner : static_cast<NamespaceDecl*>(d)->decls)
+          collectConstants(inner, false);
+      else if (d->kind == NodeKind::ClassDecl)
+        for (Decl* inner : static_cast<ClassDecl*>(d)->members)
+          collectConstants(inner, true);
+      else if (d->kind == NodeKind::VariableDecl && (!member || (d->flags & DF_Static)))
+      {
+        Type* type = static_cast<VariableDecl*>(d)->type;
+        if ((d->flags & DF_Constexpr) || (type && type->kind == NodeKind::ConstType && static_cast<ConstType*>(type)->isConst))
+          constants.insert(d);
+      }
+    };
+    for (const ConvertInput& in : inputs)
+      if (in.parsed && !in.parsed->isImported)
+        for (Decl* d : in.parsed->decls)
+          collectConstants(d, false);
+    auto vary = [&](uint32_t symbol) {
+      if (symbol != UINT32_MAX)
+        varyingNames.insert(std::string(symbols.name(symbol)));
+    };
+    for (const ConvertInput& in : inputs)
+      if (in.parsed && !in.parsed->isImported)
+        forEachNode(in.parsed->decls, [&](Node* n)
+        {
+          if (n->kind == NodeKind::ParamDecl)
+            vary(static_cast<ParamDecl*>(n)->name);
+          else if (n->kind == NodeKind::TemplateParamDecl && !static_cast<TemplateParamDecl*>(n)->isType)
+            vary(static_cast<TemplateParamDecl*>(n)->name);
+          else if (n->kind == NodeKind::VariableDecl && !(static_cast<Decl*>(n)->flags & DF_Typedef) && !constants.count(static_cast<Decl*>(n)))
+          {
+            auto* v = static_cast<VariableDecl*>(n);
+            if (!v->name.empty())
+              vary(v->name.last().symbol);
+            for (Expr* binding : v->structuredBindings)
+              if (binding && binding->kind == NodeKind::NameExpr && !static_cast<NameExpr*>(binding)->name.empty())
+                vary(static_cast<NameExpr*>(binding)->name.last().symbol);
+          }
+        });
+  }
   // The inputs another input includes (FileConverter::includedElsewhere).
   std::vector<bool> includedElsewhere(inputs.size(), false);
   for (const std::vector<size_t>& included : includedInputs)
@@ -873,7 +923,8 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     auto it = ownMacros.find(k);
     if (it == ownMacros.end())
       it = ownMacros.emplace(k, readHeaderMacros({inputs[k].path}, configuration, nullptr, &ownObjects[k], &definedObjects[k], &functionMacroNames,
-                                                 cWrittenOutMacros.empty() ? nullptr : &cWrittenOutMacros, &ownValues[k], &definedValues[k]))
+                                                 cWrittenOutMacros.empty() ? nullptr : &cWrittenOutMacros, &ownValues[k], &definedValues[k], nullptr,
+                                                 &varyingNames))
              .first;
     return it->second;
   };
@@ -1953,6 +2004,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     fc.scopedHeaderImports = &scopedHeaderImports;
     fc.leftOutFiles = &leftOutFiles;
     fc.functionMacroNames = &functionMacroNames;
+    fc.varyingNames = &varyingNames;
     fc.declaredFunctionNames = &declaredFunctionNames;
     fc.definedFunctions = &definedFunctions;
     fc.namespaceFunctions = &namespaceFunctions;

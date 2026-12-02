@@ -1,0 +1,38 @@
+// An object-like macro whose text names a value that may vary, a variable that is no constant, a member or a parameter, is
+// written out at its uses, as the preprocessor writes it: a constant of it read the value once, when the program started.
+// `#define CURRENT (counter)` was `const auto CURRENT = (counter);`, 0 where C++ reads 5, silently. Squirrel's
+// sqlexer.cpp (OpenTTD's): `#define CUR_CHAR (_currdata)`, the lexer's current character, a member ("'_currdata' is not
+// declared" at the constant). A macro naming only constants stays a constant.
+i32 counter = 0;
+i32 values[4] = {1, 2, 3, 4};
+i32* cursor = values;
+private const i32 LIMIT = 4;
+
+// macro written out at its uses: CURRENT
+// macro written out at its uses: CURSOR_VALUE
+// macro written out at its uses: TWICE
+private const auto FIXED = (LIMIT * 2);
+
+struct Lexer
+{
+  i32 currentChar = 0;
+  i32 next(i32 c)
+  {
+    this->currentChar = c;
+    return (currentChar) + 1;
+  }
+};
+
+// macro written out at its uses: CUR_CHAR
+
+// macro written out at its uses: SCALED
+
+i32 scale(i32 factor) { return (factor * 3); }
+
+i32 main()
+{
+  counter = 5;
+  ++cursor;
+  Lexer lexer;
+  return (counter) == 5 && (*cursor) == 2 && (counter * 2) == 10 && FIXED == 8 && lexer.next(7) == 8 && scale(2) == 6 ? 0 : 1;
+}

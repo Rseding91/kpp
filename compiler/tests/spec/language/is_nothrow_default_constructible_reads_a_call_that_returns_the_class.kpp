@@ -1,0 +1,74 @@
+// spec: isNothrowDefaultConstructible of a class whose default member initializer is a call that returns the member's class by value (`EngineID from = EngineID::invalid();`) decides it as C++ does: the call's result is the member itself, no constructor runs ([dcl.init.general] 16.6.1), so it throws as the call does: a function that is not noexcept, a constexpr one too, makes the class potentially-throwing ([except.spec] 6), a noexcept one without arguments does not; and Vector::resize's `if constexpr` on it compiles. Until 2026-12-02 it was undecided: "the trait isNothrowDefaultConstructible is no constant the compiler could evaluate", and in Vector::resize "the condition of an if constexpr is not a constant expression". Every line is what clang with libstdc++ prints for the C++ with std::is_nothrow_default_constructible_v and std::vector
+// found by the OpenTTD thread (2026-12-02): OpenTTD's EngineRenew (`EngineID from = EngineID::Invalid();`, a constexpr function without noexcept), whose OldSaveLoadPool<OldEngineRenew>::Item's resize did not compile
+template<typename T, typename Tag, T Invalid>
+struct Id
+{
+  Id() = default;
+  Id(T value) : value(value) {}
+
+  static constexpr Id invalid() { return Id(Invalid); }
+  static Id quiet() noexcept { return Id(Invalid); }
+
+  T value{Invalid};
+};
+struct EngineTag
+{
+};
+struct GroupTag
+{
+};
+using EngineID = Id<u16, EngineTag, 0xFFFF>;
+using GroupID = Id<u16, GroupTag, 0xFFFF>;
+EngineID firstEngine() { return EngineID(1); }
+EngineID lastEngine() noexcept { return EngineID(9); }
+struct Renew
+{
+  EngineID from = EngineID::invalid();
+  bool old = false;
+};
+struct QuietRenew
+{
+  EngineID from = EngineID::quiet();
+  EngineID to = lastEngine();
+};
+struct FirstRenew
+{
+  EngineID from = firstEngine();
+};
+struct OldRenew : Renew
+{
+  GroupID group;
+};
+template<typename T>
+class OldPool
+{
+public:
+  struct Item
+  {
+    u32 index = 0;
+    T value{};
+  };
+
+  std::Vector<Item> items;
+};
+template<typename T>
+void report(const char* name)
+{
+  std::Vector<T> v;
+  v.resize(2);
+  std::println(name, " ", std::isNothrowDefaultConstructible<T>, " ", v.size());
+}
+i32 main()
+{
+  report<Renew>("Renew");
+  report<QuietRenew>("QuietRenew");
+  report<FirstRenew>("FirstRenew");
+  report<OldRenew>("OldRenew");
+  report<OldPool<OldRenew>::Item>("Item");
+  OldPool<OldRenew> pool;
+  pool.items.resize(3);
+  QuietRenew quiet;
+  FirstRenew first;
+  std::println(pool.items[2].value.from.value, " ", pool.items[2].value.group.value, " ", quiet.to.value, " ", first.from.value);
+  return 0;
+}

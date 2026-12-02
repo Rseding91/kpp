@@ -10,7 +10,8 @@ std::map<std::string, std::pair<std::vector<std::string>, std::string>> readHead
                                                                                        const std::set<std::string>* writtenOut = nullptr,
                                                                                        std::set<std::string>* values = nullptr,
                                                                                        std::set<std::string>* definedValues = nullptr,
-                                                                                       const std::filesystem::path* stopAtInclude = nullptr)
+                                                                                       const std::filesystem::path* stopAtInclude = nullptr,
+                                                                                       const std::set<std::string>* varyingNames = nullptr)
 {
   std::map<std::string, std::pair<std::vector<std::string>, std::string>> macros;
   for (const std::filesystem::path& path : paths)
@@ -171,17 +172,18 @@ std::map<std::string, std::pair<std::vector<std::string>, std::string>> readHead
               body = literals;
           if (!isStringLiterals(body) && !isQualifiedName(body) && isSplicedMacroBody(body) && objects)
             body = splicedMacroText(body, *objects);
-          // One that calls a function (callsFunction) is written out too, and one that reads a member or an element
-          // (readsMemberOrElement).
+          // One that calls a function (callsFunction) is written out too, one that reads a member or an element
+          // (readsMemberOrElement), and one that names a value that may vary (namesVaryingValue).
           if (functionMacroNames && objects && !isStringLiterals(body) && callsFunction(body, *functionMacroNames))
             body = splicedMacroText(body, *objects);
-          else if (objects && !isStringLiterals(body) && readsMemberOrElement(body))
+          else if (objects && !isStringLiterals(body) && (readsMemberOrElement(body) || (varyingNames && namesVaryingValue(body, *varyingNames))))
             body = splicedMacroText(body, *objects);
           // (An alias of a function-like macro, lobject.h's `#define setobj2s setobj`, is that macro, above.)
           if (isStringLiterals(body) || isQualifiedName(body) || isSplicedMacroBody(body) ||
               (writtenOut && (writtenOut->count("*") || writtenOut->count(line.substr(p, nameEnd - p)))) ||
               (isAliasMacro(line.substr(p, nameEnd - p), body) && !macros.count(body)) ||
-              (functionMacroNames && callsFunction(body, *functionMacroNames)) || readsMemberOrElement(body))
+              (functionMacroNames && callsFunction(body, *functionMacroNames)) || readsMemberOrElement(body) ||
+              (varyingNames && !isStringLiterals(body) && namesVaryingValue(body, *varyingNames)))
           {
             if (objects)
               (*objects)[line.substr(p, nameEnd - p)] = body;

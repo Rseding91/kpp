@@ -62,7 +62,9 @@ auto codegen::Emitter::addressedTemplateArgs(FunctionDecl* f, NameExpr* n, Expr*
       else
       {
         // `&call<&Obj::weight>`, `&viaTyped<double, &Obj::weight>`: a function or a member as the argument, the value an
-        // instantiation takes for it (until 2026-11-23 "a constant argument the compiler could not evaluate").
+        // instantiation takes for it (until 2026-11-23 "a constant argument the compiler could not evaluate"), of the
+        // parameter's type under the arguments before it and the class's, fargs (`&callIt<Spec, u32, over>` of
+        // `template<typename Tspec, typename Textra, u16 (*F)(const Tspec*, Textra)>`).
         t = global.templateArgumentIn(arg, param, typingContext(), currentArgs ? *currentArgs : none, &fargs);
         if (!t || !t->isKnown() || types.isDependent(t) || !t->decl)
           unsupported(e, "a constant argument the compiler could not evaluate in the address of a function template");

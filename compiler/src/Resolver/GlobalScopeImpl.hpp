@@ -379,6 +379,34 @@ namespace resolver_detail
     bool ofSpecialization = false;
   };
 
+  // The arguments written before each one of a template's, by their parameters, for a constant parameter whose type
+  // names them (`u16 (*F)(const Tspec*)` of `template<typename Tspec, ...>`: GlobalScope::Impl::functionArgument); none
+  // from a pack's on, whose elements shift the parameters.
+  struct EarlierArguments
+  {
+    Subst before;
+    bool aligned = true;
+
+    const Subst* get() const { return aligned ? &before : nullptr; }
+
+    // Those of params given args so far, one each in order (`args[k]` for `params[k]`).
+    static EarlierArguments of(Span<Decl*> params, Span<const Ty* const> args)
+    {
+      EarlierArguments e;
+      for (size_t k = 0; k < args.size() && k < params.size(); ++k)
+        e.add(params[k], args[k]);
+      return e;
+    }
+
+    void add(Decl* param, const Ty* argument)
+    {
+      aligned = aligned && param && param->kind == NodeKind::TemplateParamDecl && !static_cast<TemplateParamDecl*>(param)->isPack && argument &&
+                argument->kind != TyKind::Pack;
+      if (aligned)
+        before.pairs.push_back({param, argument});
+    }
+  };
+
   inline bool isAllCaps(std::string_view s)
   {
     if (s.size() < 2)

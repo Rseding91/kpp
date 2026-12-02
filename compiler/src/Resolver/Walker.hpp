@@ -792,8 +792,9 @@
     // no call argument to deduce it from. A pack expansion in the list (`load<V, Z, Args...>`)
     // gives one argument per element of the pack, none for an empty one. Returns how many
     // arguments the list names: an expansion still dependent counts as none, since it may name
-    // none.
-    size_t bindExplicitArgs(Span<Decl*> templateParams, const NamePart& namePart, Span<Expr*> args, Subst& s, bool emptyPackWithoutArgs = true);
+    // none. owner: the function the parameters are of, whose classes' arguments s binds.
+    size_t bindExplicitArgs(Span<Decl*> templateParams, const NamePart& namePart, Span<Expr*> args, Subst& s, bool emptyPackWithoutArgs = true,
+                            Decl* owner = nullptr);
     size_t bindExplicitArgs(FunctionDecl* f, const NamePart& namePart, Span<Expr*> args, Subst& s, bool emptyPackWithoutArgs = true);
 
     // Whether an explicit template argument is of its parameter's kind: a type for a type
@@ -803,8 +804,9 @@
 
     // An explicit template argument of a call (`forward<Args>(args)`): under an instantiation that
     // binds the pack Args to one element, a non-pack parameter of the callee gets that element,
-    // not a pack of one. An expansion (`typeIndex<T, Tail...>`) stays the pack it expands.
-    const Ty* explicitArgument(Node* written, Decl* param, const EarlierArguments* earlier = nullptr);
+    // not a pack of one. An expansion (`typeIndex<T, Tail...>`) stays the pack it expands. earlier: the arguments before
+    // it, by their parameters, which a constant parameter's type may name (Impl::functionArgument).
+    const Ty* explicitArgument(Node* written, Decl* param, const Subst* earlier = nullptr);
 
     // Records f's deduced template arguments on the call for the code generator: built aside and
     // stored with the count last, since instantiations checked on other threads type the same call

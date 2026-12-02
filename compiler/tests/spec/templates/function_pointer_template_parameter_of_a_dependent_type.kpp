@@ -1,0 +1,88 @@
+// spec: a constant template parameter whose function pointer type names earlier parameters (`u16 (*GetCallback)(i32, const Tspec*, Tobj*, Textra)` of `template<typename Tbase, typename Tspec, typename Tobj, typename Textra, ...>`) takes a function of that type under the earlier arguments, the instance's own, as C++ converts the argument to the parameter's type there: of an overloaded name the overload of that type, so that two instances given one name call two functions. So for a class template's arguments (a base, here), its default (one name, an overload per instance), an explicit specialization's, which the argument picks, a function template's explicit ones, the address of its instance, in a constant too, and a member template's, whose type names its class's parameter too. clang's output. Until 2026-12-02 the parameter's type was converted without the earlier arguments, its names unknown, and no function matched: the argument was unknown ("codegen does not support emitting AnimationBase::animate of AnimationBase<HouseAnimation, HouseSpec, Town, uint32, <unknown>>, a class not instantiated yet", "... the function template animateOnce without its argument GetCallback (<unknown>) yet")
+// found by the OpenTTD thread (2026-12-02): OpenTTD's AnimationBase (newgrf_animation_base.h), whose bases of houses, airport tiles, industry tiles, objects and road stops were never instantiated
+struct HouseSpec
+{
+  i32 id = 7;
+};
+struct Town
+{
+  i32 size = 3;
+};
+struct IndustrySpec
+{
+  i32 id = 40;
+};
+struct Industry
+{
+  i32 workers = 2;
+};
+u16 houseCallback(i32 callback, const HouseSpec* spec, Town* town, u32 extra) { return u16(callback + spec->id + town->size + i32(extra)); }
+u16 callback(i32 callback, const HouseSpec* spec, Town* town, u32 extra) { return u16(1000 + callback + spec->id + town->size + i32(extra)); }
+u16 callback(i32 callback, const IndustrySpec* spec, Industry* industry, i32 extra) { return u16(2000 + callback * spec->id + industry->workers + extra); }
+
+template<typename Tbase, typename Tspec, typename Tobj, typename Textra, u16 (*GetCallback)(i32 callback, const Tspec* spec, Tobj* obj, Textra extra)>
+struct AnimationBase
+{
+  static u16 animate(const Tspec* spec, Tobj* obj, Textra extra) { return GetCallback(Tbase::CALLBACK, spec, obj, extra); }
+};
+
+struct HouseAnimation : AnimationBase<HouseAnimation, HouseSpec, Town, u32, houseCallback>
+{
+  static const i32 CALLBACK = 1;
+};
+struct OtherHouseAnimation : AnimationBase<OtherHouseAnimation, HouseSpec, Town, u32, callback>
+{
+  static const i32 CALLBACK = 2;
+};
+struct IndustryAnimation : AnimationBase<IndustryAnimation, IndustrySpec, Industry, i32, &callback>
+{
+  static const i32 CALLBACK = 3;
+};
+
+template<typename Tspec, typename Tobj, typename Textra, u16 (*GetCallback)(i32 callback, const Tspec* spec, Tobj* obj, Textra extra) = callback>
+struct DefaultAnimation
+{
+  static u16 animate(const Tspec* spec, Tobj* obj, Textra extra) { return GetCallback(4, spec, obj, extra); }
+};
+
+template<typename Tspec, typename Tobj, typename Textra, u16 (*GetCallback)(i32 callback, const Tspec* spec, Tobj* obj, Textra extra)>
+u16 animateOnce(const Tspec* spec, Tobj* obj, Textra extra) { return GetCallback(5, spec, obj, extra); }
+
+template<typename Tspec>
+struct Animator
+{
+  template<typename Tobj, typename Textra, u16 (*GetCallback)(i32 callback, const Tspec* spec, Tobj* obj, Textra extra)>
+  static u16 animate(const Tspec* spec, Tobj* obj, Textra extra) { return GetCallback(6, spec, obj, extra); }
+};
+
+template<typename Tspec, u16 (*GetCallback)(i32 callback, const Tspec* spec, Town* town, u32 extra)>
+struct Picked
+{
+  static i32 which() { return 0; }
+};
+template<>
+struct Picked<HouseSpec, houseCallback>
+{
+  static i32 which() { return 1; }
+};
+
+using HouseCallback = u16 (*)(const HouseSpec* spec, Town* town, u32 extra);
+constexpr HouseCallback onces[] = { &animateOnce<HouseSpec, Town, u32, houseCallback>, animateOnce<HouseSpec, Town, u32, callback> };
+
+i32 main()
+{
+  HouseSpec house;
+  Town town;
+  IndustrySpec industrySpec;
+  Industry industry;
+  std::println(HouseAnimation::animate(&house, &town, 10u), " ", OtherHouseAnimation::animate(&house, &town, 20u), " ",
+               IndustryAnimation::animate(&industrySpec, &industry, 5));
+  std::println(DefaultAnimation<HouseSpec, Town, u32>::animate(&house, &town, 1u), " ",
+               DefaultAnimation<IndustrySpec, Industry, i32>::animate(&industrySpec, &industry, 2));
+  auto once = &animateOnce<IndustrySpec, Industry, i32, callback>;
+  std::println(animateOnce<HouseSpec, Town, u32, callback>(&house, &town, 3u), " ", once(&industrySpec, &industry, 4), " ",
+               Animator<HouseSpec>::animate<Town, u32, callback>(&house, &town, 5u));
+  std::println(Picked<HouseSpec, houseCallback>::which(), " ", Picked<HouseSpec, callback>::which(), " ", onces[0](&house, &town, 6u), " ",
+               onces[1](&house, &town, 7u));
+  return 0;
+}

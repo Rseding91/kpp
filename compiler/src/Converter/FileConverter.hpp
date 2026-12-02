@@ -1889,6 +1889,9 @@
     // Every function-like macro's name (callsFunction): an object-like macro that calls something else
     // is written out at its uses.
     const std::set<std::string>* functionMacroNames = nullptr;
+    // The names of the values that may vary (convertToKpp's varyingNames, namesVaryingValue): an object-like macro that
+    // names one is written out at its uses.
+    const std::set<std::string>* varyingNames = nullptr;
     // The names the converted files declare functions by, members' too (convertToKpp): where the program declares
     // one, the macro of that name the conversion knows (knownFunctionMacros, argumentMacros) is not defined, as C++
     // could not declare it otherwise (Unreal's FWindowsPlatformAtomics::InterlockedIncrement, after winnt.h's macro
