@@ -696,6 +696,8 @@ void build(Project& project)
   project.config("level", 1);
   project.config("steam", false);
   project.solutionFile("notes/changelog.txt");
+  project.solutionFile("notes/*/locale/core.cfg"); // patterns: * and ? in a name, ** any directories
+  project.solutionFile("notes/**/*.lua");
   Configuration& release = project.configuration("release");
   release.config("level", 2);
   Configuration& fast = project.configuration("fastdebug", "debug");
@@ -729,6 +731,9 @@ void configure(Cell& cell)
 '@
     Set-Content 'build.kpp' $matrixBuild
     Set-Content 'notes\changelog.txt' 'Version: 0.1.0'
+    New-Item -ItemType Directory -Force 'notes\base\locale', 'notes\base\prototypes\entity', 'notes\core\locale' | Out-Null
+    foreach ($file in 'notes\base\locale\core.cfg', 'notes\base\locale\other.cfg', 'notes\core\locale\core.cfg', 'notes\base\data.lua',
+        'notes\base\prototypes\entity\entities.lua', 'notes\core\data.lua', 'notes\data.lua', 'notes\base\data.txt') { Set-Content $file 'x' }
     foreach ($case in @(
         @(@('main'), 'main true 1 false'),
         @(@('main', 'release'), 'main false 2 true'),
@@ -751,11 +756,39 @@ void configure(Cell& cell)
     if ((Get-Content 'build\visual-studio\checks.vcxproj' -Raw) -match 'checks fastdebug') { Fail 'checks.vcxproj has a fastdebug configuration, which build.kpp says does not exist' }
     # build.kpp's solutionFile(): the solution's folder Solution Items lists it by its absolute path; one
     # that is not there is an error.
-    $changelog = [regex]::Escape((Join-Path (Resolve-Path $matrix).Path 'notes\changelog.txt'))
-    if ($solution -notmatch "(?s)= `"Solution Items`", `"Solution Items`".*?ProjectSection\(SolutionItems\) = preProject\s*$changelog = $changelog\s*EndProjectSection") { Fail "the solution has no Solution Items with notes\changelog.txt`n$solution" }
+    $matrixRoot = (Resolve-Path $matrix).Path
+    # Solution Items lists build.kpp itself, and holds a folder per directory below the project's (notes, its
+    # base, ...), nested by NestedProjects, each listing its files by their absolute paths: a pattern's sorted,
+    # every file once.
+    $folders = @{}
+    function SolutionFolder([string]$key, [string]$name, [string[]]$files)
+    {
+      $items = ($files | ForEach-Object { $path = [regex]::Escape((Join-Path $matrixRoot $_)); "\s*$path = $path" }) -join ''
+      $match = [regex]::Match($solution, "= `"$name`", `"$name`", `"\{([0-9A-F-]+)\}`"\s*ProjectSection\(SolutionItems\) = preProject$items\s*EndProjectSection")
+      if ($match.Success) { $folders[$key] = $match.Groups[1].Value }
+      else { Fail "the solution has no folder $name with $($files -join ', ')`n$solution" }
+    }
+    SolutionFolder 'root' 'Solution Items' @('build.kpp')
+    SolutionFolder 'notes' 'notes' @('notes\changelog.txt', 'notes\data.lua')
+    SolutionFolder 'base' 'base' @('notes\base\data.lua')
+    SolutionFolder 'baseLocale' 'locale' @('notes\base\locale\core.cfg')
+    SolutionFolder 'entity' 'entity' @('notes\base\prototypes\entity\entities.lua')
+    SolutionFolder 'core' 'core' @('notes\core\data.lua')
+    if ($solution -match "= `"prototypes`", `"prototypes`", `"\{([0-9A-F-]+)\}`"\s*EndProject") { $folders['prototypes'] = $Matches[1] }
+    else { Fail "the solution has no empty folder prototypes`n$solution" }
+    foreach ($pair in @(@('notes', 'root'), @('base', 'notes'), @('baseLocale', 'base'), @('prototypes', 'base'), @('entity', 'prototypes'), @('core', 'notes')))
+    {
+      $child = $folders[$pair[0]]
+      $parent = $folders[$pair[1]]
+      if ($child -and $parent -and $solution -notmatch "(?s)GlobalSection\(NestedProjects\) = preSolution.*\{$child\} = \{$parent\}") { Fail "the solution does not nest $($pair[0]) in $($pair[1])`n$solution" }
+    }
+    if ($solution -match 'other\.cfg|data\.txt') { Fail "the solution lists a file no pattern names`n$solution" }
     Set-Content 'build.kpp' ($matrixBuild -replace 'notes/changelog\.txt', 'notes/missing.txt')
     $output = (Kpp @('--no-server', '--generate-visual-studio-files')) -join "`n"
     if ($code -eq 0 -or $output -notmatch 'error: build\.kpp''s solutionFile\("notes/missing\.txt"\): .*missing\.txt is no file') { Fail "a solutionFile() that is not there: exit $code`n$output" }
+    Set-Content 'build.kpp' ($matrixBuild -replace 'notes/\*\*/\*\.lua', 'notes/**/*.none')
+    $output = (Kpp @('--no-server', '--generate-visual-studio-files')) -join "`n"
+    if ($code -eq 0 -or $output -notmatch 'error: build\.kpp''s solutionFile\("notes/\*\*/\*\.none"\): no file matches ') { Fail "a solutionFile() pattern no file matches: exit $code`n$output" }
     Set-Content 'build.kpp' $matrixBuild
     # Each configuration's debugger starts its own copy: configure(Cell&)'s name, debug()'s {configuration}.
     foreach ($copy in 'bin\Debugx64\main.exe', 'bin\Releasex64\main.exe', 'bin\FastDebugx64\main.exe', 'copies\release\checks.exe')
