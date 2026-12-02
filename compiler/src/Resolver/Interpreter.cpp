@@ -11018,10 +11018,16 @@ auto GlobalScope::Impl::constDeclare(VariableDecl* v, const TypeContext& ctx, st
   if (type && type->isReference())
   {
     // `T& r = x;`: a reference to x's place; `const T& r = f();` and `T&& r = f();` keep the
-    // temporary.
+    // temporary. `T& r(x);`, the parser's `T x(args)`, is bound to x as `T& r = x;` is, as codegen's
+    // referenceInitializer binds it (until 2026-12-02 the cast `T&(x)` was no place, and a constexpr function
+    // declaring one no constant: "a condition the compiler cannot evaluate yet").
+    Expr* init = v->init;
+    if (init && init->kind == NodeKind::FunctionalCastExpr && !static_cast<FunctionalCastExpr*>(init)->braced &&
+        static_cast<FunctionalCastExpr*>(init)->type == v->type && static_cast<FunctionalCastExpr*>(init)->args.size() == 1)
+      init = static_cast<FunctionalCastExpr*>(init)->args[0];
     std::optional<ConstValue> ran;
     constCallPlaceRan = false;
-    std::optional<ConstPlace> at = v->init ? constPlaceOf(v->init, ctx, depth + 1, true, &ran) : std::nullopt;
+    std::optional<ConstPlace> at = init ? constPlaceOf(init, ctx, depth + 1, true, &ran) : std::nullopt;
     if (!at && ran)
     {
       // A call's reference result to a constant (`const int& r = next(c);`, next returning an
@@ -11038,15 +11044,15 @@ auto GlobalScope::Impl::constDeclare(VariableDecl* v, const TypeContext& ctx, st
         constWhy() = "a reference to the result of a call that refers to no object the evaluation holds";
       return ConstFlow::Failed; // it ran: never twice
     }
-    if (!at && v->init && v->init->ty && type->inner && constPure(v->init))
+    if (!at && init && init->ty && type->inner && constPure(init))
     {
       // `const Range& r = FIRST;`: FIRST, whose address `&r` is. Of its type or a base's only: anything else converts
       // (`const StringView& v = NAME;` of a String NAME), the reference refers to a temporary.
       const Ty* want = types.unqualified(type->inner);
-      const Ty* have = types.unqualified(types.stripRef(v->init->ty));
+      const Ty* have = types.unqualified(types.stripRef(init->ty));
       if (have == want || (have->kind == TyKind::Array && unqualifiedDeep(have) == unqualifiedDeep(want)) ||
           (have->kind == TyKind::Class && want->kind == TyKind::Class && constBasePath(have, want, depth + 1)))
-        at = constStaticPlace(v->init, ctx, depth + 1);
+        at = constStaticPlace(init, ctx, depth + 1);
     }
     // `long&& r = i;` or `const double& d = i;` with i an int: a temporary of the reference's own
     // type, converted from i, which r's writes never reach ([dcl.init.ref] 5.4.2); never i's place
@@ -11085,17 +11091,17 @@ auto GlobalScope::Impl::constDeclare(VariableDecl* v, const TypeContext& ctx, st
       env.push_back(std::move(alias));
       return named(env.size() - 1);
     }
-    if (!((type->inner && type->inner->isConst) || type->kind == TyKind::RRef) || !v->init)
+    if (!((type->inner && type->inner->isConst) || type->kind == TyKind::RRef) || !init)
       return ConstFlow::Failed; // a reference to no place the run holds
     // `const Shape& s = Square{};`: the temporary is the whole object, which lives as long as s, and s
     // its base part. Kept as a value of the reference's type it was a Shape, whose functions s.sides()
     // then ran, and its end ran Shape's destructor alone (until 2026-11-09, a silent wrong answer).
-    if (const Ty* want = type->inner ? types.unqualified(type->inner) : nullptr; want && want->kind == TyKind::Class && v->init->ty)
-      if (const Ty* have = types.unqualified(types.stripRef(v->init->ty)); have != want && have->kind == TyKind::Class)
+    if (const Ty* want = type->inner ? types.unqualified(type->inner) : nullptr; want && want->kind == TyKind::Class && init->ty)
+      if (const Ty* have = types.unqualified(types.stripRef(init->ty)); have != want && have->kind == TyKind::Class)
         if (std::optional<std::vector<size_t>> basePart = constBasePath(have, want, 0); basePart && !basePart->empty())
-          if (Expr* source = nullptr; constCategory(v->init, source) == 0)
+          if (Expr* source = nullptr; constCategory(init, source) == 0)
           {
-            std::optional<ConstValue> whole = constInitialize(have, v->init, ctx, depth + 1);
+            std::optional<ConstValue> whole = constInitialize(have, init, ctx, depth + 1);
             if (!whole)
               return ConstFlow::Failed;
             bool writable = type->kind == TyKind::RRef && !type->inner->isConst;
@@ -11111,12 +11117,12 @@ auto GlobalScope::Impl::constDeclare(VariableDecl* v, const TypeContext& ctx, st
             env.push_back(std::move(alias));
             return named(env.size() - 1);
           }
-    std::optional<ConstValue> value = constInitialize(type, v->init, ctx, depth + 1);
+    std::optional<ConstValue> value = constInitialize(type, init, ctx, depth + 1);
     if (!value)
       return ConstFlow::Failed;
     env.push_back(constBinding(symbol, *value, type));
     Expr* source = nullptr;
-    env.back().owns = constCategory(v->init, source) == 0; // `const T& r = make();`: the temporary lives as r
+    env.back().owns = constCategory(init, source) == 0; // `const T& r = make();`: the temporary lives as r
     if (env.back().owns && type->kind == TyKind::RRef && !(type->inner && type->inner->isConst))
       env.back().writable = true; // `String&& t = String("de");`: the temporary is t's to change (`move(t)` empties it), as a parameter's is
     return named(env.size() - 1);
