@@ -1,0 +1,43 @@
+// spec: base() of a view's iterator is the viewed range's iterator: at the same element for filterView, transformView and takeView (over a List, where it counts), one past the element for reverseView (as std::reverse_iterator's); OpenTTD's real position of a manual order, next(it, n, bound) over a filterView of a Span and the distance to its base(), the end's base() the Span's end; clang++ and g++ print the same with std::views
+// openttd: script_order.cpp's ScriptOrderPositionToRealOrderPosition, `std::distance(std::begin(orders), it.base())` of an iterator of `orders | std::views::filter(...)`; until 2026-12-02 "std::FilterIterator<const Order*, __lambda_HASH> has no member 'base'"
+struct Order
+{
+  i32 id = 0;
+  bool implicit = false;
+};
+
+struct Vehicle
+{
+  std::Vector<Order> orders;
+
+  std::Span<const Order> getOrders() const { return this.orders; }
+};
+
+// The position among all orders of the manual order at position n.
+i64 realPosition(const Vehicle& vehicle, i64 n)
+{
+  auto orders = vehicle.getOrders();
+  auto real = orders | std::filterView([](const Order& order) { return !order.implicit; });
+  auto it = std::ranges::next(std::begin(real), n, std::end(real));
+  return std::distance(std::begin(orders), it.base());
+}
+
+i32 main()
+{
+  Vehicle vehicle;
+  vehicle.orders = {Order{1, true}, Order{2, false}, Order{3, true}, Order{4, true}, Order{5, false}, Order{6, false}};
+  std::println(realPosition(vehicle, 0), " ", realPosition(vehicle, 1), " ", realPosition(vehicle, 2), " ",
+               realPosition(vehicle, 3));
+  std::Vector<i32> values = {5, 6, 7, 8, 9};
+  auto halves = std::transformView(values, [](i32 x) { return x / 2.0; });
+  auto half = std::next(halves.begin(), 3);
+  std::println(*half, " at ", half.base() - values.begin());
+  auto backwards = std::reverseView(values);
+  auto back = std::next(backwards.begin(), 1);
+  std::println(*back, " before ", back.base() - values.begin());
+  std::List<i32> list = {1, 2, 3, 4};
+  auto firstThree = list | std::takeView(3);
+  auto third = std::next(firstThree.begin(), 2);
+  std::println(*third, " ", std::distance(list.begin(), third.base()), " ", third.base() == std::prev(list.end(), 2));
+  return 0;
+}
