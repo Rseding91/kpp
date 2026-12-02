@@ -2471,6 +2471,37 @@
         counts.add("a path's native() given to a narrow string parameter written string() (kpp's path is wide on every target)");
       }
     }
+    // A std::list's or std::forward_list's remove_if is the library's removeIf (std::List's, std::ForwardList's), where
+    // the declarations say the object is one (`this->items.remove_if(...)` of a `std::list<IniItem> items`, through a
+    // pointer, an alias or a class deriving from one): OpenTTD's ini_load.cpp, until 2026-12-02 "std::List<IniItem> has no
+    // member 'remove_if'". A remove_if of a class of the program, or of an object whose type the converter cannot tell,
+    // stays.
+    void stdListRemoveIf(CallExpr* call)
+    {
+      if (in.c || call->callee->kind != NodeKind::MemberExpr)
+        return;
+      auto* m = static_cast<MemberExpr*>(call->callee);
+      const QualifiedName& member = m->member;
+      if (member.parts.size() != 1 || member.parts[0].hasTemplateArgs || member.parts[0].special != 0 || member.parts[0].symbol == UINT32_MAX ||
+          symbols.name(member.parts[0].symbol) != "remove_if")
+        return;
+      SeenType object = typeOfExpr(m->base, 0);
+      Type* type = object.iterator || object.first ? nullptr : object.type;
+      if (m->op == P::Arrow)
+      {
+        while (type && type->kind == NodeKind::ConstType)
+          type = static_cast<ConstType*>(type)->inner;
+        type = type && type->kind == NodeKind::PointerType ? static_cast<PointerType*>(type)->pointee : nullptr;
+      }
+      NamedType* named = stdTemplateOf(type, 0);
+      if (!named || (stdTemplateName(named) != "list" && stdTemplateName(named) != "forward_list"))
+        return;
+      uint32_t name = m->token + 1; // (a member's token is its `.` or `->`)
+      if (name >= toks.size() || spelling(name) != "remove_if")
+        return;
+      replace(toks[name].offset, toks[name].length, "removeIf");
+      counts.add("a std::list's remove_if written removeIf");
+    }
     bool rewritePrintfCall(CallExpr* call)
     {
       if (call->args.empty())

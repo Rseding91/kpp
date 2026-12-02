@@ -1315,7 +1315,18 @@
             return seen;
           SeenType operand = typeOfExpr(unary->operand, depth + 1);
           if (!operand.iterator)
+          {
+            // A pointer's object: `*path` of a `std::string* path` is a std::string (OpenTTD's fios.cpp, `*_fios_path +=
+            // item->name`, whose += was left as it is until 2026-12-02: "std::String has no operator+=").
+            Type* pointer = operand.type;
+            while (pointer && pointer->kind == NodeKind::ConstType)
+              pointer = static_cast<ConstType*>(pointer)->inner;
+            if (!pointer || pointer->kind != NodeKind::PointerType)
+              return seen;
+            seen.type = static_cast<PointerType*>(pointer)->pointee;
+            seen.file = operand.file;
             return seen;
+          }
           operand.iterator = false;
           return operand;
         }

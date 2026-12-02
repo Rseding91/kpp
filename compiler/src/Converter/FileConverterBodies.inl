@@ -1199,6 +1199,7 @@
               counts.add(star ? "explicit operator*() calls written *x" : "explicit operator->() calls written toAddress(x)");
             }
           }
+          stdListRemoveIf(call);
           // (A printf-style call's 64-bit arguments: widenFormatArguments, by the format; its
           // 64-bit arguments read as 32 bits, by the declarations:)
           stdToString(call);
