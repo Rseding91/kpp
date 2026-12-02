@@ -1,0 +1,19 @@
+// spec: an error that a class template's instance finds in a member defined out of the class, in another file (an undeclared name, a braced argument that names no type), is reported at that file's line, and the braces' fix is written from that file's text, as the error of a member defined in its class is from its class's file
+// found by the OpenTTD thread (2026-12-02): base_media_func.h's members of BaseMedia<Tbase_set>, declared in base_media_base.h, had their instances' errors at base_media_base.kpp:222, past that file's end, a braced argument's as `std::StringView{...}` with no fix: the instance's walk read the class's file's tokens for the body of another file
+// error: members.kpp:9: error: 'nothere' is not declared (in T = Sizes)
+// error: members.kpp:15: error: the braces of a function argument name their type: write `std::StringView{"abc", 2}`, not `{"abc", 2}` (design.md "Explicit by default")
+template <typename T>
+class Box
+{
+public:
+  static i32 count();
+  static i32 size(std::StringView name);
+};
+
+struct Sizes
+{
+  static i32 values() { return 1; }
+  static i32 take(std::StringView s) { return i32(s.size()); }
+};
+
+i32 main() { return Box<Sizes>::count() + Box<Sizes>::size("x"); }

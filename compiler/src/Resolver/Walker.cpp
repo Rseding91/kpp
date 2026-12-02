@@ -2525,12 +2525,18 @@ auto GlobalScope::Impl::Walker::checkMemberBody(Walker& sub, FunctionDecl* f, co
   inst->body = copy;
   // Walked by a walker of its own, as sub would walk it, so that its statistics are its own: a
   // compile server checks an instance again when its template's body changes (step 4).
+  // A member defined out of its class in another file (`template <typename T> i32 Box<T>::count() { ... }`) is walked
+  // with that file's tokens: its errors, the places its statistics name and the text a fix is written from are that
+  // file's. Until 2026-12-02 its instance was walked with its class's file's tokens, the body's token numbers read in
+  // the wrong file: an error was reported at another line of the class's file or past its end, and a braced argument's
+  // fix read a token past the end of that file's tokens (OpenTTD's base_media_func.h, BaseMedia's members).
+  const ParsedFile* bodyFile = f->file && f->file->tokens && f->file != sub.file ? f->file : sub.file;
   ResolveStats mine;
-  mine.fileIndex = sub.stats.fileIndex;
+  mine.fileIndex = bodyFile != sub.file ? bodyFile->index : sub.stats.fileIndex;
   mine.collectWhy = sub.stats.collectWhy;
-  Walker member(impl, mine, sub.tokens, sub.text);
-  member.file = sub.file;
-  FileOfLookups walkedFile(sub.file);
+  Walker member(impl, mine, bodyFile != sub.file ? *bodyFile->tokens : sub.tokens, bodyFile != sub.file ? bodyFile->text : sub.text);
+  member.file = bodyFile;
+  FileOfLookups walkedFile(bodyFile);
   member.scope = sub.scope;
   member.thisType = sub.thisType;
   member.activeSubst = &merged;

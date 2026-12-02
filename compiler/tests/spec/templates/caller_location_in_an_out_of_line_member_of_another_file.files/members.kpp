@@ -1,0 +1,18 @@
+// Box's members, out of its class: the lines of their calls are this file's
+//
+//
+//
+//
+//
+//
+//
+consteval u32 lineOf(std::CallerLocation here = caller) { return here.line(); }
+u32 runtimeLineOf(std::CallerLocation here = caller) { return here.line(); }
+
+template <typename T>
+void Box<T>::report()
+{
+  constexpr u32 atCompileTime = lineOf();
+  u32 atRunTime = runtimeLineOf();
+  std::println(atCompileTime, " ", atRunTime, " ", lineOf());
+}
