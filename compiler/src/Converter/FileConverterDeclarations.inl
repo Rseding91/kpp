@@ -507,12 +507,12 @@
                     }
             if ((f->flags & DF_Constructor) && !(f->flags & (DF_Explicit | DF_Implicit)) && convertingConstructor(f) && !implicitDroppedFor(f))
             {
-              insert(toks[f->token].offset, "implicit ");
+              insertFirst(toks[f->token].offset, "implicit ");
               counts.add("implicit added");
             }
             if ((f->flags & DF_Conversion) && !(f->flags & (DF_Explicit | DF_Implicit)) && !implicitDroppedFor(f))
             {
-              insert(toks[f->token].offset, "implicit ");
+              insertFirst(toks[f->token].offset, "implicit ");
               counts.add("implicit added");
             }
             if ((f->flags & (DF_Constructor | DF_Conversion)) && ((f->flags & DF_Explicit) || f->explicitCondition) && f->name.parts.size() == 1)
@@ -726,7 +726,10 @@
       if (spelled.empty() || written.find(spelled) == std::string_view::npos)
         return;
       std::string id = std::to_string(it->second);
-      insert(declStart(f), "/*kpp:def:" + id + "{*/");
+      // (before anything else inserted there, which is the definition's and goes with it: the namespace its return
+      // type is qualified with, `FUVSpaceAllocator& FUVSpaceAllocator::operator=` after `using namespace UE::Geometry;`
+      // in Unreal's UVSpaceAllocator.cpp, and a constructor's `implicit `, which stayed behind)
+      insertBefore(declStart(f), "/*kpp:def:" + id + "{*/");
       insert(endOffset(start - 1), "/*kpp:body:" + id + "*/");
       insert(endOffset(f->endToken - 1), "/*}kpp:def:" + id + "*/");
     }

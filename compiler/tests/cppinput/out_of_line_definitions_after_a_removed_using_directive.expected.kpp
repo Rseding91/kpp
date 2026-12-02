@@ -1,0 +1,40 @@
+// cppinput: out-of-line definitions after a source file's using-directive that goes (as in
+// names_a_removed_using_directive_finds): a converting constructor's and a conversion's `implicit` before the namespace
+// their name is qualified with (`implicit UE::Geometry::FMesh::FMesh(i32 InFlags)`), a destructor's name after its
+// class as it is (`UE::Geometry::FMesh::~FMesh()`), the return type before a qualified name qualified as well
+// (`EMeshResult UE::Geometry::FMesh::Collapse(...)`, `TAttributeBase<T>* TAttribute<T>::MakeCopy()`: C++ looks it up
+// outside the class) and the class's own alias in the parameters as it is (FMesh's FEdgeSplitInfo, not UE::Geometry's).
+// Until 2026-12-02 each was written otherwise (Unreal's GeometryCore: DynamicMesh3, DynamicMesh3_Edits,
+// DynamicBoneAttribute, FlatTriangulationMeshGenerator, UniqueIndexSet).
+
+i32 Destroyed = 0;
+
+implicit UE::Geometry::FMesh::FMesh(i32 InFlags) : Flags(InFlags) {}
+UE::Geometry::FMesh::~FMesh() { Destroyed += this->Flags; }
+implicit UE::Geometry::FMesh::operator i32() const { return this->Flags * 10; }
+
+UE::Geometry::EMeshResult UE::Geometry::FMesh::Split(FEdgeSplitInfo& Info)
+{
+	Info.B = this->Flags;
+	return UE::Geometry::EMeshResult::Ok;
+}
+
+UE::Geometry::EMeshResult UE::Geometry::FMesh::Collapse(i32 V) const { return V == this->Flags ? EMeshResult::Ok : EMeshResult::Failed; }
+
+template<typename T>
+UE::Geometry::TAttributeBase<T>* UE::Geometry::TAttribute<T>::MakeCopy() const { return new UE::Geometry::TAttribute<T>(this->Stored + 1); }
+
+i32 main()
+{
+	bool Right = false;
+	{
+		UE::Geometry::FMesh Mesh(3);
+		MeshInfo::FEdgeSplitInfo Info;
+		UE::Geometry::TAttribute<i32> Attribute(4);
+		UE::Geometry::TAttributeBase<i32>* Copy = Attribute.MakeCopy();
+		i32 Converted = Mesh;
+		Right = Mesh.Split(Info) == UE::Geometry::EMeshResult::Ok && Info.B == 3 && Mesh.Collapse(3) == UE::Geometry::EMeshResult::Ok && Copy->Value() == 5 && Converted == 30;
+		delete Copy;
+	}
+	return Right && Destroyed == 3 ? 0 : 1;
+}

@@ -1162,10 +1162,11 @@
     // renames for those apply. (After `->` a name not called is a trailing return type, `-> Vector`.)
     // Whether toks[i] is the name a declaration declares rather than one it uses: after a class
     // key, `using`, `namespace` or `goto`, or after a type (a name, `>`, a pointer or reference)
-    // and before what follows a declarator (`Set set(...)`: set, not Set).
+    // and before what follows a declarator (`Set set(...)`: set, not Set). Never a name the parser
+    // read in an expression (`Scalar * PerpCW(V)`, `Valid && DistanceSquared(A, B)`: nameExprTokens).
     bool declaredNameAt(uint32_t i) const
     {
-      if (i == 0)
+      if (i == 0 || nameExprTokens.count(i))
         return false;
       const Token& before = toks[i - 1];
       if (before.is(Kw::class_) || before.is(Kw::struct_) || before.is(Kw::union_) || before.is(Kw::enum_) || before.is(Kw::using_) ||
@@ -3716,12 +3717,13 @@
           }
         }
         if (t.getKind() == TokenKind::Identifier && !directiveRanges.empty() && !(i > 0 && (toks[i - 1].is(P::ColonColon) || toks[i - 1].is(P::Arrow))) &&
-            !memberAccessAt(i))
+            !memberAccessAt(i) &&
+            !(i > 1 && toks[i - 1].is(P::Tilde) && (toks[i - 2].is(P::ColonColon) || toks[i - 2].is(P::Dot) || toks[i - 2].is(P::Arrow))))
         {
           // A name a using-directive finds: qualified where the directive goes, and where a global
           // class, alias or variable of the name would be found beside it, the library's or the
           // program's (Lua's `Token` beside MathExpressions' in its tests: C++ never had both in one
-          // translation unit).
+          // translation unit). Not a destructor's name after its class (`FMesh::~FMesh()`, `p->~FMesh()`).
           std::string name(spelling(i));
           if (const DirectiveRange* via = directiveFinding(name, t.offset);
               via && (via->removed || (libraryTypes && libraryTypes->count(name)) || globalNamed(name)) && !declaredCloser(name, t.offset) &&

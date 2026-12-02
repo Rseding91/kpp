@@ -207,6 +207,21 @@
         {
           auto* n = static_cast<NamespaceDecl*>(d);
           std::string name = !n->nested.empty() ? nameText(n->nested, symbols) : n->name == UINT32_MAX ? std::string() : std::string(symbols.name(n->name));
+          // (a namespace's name in the namespace around it, not the global one's: `VectorUtil::BarycentricCoords(...)`,
+          // that a directive naming UE::Geometry finds, is qualified as UE::Geometry's functions are; `namespace A::B {`
+          // declares B in A)
+          std::string scope = prefix;
+          for (size_t start = 0; !name.empty();)
+          {
+            size_t end = name.find("::", start);
+            std::string part = name.substr(start, end == std::string::npos ? std::string::npos : end - start);
+            if (!scope.empty() && !part.empty())
+              out[scope].insert(part);
+            if (end == std::string::npos)
+              break;
+            scope += part + "::";
+            start = end + 2;
+          }
           collectScopeNames(n->decls, prefix + name + "::", symbols, out);
           break;
         }
@@ -255,6 +270,54 @@
         default: break;
       }
     }
+  }
+
+  // The using-directives written in the program's namespaces, by the namespace's ScopeNames key, each as written
+  // (`UE::Geometry::` -> {"UE::Math"}); resolveNamespaceDirectives makes them keys.
+  void collectNamespaceDirectives(Span<Decl*> decls, const std::string& prefix, const SymbolTable& symbols,
+                                  std::map<std::string, std::set<std::string>>& out)
+  {
+    for (Decl* d : decls)
+      if (d->kind == NodeKind::NamespaceDecl)
+      {
+        auto* n = static_cast<NamespaceDecl*>(d);
+        std::string name = !n->nested.empty() ? nameText(n->nested, symbols) : n->name == UINT32_MAX ? std::string() : std::string(symbols.name(n->name));
+        collectNamespaceDirectives(n->decls, prefix + name + "::", symbols, out);
+      }
+      else if (d->kind == NodeKind::UsingDirectiveDecl && !prefix.empty())
+        out[prefix].insert(nameText(static_cast<UsingDirectiveDecl*>(d)->name, symbols));
+  }
+
+  // Each directive collectNamespaceDirectives found as the ScopeNames key of the namespace it names, looked up as C++
+  // does, from the namespace it is written in outwards (`using namespace Math;` in UE::Geometry names UE::Math where UE
+  // has a Math), `::UE::Math` in the global namespace alone. One naming a namespace the program declares nothing in
+  // (std, a library's) is left out.
+  NamespaceDirectives resolveNamespaceDirectives(const std::map<std::string, std::set<std::string>>& written, const ScopeNames& scopeNames)
+  {
+    NamespaceDirectives out;
+    for (const auto& [scope, names] : written)
+      for (const std::string& name : names)
+      {
+        std::string key;
+        if (name.compare(0, 2, "::") == 0)
+          key = name.substr(2) + "::";
+        else
+          for (std::string around = scope;;)
+          {
+            if (scopeNames.count(around + name + "::"))
+            {
+              key = around + name + "::";
+              break;
+            }
+            if (around.size() < 3)
+              break;
+            size_t cut = around.rfind("::", around.size() - 3); // ("UE::Geometry::" -> "UE::" -> "")
+            around = cut == std::string::npos ? std::string() : around.substr(0, cut + 2);
+          }
+        if (!key.empty() && key != scope && scopeNames.count(key))
+          out[scope].insert(key);
+      }
+    return out;
   }
 
   // The bases of the classes, as written (`ControllerProperties`, `agui::Widget`), by the class's

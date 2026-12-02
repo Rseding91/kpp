@@ -40,6 +40,10 @@
   // {"String", ...}; a class's own name included, as C++ injects it), by the scope's qualified name
   // and `::`: a library name written into such a scope has to be `::String`.
   using ScopeNames = std::map<std::string, std::set<std::string>>;
+  // The namespaces each namespace's using-directives nominate, by ScopeNames keys (`UE::Geometry::` ->
+  // {"UE::Math::"}, Unreal's GeometryCore): a name that a directive naming the first finds may be the second's
+  // ([namespace.udir] 4: the directives of a directive's namespace come with it).
+  using NamespaceDirectives = std::map<std::string, std::set<std::string>>;
 
   // The index of the `,` or `)` that ends the parameter (or default argument) starting at token,
   // skipping nested brackets; UINT32_MAX when a `;` or the end comes first.

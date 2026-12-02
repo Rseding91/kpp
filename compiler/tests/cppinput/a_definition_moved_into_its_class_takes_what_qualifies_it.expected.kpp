@@ -1,0 +1,37 @@
+// Unreal's GeometryCore: a class of UE::Geometry declared in a header whose source file of the same name defines its
+// members (Private/Parameterization's UVSpaceAllocator.h and UVSpaceAllocator.cpp)
+namespace UE
+{
+namespace Geometry
+{
+class FAllocator
+{
+public:
+	implicit FAllocator(i32 InWidth) : Width(InWidth) {}
+	// One more than the other's width, to tell it from a copy
+	FAllocator& operator=(const FAllocator& Other)
+	{
+		if (&Other == this)
+		{
+			return *this;
+		}
+		this->Width = Other.Width + 1;
+		return *this;
+	}
+	i32 Width = 0;
+};
+}
+}
+
+// cppinput: a definition whose body moves into its class (a header and its source converted into one file) takes
+// along what the conversion writes before its first token: the namespace that a source file's using-directive that
+// goes qualifies its return type with (`FAllocator& FAllocator::operator=`), and a converting constructor's `implicit`.
+// Until 2026-12-02 both stayed behind, `UE::Geometry::` and `implicit UE::Geometry::` before the next declaration
+// (Unreal's GeometryCore: UVSpaceAllocator.cpp).
+
+i32 main()
+{
+	UE::Geometry::FAllocator A(1), B(5);
+	A = B;
+	return A.Width == 6 ? 0 : 1;
+}

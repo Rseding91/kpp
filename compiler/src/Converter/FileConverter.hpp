@@ -251,8 +251,13 @@
         }
         else if (d->kind == NodeKind::FunctionDecl && static_cast<FunctionDecl*>(d)->name.parts.size() > 1)
         {
-          // `void NoiseExpressions::String::f(...) {...}`: the parameters and body see the class.
-          QualifiedName qualifier = static_cast<FunctionDecl*>(d)->name;
+          // `void NoiseExpressions::String::f(...) {...}`: the parameters and body see the class, from the function's
+          // own name on; its return type before it does not ([basic.lookup.unqual] 8: `EMeshResult
+          // UE::Geometry::FDynamicMesh3::MergeEdges(...)`, Unreal's GeometryCore, after `using namespace UE::Geometry;`).
+          auto* f = static_cast<FunctionDecl*>(d);
+          if (uint32_t own = declaratorOwnName(f); own != UINT32_MAX)
+            begin = toks[own].offset;
+          QualifiedName qualifier = f->name;
           qualifier.parts.count -= 1;
           std::string scope = prefix;
           for (size_t i = 0; i < qualifier.parts.size(); ++i)
@@ -264,6 +269,76 @@
           }
         }
       }
+    }
+    // The `>` (or `>>`) closing the template arguments opened at the `<` token open; UINT32_MAX when none does.
+    uint32_t closingAngle(uint32_t open) const
+    {
+      int angle = 0, nested = 0;
+      for (uint32_t k = open; k < toks.size(); ++k)
+      {
+        const Token& t = toks[k];
+        if (t.is(P::LParen) || t.is(P::LBracket) || t.is(P::LBrace))
+          ++nested;
+        else if (t.is(P::RParen) || t.is(P::RBracket) || t.is(P::RBrace))
+        {
+          if (--nested < 0)
+            return UINT32_MAX;
+        }
+        else if (nested == 0 && t.is(P::Less))
+          ++angle;
+        else if (nested == 0 && t.is(P::Greater) && --angle == 0)
+          return k;
+        else if (nested == 0 && t.is(P::Shr) && (angle -= 2) <= 0)
+          return angle < 0 ? UINT32_MAX : k; // (one that closes an enclosing list too is not this one's alone)
+        else if (nested == 0 && t.is(P::Semi))
+          return UINT32_MAX;
+      }
+      return UINT32_MAX;
+    }
+    // The token of the qualified function name f is declared with that follows its qualifier: its own name, the `~` of a
+    // destructor, `operator` (`Collapse` in `EMeshResult UE::Geometry::FMesh::Collapse(int V) const`, not the
+    // `FMesh::FInfo` of `FMesh::FInfo FMesh::GetInfo()`); UINT32_MAX where it is not found.
+    uint32_t declaratorOwnName(FunctionDecl* f) const
+    {
+      const QualifiedName& name = f->name;
+      const NamePart& own = name.last();
+      uint32_t end = std::min<uint32_t>(f->endToken, uint32_t(toks.size()));
+      for (uint32_t k = f->token; k < end; ++k)
+      {
+        if (toks[k].is(P::LBrace))
+          break;
+        uint32_t at = k;
+        bool match = true;
+        for (size_t i = 0; match && i + 1 < name.parts.size(); ++i)
+        {
+          if (name.parts[i].symbol == UINT32_MAX) // the leading `::`
+          {
+            match = at < end && toks[at].is(P::ColonColon);
+            ++at;
+            continue;
+          }
+          match = at < end && toks[at].getKind() == TokenKind::Identifier && toks[at].id == name.parts[i].symbol;
+          if (!match)
+            break;
+          ++at;
+          if (at < end && toks[at].is(P::Less))
+          {
+            uint32_t close = closingAngle(at);
+            match = close != UINT32_MAX;
+            at = close + 1;
+          }
+          match = match && at < end && toks[at].is(P::ColonColon);
+          ++at;
+        }
+        if (!match || at >= end)
+          continue;
+        bool ownThere = own.special == 1                     ? toks[at].is(P::Tilde)
+                        : own.special == 2 || own.special == 3 ? toks[at].is(Kw::operator_)
+                                                               : toks[at].getKind() == TokenKind::Identifier && toks[at].id == own.symbol;
+        if (ownThere)
+          return at;
+      }
+      return UINT32_MAX;
     }
     // The file's using-directives of the program's namespaces, by text range: from each to the end
     // of the block or namespace it is written in, the names of the namespace it names are found as
@@ -337,10 +412,32 @@
     const DirectiveRange* directiveFinding(const std::string& name, uint32_t offset) const
     {
       for (const DirectiveRange& r : directiveRanges)
-        if (r.begin <= offset && offset < r.end)
-          if (auto it = scopeNames->find(r.key); it != scopeNames->end() && it->second.count(name))
-            return &r;
+        if (r.begin <= offset && offset < r.end && namespaceFinds(r.key, name))
+          return &r;
       return nullptr;
+    }
+    // Whether `name` looked up in the namespace (its ScopeNames key) through a using-directive naming it finds a
+    // declaration: one of its own, or of a namespace its own directives nominate, theirs too ([namespace.udir] 4:
+    // GeometryCore's `using namespace UE::Geometry;` finds UE::Math's TVector through UE::Geometry's `using namespace
+    // UE::Math;`). Written qualified by the first namespace, `UE::Geometry::TVector`, it is found as C++ finds it
+    // ([namespace.qual] 2).
+    bool namespaceFinds(const std::string& key, const std::string& name) const
+    {
+      std::vector<std::string> pending{key};
+      std::set<std::string> seen{key};
+      while (!pending.empty())
+      {
+        std::string scope = std::move(pending.back());
+        pending.pop_back();
+        if (auto it = scopeNames->find(scope); it != scopeNames->end() && it->second.count(name))
+          return true;
+        if (namespaceDirectives)
+          if (auto nominated = namespaceDirectives->find(scope); nominated != namespaceDirectives->end())
+            for (const std::string& next : nominated->second)
+              if (seen.insert(next).second)
+                pending.push_back(next);
+      }
+      return false;
     }
     // Whether an unqualified `name` written at offset finds a declaration of the program before a
     // global one: a local or parameter of the function around it declared before, or a member of
@@ -361,8 +458,14 @@
           if (it != scopeNames->end() && it->second.count(name))
             return true;
           // (Not the class's own name, which its qualified declarator name is written with: the
-          // class it names is the directive's namespace's either way.)
-          if (it == scopeNames->end() && r.key.size() > name.size() + 2 && r.key.compare(r.key.size() - name.size() - 2, name.size(), name) != 0)
+          // class it names is the directive's namespace's either way. A longer name is not it:
+          // `FEdgeSplitInfo`, FDynamicMesh3's alias, in `EMeshResult FDynamicMesh3::SplitEdge(int eab,
+          // FEdgeSplitInfo& SplitInfo)`, beside UE::Geometry's own FEdgeSplitInfo, Unreal's GeometryCore.)
+          std::string own = name + "::";
+          bool ownName = r.key.size() >= own.size() && r.key.compare(r.key.size() - own.size(), own.size(), own) == 0 &&
+                         (r.key.size() == own.size() ||
+                          (r.key.size() >= own.size() + 2 && r.key.compare(r.key.size() - own.size() - 2, 2, "::") == 0));
+          if (it == scopeNames->end() && !ownName)
             for (const DirectiveRange& d : directiveRanges)
               if (d.begin <= offset && offset < d.end)
                 if (auto via = scopeNames->find(d.key + r.key); via != scopeNames->end() && via->second.count(name))
@@ -408,6 +511,23 @@
             if (auto* pd = static_cast<ParamDecl*>(p); pd->name != UINT32_MAX)
               localNames[std::string(symbols.name(pd->name))].push_back({toks[p->token].offset, end});
           collectLocalsIn(f->body, end);
+          // A lambda's parameters and locals, to the end of its body (`double Area;` in a lambda of Unreal's
+          // MeshNormals.cpp, which read UE::Geometry's enumerator Area once a removed using-directive's names were
+          // qualified: that `Area` is the local, as in C++).
+          forEachNode(f->body, [&](Node* n)
+          {
+            auto* l = n->kind == NodeKind::LambdaExpr ? static_cast<LambdaExpr*>(n) : nullptr;
+            if (!l || !l->body || l->body->token >= toks.size() || !toks[l->body->token].is(P::LBrace))
+              return;
+            uint32_t close = closingBrace(l->body->token);
+            if (close == 0)
+              return;
+            uint32_t lambdaEnd = endOffset(close);
+            for (Decl* p : l->params)
+              if (auto* pd = static_cast<ParamDecl*>(p); pd->name != UINT32_MAX)
+                localNames[std::string(symbols.name(pd->name))].push_back({toks[p->token].offset, lambdaEnd});
+            collectLocalsIn(l->body, lambdaEnd);
+          });
         }
     }
     // A declaration among a statement's parts (`if (auto* x = ...)`, a range-for's variable).
@@ -913,6 +1033,14 @@
     // insert()'s is inside the replacement and dropped: the opening of what wraps an expression, whose first token
     // may be written otherwise (`s += DIR[0] == '.' ? ...`, `s << (".openttd"[0] == '.' ? ...)`).
     void insertBefore(uint32_t offset, const std::string& s) { edits.push_back({offset, 0, s, true}); }
+    // An insertion before the ones made at offset so far, and like them dropped with a removal or replacement there:
+    // `implicit ` before the namespace that the token pass qualified a removed using-directive's name with
+    // (`implicit UE::Geometry::FMesh::FMesh(int Flags)`, not `UE::Geometry::implicit FMesh::FMesh`).
+    void insertFirst(uint32_t offset, const std::string& s)
+    {
+      auto at = std::find_if(edits.begin(), edits.end(), [&](const Edit& e) { return e.offset == offset && e.length == 0 && !e.before; });
+      edits.insert(at, {offset, 0, s});
+    }
     void replace(uint32_t offset, uint32_t length, const std::string& s) { edits.push_back({offset, length, s}); }
 
     // s with __FILE__ and __LINE__ replaced by this file's name and the line of offset.
@@ -1071,6 +1199,7 @@
       collectScopeRanges(in.parsed->decls, "");
       collectLocals(in.parsed->decls);
       collectDirectiveRanges();
+      forEachNode(in.parsed->decls, [&](Node* n) { if (n->kind == NodeKind::NameExpr) nameExprTokens.insert(n->token); });
       seedHeaderMacros();
       convertPreprocessor();
       convertBlanked();
@@ -1797,6 +1926,11 @@
     const CarriedDefaults* carriedDefaults = nullptr;
     const CarriedTemplateDefaults* carriedTemplateDefaults = nullptr;
     const ScopeNames* scopeNames = nullptr;
+    const NamespaceDirectives* namespaceDirectives = nullptr;
+    // The tokens the parser read as names used in an expression (NameExpr), never a declaration's name: `PerpCW` in
+    // `Scalar * PerpCW(V)` and `DistanceSquared` in `Valid && DistanceSquared(A, B) < K`, which declaredNameAt's tokens
+    // alone take for `T* f(...)` and `T&& f(...)`.
+    std::unordered_set<uint32_t> nameExprTokens;
     const std::set<std::string>* libraryTypes = nullptr; // the library's global classes and aliases (libraryTypeNames)
     const ProgramNames* programNames = nullptr; // what the program's types name (convertToKpp)
     std::set<std::string>* opaqueKept = nullptr; // classes declared and defined nowhere, kept as declarations (once in the program)

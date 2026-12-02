@@ -1,0 +1,24 @@
+// cppinput: a source file's using-directive outside any block goes (kpp has no translation units: it would open the
+// namespace in every file), and each name it finds is written qualified by the namespace it names: one the parser reads
+// after an operator (`Scale * PerpCW(V)`, `Valid && DistanceSquared(A, B)`, not a declaration `T* f(...)`), one the
+// namespace's own directive finds (UE::Math's TVector2 through UE::Geometry's `using namespace UE::Math;`, as C++
+// finds it, [namespace.udir] 4) and a namespace inside it (`VectorUtil::Two()`). Until 2026-12-02 those three stayed
+// as written, "not declared" (Unreal's GeometryCore: PolygonEdgeMeshGenerator, MeshSurfacePointSampling,
+// PriorityOrderPoints, MeshMeshCut).
+
+namespace Local
+{
+	f64 Find(const UE::Geometry::TVector2<f64>& P, f64 Scale, bool Valid)
+	{
+		const UE::Geometry::TVector2<f64> C = P + Scale * UE::Geometry::PerpCW(P);
+		auto Close = [&](f64 Limit) { return Valid && UE::Geometry::DistanceSquared(P, C) < Limit; };
+		return C.X + C.Y + UE::Geometry::VectorUtil::Two() + (Close(30.0) ? 1 : 0);
+	}
+}
+
+i32 main()
+{
+	const UE::Geometry::TVector2<f64> P(1.0, 2.0);
+	// C = (1, 2) + 2 * (2, -1) = (5, 0); DistanceSquared(P, C) = 16 + 4 = 20 < 30
+	return Local::Find(P, 2.0, true) == 8.0 ? 0 : 1;
+}
