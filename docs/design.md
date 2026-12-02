@@ -432,6 +432,11 @@ builds win less unless machine code is cached per function.
   was a constant of that file's line or count, a silent wrong answer. Specs interop/c_macro_constant_with_a_comparison,
   c_macro_constant_with_a_string_in_sizeof, c_macro_string_concatenation,
   c_macro_constant_of_a_choice_or_a_comma_expression, c_macro_of_a_list_is_error, c_macro_of_the_place_of_its_use_is_error.
+- **A character literal in a macro constant's body (2026-12-02)** is a number, C's int: winsock2.h's `#define FIONREAD
+  _IOR('f',127,u_long)`, which clang expands to `(0x40000000|(((long)sizeof(u_long)&0x7f)<<16)|(('f')<<8)|(127))`. Its
+  letter was read as a name no header declares, so FIONREAD and FIONBIO were no constants (Unreal's Sockets: "'FIONREAD' is
+  not declared"). One of two to four characters is the int C compilers make of it, as in kpp (wingdi.h's `#define
+  LCS_SIGNATURE 'PSOC'`, 0x50534F43). Spec interop/c_macro_with_a_character_literal.
 - **setjmp (2026-12-02).** A call of an imported setjmp, _setjmp, __sigsetjmp (glibc's sigsetjmp), _setjmpex, _setjmp3,
   savectx, qsetjmp, vfork or getcontext returns twice, and its declaration says so to LLVM (`returns_twice`, as clang
   marks those names): after a longjmp the caller resumes at the call, so LLVM gives no stack slot of a value live

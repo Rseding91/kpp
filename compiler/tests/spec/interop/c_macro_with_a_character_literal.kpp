@@ -1,0 +1,10 @@
+// spec: an imported C macro whose body has a character literal (winsock2.h's `_IOR('f',127,u_long)`, expanded; `'A'`, `('\n' + 1)`, `'\''`, wingdi.h's `'PSOC'`) is a constant, the literal C's int (`1074030207 2147772030 65 4 11 39 1347637059`)
+// found by thread UE (2026-12-02): the literal's letter was read as a name no header declares, so neither ioctl code was a constant: "'FIONREAD' is not declared", "'FIONBIO' is not declared" (Unreal's Sockets, SocketsBSD.cpp)
+extern "C" import "c_macro_with_a_character_literal.h";
+
+int main()
+{
+  std::println(MY_FIONREAD, " ", MY_FIONBIO, " ", MY_LETTER, " ", sizeof(MY_LETTER), " ", MY_NEXT_LINE, " ", MY_QUOTE, " ",
+               MY_SIGNATURE);
+  return 0;
+}
