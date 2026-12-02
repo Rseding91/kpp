@@ -224,7 +224,7 @@ public:
   T& emplace_back(Args&&... args)
   {
     T* slot = this.slotForBack();
-    new (slot) T(forward<Args>(args)...);
+    ::new (slot) T(forward<Args>(args)...);
     ++this.length;
     return *slot;
   }
@@ -236,7 +236,7 @@ public:
   T& emplace_front(Args&&... args)
   {
     T* slot = this.slotForFront();
-    new (slot) T(forward<Args>(args)...);
+    ::new (slot) T(forward<Args>(args)...);
     --this.start;
     ++this.length;
     return *slot;
@@ -540,7 +540,7 @@ private:
         // index move-assigned down after them, the new values assigned in their place.
         BuiltSlots moved(&this, newStart);
         for (ContainerSize i = 0; i < count; ++i)
-          moved.add(new (moved.next()) T(move(*this.slotAt(this.start + i))));
+          moved.add(::new (moved.next()) T(move(*this.slotAt(this.start + i))));
         moved.keep();
         this.start = newStart;
         this.length = newLength;
@@ -560,10 +560,10 @@ private:
         // values after them, and the other values are assigned over the elements' old slots.
         BuiltSlots moved(&this, newStart);
         for (ContainerSize i = 0; i < index; ++i)
-          moved.add(new (moved.next()) T(move(*this.slotAt(this.start + i))));
+          moved.add(::new (moved.next()) T(move(*this.slotAt(this.start + i))));
         BuiltSlots fresh(&this, newStart + index);
         for (; fresh.count() < count - index; ++first)
-          fresh.add(new (fresh.next()) T(*first));
+          fresh.add(::new (fresh.next()) T(*first));
         moved.keep();
         fresh.keep();
         this.start = newStart;
@@ -586,7 +586,7 @@ private:
       // move-assigned up, the new values assigned in their place.
       BuiltSlots moved(&this, end);
       for (ContainerSize i = this.length - count; i < this.length; ++i)
-        moved.add(new (moved.next()) T(move(*this.slotAt(this.start + i))));
+        moved.add(::new (moved.next()) T(move(*this.slotAt(this.start + i))));
       moved.keep();
       ContainerSize oldLength = this.length;
       this.length = newLength;
@@ -609,10 +609,10 @@ private:
         ++rest;
       BuiltSlots fresh(&this, end);
       for (; fresh.count() < count - following; ++rest)
-        fresh.add(new (fresh.next()) T(*rest));
+        fresh.add(::new (fresh.next()) T(*rest));
       BuiltSlots moved(&this, end + (count - following));
       for (ContainerSize i = index; i < this.length; ++i)
-        moved.add(new (moved.next()) T(move(*this.slotAt(this.start + i))));
+        moved.add(::new (moved.next()) T(move(*this.slotAt(this.start + i))));
       fresh.keep();
       moved.keep();
       this.length = newLength;

@@ -279,7 +279,7 @@ public:
     }
     i32 i = this.upperIndex(node, key);
     relocateBackward(node->entries + i + 1, node->entries + i, node->count - i);
-    new (node->entries + i) E(move(entry));
+    ::new (node->entries + i) E(move(entry));
     ++node->count;
     ++this.count;
     return BTreeIterator<E>(node, i);
@@ -597,7 +597,7 @@ private:
     link = node;
     for (i32 i = 0; i < source->count; ++i)
     {
-      new (node->entries + i) E(source->entries[i]);
+      ::new (node->entries + i) E(source->entries[i]);
       ++node->count;
     }
     if (!source->leaf)

@@ -77,14 +77,14 @@ struct OptionalCopiedValue
   OptionalCopiedValue(const OptionalCopiedValue<T>& other) : present(other.present)
   {
     if (other.present)
-      new (&this.storage.value) T(other.storage.value);
+      ::new (&this.storage.value) T(other.storage.value);
   }
 
   // The value moved over; the source keeps its state (present, with a moved-from value).
   OptionalCopiedValue(OptionalCopiedValue<T>&& other) noexcept(isNothrowMoveConstructible<T>) : present(other.present)
   {
     if (other.present)
-      new (&this.storage.value) T(move(other.storage.value));
+      ::new (&this.storage.value) T(move(other.storage.value));
   }
 
   OptionalCopiedValue<T>& operator=(const OptionalCopiedValue<T>& other)
@@ -111,13 +111,13 @@ struct OptionalOwnedValue
   OptionalOwnedValue(const OptionalOwnedValue<T>& other) : present(other.present)
   {
     if (other.present)
-      new (&this.storage.value) T(other.storage.value);
+      ::new (&this.storage.value) T(other.storage.value);
   }
 
   OptionalOwnedValue(OptionalOwnedValue<T>&& other) noexcept(isNothrowMoveConstructible<T>) : present(other.present)
   {
     if (other.present)
-      new (&this.storage.value) T(move(other.storage.value));
+      ::new (&this.storage.value) T(move(other.storage.value));
   }
 
   ~OptionalOwnedValue()
@@ -154,7 +154,7 @@ void optionalAssign(O& target, bool present, V&& value)
       target.storage.value = forward<V>(value);
     else
     {
-      new (&target.storage.value) T(forward<V>(value));
+      ::new (&target.storage.value) T(forward<V>(value));
       target.present = true;
     }
   }
@@ -176,13 +176,13 @@ struct Optional : OptionalValue<T>
 
   implicit Optional(const T& v)
   {
-    new (this.slot()) T(v);
+    ::new (this.slot()) T(v);
     this.present = true;
   }
 
   implicit Optional(T&& v)
   {
-    new (this.slot()) T(move(v));
+    ::new (this.slot()) T(move(v));
     this.present = true;
   }
 
@@ -194,7 +194,7 @@ struct Optional : OptionalValue<T>
     requires(!isSame<RemoveCvRef<U>, T> && !isSame<RemoveCvRef<U>, InPlaceTag> && !isSame<RemoveCvRef<U>, NullOpt> &&
              !IsOptional<RemoveCvRef<U>>::value && isConstructible<T, U>)
   {
-    new (this.slot()) T(forward<U>(v));
+    ::new (this.slot()) T(forward<U>(v));
     this.present = true;
   }
 
@@ -205,7 +205,7 @@ struct Optional : OptionalValue<T>
   {
     if (other.hasValue())
     {
-      new (this.slot()) T(*other.slot());
+      ::new (this.slot()) T(*other.slot());
       this.present = true;
     }
   }
@@ -214,7 +214,7 @@ struct Optional : OptionalValue<T>
   template<typename... Args>
   Optional(InPlaceTag, Args&&... args)
   {
-    new (this.slot()) T(forward<Args>(args)...);
+    ::new (this.slot()) T(forward<Args>(args)...);
     this.present = true;
   }
 
@@ -230,7 +230,7 @@ struct Optional : OptionalValue<T>
       *this.slot() = v;
     else
     {
-      new (this.slot()) T(v);
+      ::new (this.slot()) T(v);
       this.present = true;
     }
     return this;
@@ -242,7 +242,7 @@ struct Optional : OptionalValue<T>
       *this.slot() = move(v);
     else
     {
-      new (this.slot()) T(move(v));
+      ::new (this.slot()) T(move(v));
       this.present = true;
     }
     return this;
@@ -261,7 +261,7 @@ struct Optional : OptionalValue<T>
       *this.slot() = forward<U>(v);
     else
     {
-      new (this.slot()) T(forward<U>(v));
+      ::new (this.slot()) T(forward<U>(v));
       this.present = true;
     }
     return this;
@@ -279,7 +279,7 @@ struct Optional : OptionalValue<T>
       *this.slot() = *other.slot();
     else
     {
-      new (this.slot()) T(*other.slot());
+      ::new (this.slot()) T(*other.slot());
       this.present = true;
     }
     return this;
@@ -295,7 +295,7 @@ struct Optional : OptionalValue<T>
       *this.slot() = move(*other.slot());
     else
     {
-      new (this.slot()) T(move(*other.slot()));
+      ::new (this.slot()) T(move(*other.slot()));
       this.present = true;
     }
     return this;
@@ -389,7 +389,7 @@ struct Optional : OptionalValue<T>
   T& emplace(Args&&... args)
   {
     this.reset();
-    new (this.slot()) T(forward<Args>(args)...);
+    ::new (this.slot()) T(forward<Args>(args)...);
     this.present = true;
     return *this.slot();
   }

@@ -33,7 +33,7 @@ public:
     this.items = allocateArray<T>(count);
     this.allocated = count;
     for (; this.length < count; ++this.length)
-      new (this.items + this.length) T();
+      ::new (this.items + this.length) T();
   }
 
   // `Vector<int> primes = {2, 3, 5, 7};`
@@ -198,14 +198,14 @@ public:
       this.clear();
       this.reserve(count);
       for (; this.length < count; ++this.length)
-        new (this.items + this.length) T(copy);
+        ::new (this.items + this.length) T(copy);
       return;
     }
     ContainerSize common = count < this.length ? count : this.length;
     for (ContainerSize i = 0; i < common; ++i)
       this.items[i] = value;
     for (; this.length < count; ++this.length)
-      new (this.items + this.length) T(value);
+      ::new (this.items + this.length) T(value);
     this.truncate(count);
   }
 
@@ -243,13 +243,13 @@ public:
   void push_back(const T& value)
   {
     if (this.length < this.allocated)
-      new (this.items + this.length) T(value);
+      ::new (this.items + this.length) T(value);
     else if constexpr (isNothrowMoveConstructible<T> || isNothrowCopyConstructible<T>)
     {
       ContainerSize newCapacity = this.capacityFor((u64)this.length + 1);
       T* grown = allocateArray<T>(newCapacity);
       OwnedBlock block(grown, alignof(T));
-      new (grown + this.length) T(value);
+      ::new (grown + this.length) T(value);
       block.release();
       this.adoptBlock(grown, newCapacity);
     }
@@ -264,13 +264,13 @@ public:
   void push_back(T&& value)
   {
     if (this.length < this.allocated)
-      new (this.items + this.length) T(move(value));
+      ::new (this.items + this.length) T(move(value));
     else if constexpr (isNothrowMoveConstructible<T> || isNothrowCopyConstructible<T>)
     {
       ContainerSize newCapacity = this.capacityFor((u64)this.length + 1);
       T* grown = allocateArray<T>(newCapacity);
       OwnedBlock block(grown, alignof(T));
-      new (grown + this.length) T(move(value));
+      ::new (grown + this.length) T(move(value));
       block.release();
       this.adoptBlock(grown, newCapacity);
     }
@@ -287,13 +287,13 @@ public:
   T& emplace_back(Args&&... args)
   {
     if (this.length < this.allocated)
-      new (this.items + this.length) T(forward<Args>(args)...);
+      ::new (this.items + this.length) T(forward<Args>(args)...);
     else if constexpr (isNothrowMoveConstructible<T> || isNothrowCopyConstructible<T>)
     {
       ContainerSize newCapacity = this.capacityFor((u64)this.length + 1);
       T* grown = allocateArray<T>(newCapacity);
       OwnedBlock block(grown, alignof(T));
-      new (grown + this.length) T(forward<Args>(args)...);
+      ::new (grown + this.length) T(forward<Args>(args)...);
       block.release();
       this.adoptBlock(grown, newCapacity);
     }
@@ -330,13 +330,13 @@ public:
     if constexpr (isNothrowDefaultConstructible<T>)
     {
       for (; this.length < newLength; ++this.length)
-        new (this.items + this.length) T();
+        ::new (this.items + this.length) T();
     }
     else
     {
       BuiltObjects built(destroyObjects<T>);
       while (built.count() < i64(newLength - this.length))
-        built.add(new (this.items + this.length + built.count()) T());
+        built.add(::new (this.items + this.length + built.count()) T());
       built.keep();
       this.length = newLength;
     }
@@ -358,7 +358,7 @@ public:
         T copy(value);
         this.ensureRoom(newLength);
         for (; this.length < newLength; ++this.length)
-          new (this.items + this.length) T(copy);
+          ::new (this.items + this.length) T(copy);
         return;
       }
     }
@@ -372,7 +372,7 @@ public:
       OwnedBlock block(grown, alignof(T));
       BuiltObjects built(destroyObjects<T>);
       while (built.count() < i64(newLength - this.length))
-        built.add(new (grown + this.length + built.count()) T(value));
+        built.add(::new (grown + this.length + built.count()) T(value));
       this.adoptBlock(grown, newCapacity);
       built.keep();
       block.release();
@@ -382,13 +382,13 @@ public:
     if constexpr (isNothrowCopyConstructible<T>)
     {
       for (; this.length < newLength; ++this.length)
-        new (this.items + this.length) T(value);
+        ::new (this.items + this.length) T(value);
     }
     else
     {
       BuiltObjects built(destroyObjects<T>);
       while (built.count() < i64(newLength - this.length))
-        built.add(new (this.items + this.length + built.count()) T(value));
+        built.add(::new (this.items + this.length + built.count()) T(value));
       built.keep();
       this.length = newLength;
     }
@@ -475,7 +475,7 @@ public:
     {
       ContainerSize moved = this.openSlots(index, count);
       for (ContainerSize i = moved; i < count; ++i)
-        new (this.items + index + i) T(copy);
+        ::new (this.items + index + i) T(copy);
       for (ContainerSize i = 0; i < moved; ++i)
         if constexpr (isCopyAssignable<T>)
           this.items[index + i] = copy;
@@ -550,7 +550,7 @@ public:
     {
       ContainerSize moved = this.openSlots(index, count);
       for (ContainerSize i = moved; i < count; ++i)
-        new (this.items + index + i) T(first[i]);
+        ::new (this.items + index + i) T(first[i]);
       for (ContainerSize i = 0; i < moved; ++i)
       {
         if constexpr (requires { this.items[0] = *first; })
@@ -660,7 +660,7 @@ private:
     {
       ContainerSize constructed = following < count ? following : count;
       for (ContainerSize i = this.length - constructed; i < this.length; ++i)
-        new (this.items + i + count) T(move(this.items[i]));
+        ::new (this.items + i + count) T(move(this.items[i]));
       for (ContainerSize i = this.length - constructed; i-- > index;)
         this.items[i + count] = move(this.items[i]);
       this.length = needed;
@@ -682,7 +682,7 @@ private:
     {
       ContainerSize moved = this.openSlots(index, 1);
       if (moved == 0)
-        new (this.items + index) T(move(value));
+        ::new (this.items + index) T(move(value));
       else if constexpr (isMoveAssignable<T>)
         this.items[index] = move(value);
     }
@@ -757,7 +757,7 @@ private:
       OwnedBlock block(grown, alignof(T));
       BuiltObjects fresh(destroyObjects<T>);
       for (; fresh.count() < (i64)count; ++first)
-        fresh.add(new (grown + index + fresh.count()) T(*first));
+        fresh.add(::new (grown + index + fresh.count()) T(*first));
       // At the end std::vector's strong guarantee: the elements are copied where the move may
       // throw (relocateIfNoexcept); before the end they move, as MSVC's do.
       BuiltObjects front(destroyObjects<T>);
@@ -765,15 +765,15 @@ private:
         if constexpr (!isNothrowMoveConstructible<T> && isCopyConstructible<T>)
         {
           if (following == 0)
-            front.add(new (grown + front.count()) T(static_cast<const T&>(this.items[i])));
+            front.add(::new (grown + front.count()) T(static_cast<const T&>(this.items[i])));
           else
-            front.add(new (grown + front.count()) T(move(this.items[i])));
+            front.add(::new (grown + front.count()) T(move(this.items[i])));
         }
         else
-          front.add(new (grown + front.count()) T(move(this.items[i])));
+          front.add(::new (grown + front.count()) T(move(this.items[i])));
       BuiltObjects back(destroyObjects<T>);
       for (ContainerSize i = index; i < this.length; ++i)
-        back.add(new (grown + index + count + back.count()) T(move(this.items[i])));
+        back.add(::new (grown + index + count + back.count()) T(move(this.items[i])));
       fresh.keep();
       front.keep();
       back.keep();
@@ -796,7 +796,7 @@ private:
         // move-assigned up, the new values assigned in their place.
         BuiltObjects moved(destroyObjects<T>);
         for (ContainerSize i = this.length - count; i < this.length; ++i)
-          moved.add(new (end + moved.count()) T(move(this.items[i])));
+          moved.add(::new (end + moved.count()) T(move(this.items[i])));
         moved.keep();
         this.length = needed;
         for (ContainerSize i = ContainerSize(end - this.items) - count; i-- > index;)
@@ -818,10 +818,10 @@ private:
           ++rest;
         BuiltObjects fresh(destroyObjects<T>);
         for (; fresh.count() < (i64)(count - following); ++rest)
-          fresh.add(new (end + fresh.count()) T(*rest));
+          fresh.add(::new (end + fresh.count()) T(*rest));
         BuiltObjects moved(destroyObjects<T>);
         for (ContainerSize i = index; i < this.length; ++i)
-          moved.add(new (end + (count - following) + moved.count()) T(move(this.items[i])));
+          moved.add(::new (end + (count - following) + moved.count()) T(move(this.items[i])));
         fresh.keep();
         moved.keep();
         this.length = needed;
@@ -843,7 +843,7 @@ private:
       Hole hole(this.items + index, count, following);
       BuiltObjects fresh(destroyObjects<T>);
       for (; fresh.count() < (i64)count; ++first)
-        fresh.add(new (this.items + index + fresh.count()) T(*first));
+        fresh.add(::new (this.items + index + fresh.count()) T(*first));
       fresh.keep();
       hole.fill();
       this.length = needed;
@@ -902,7 +902,7 @@ private:
     T* grown = allocateArray<T>(newCapacity);
     OwnedBlock block(grown, alignof(T));
     BuiltObjects appended(destroyObjects<T>);
-    appended.add(new (grown + this.length) T(forward<Args>(args)...));
+    appended.add(::new (grown + this.length) T(forward<Args>(args)...));
     this.adoptBlock(grown, newCapacity);
     appended.keep();
     block.release();
@@ -935,7 +935,7 @@ private:
   {
     this.reserve(sizeSum(this.length, count, "vector too long"));
     for (ContainerSize i = 0; i < count; ++i, ++this.length)
-      new (this.items + this.length) T(source[i]);
+      ::new (this.items + this.length) T(source[i]);
   }
 
   T* items = nullptr;

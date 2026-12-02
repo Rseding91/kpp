@@ -599,7 +599,7 @@ public:
       throwLengthError("map/set too long");
     RbNode<E>* node = (RbNode<E>*)allocateBytes(sizeof(RbNode<E>), alignof(RbNode<E>));
     OwnedBlock block(node, alignof(RbNode<E>)); // freed when the entry's constructor throws
-    new (&node->entry) E(forward<Args>(args)...);
+    ::new (&node->entry) E(forward<Args>(args)...);
     block.release();
     return node;
   }
@@ -687,7 +687,7 @@ private:
   {
     RbNode<E>* node = (RbNode<E>*)allocateBytes(sizeof(RbNode<E>), alignof(RbNode<E>));
     OwnedBlock block(node, alignof(RbNode<E>));
-    new (&node->entry) E(((const RbNode<E>*)source)->entry);
+    ::new (&node->entry) E(((const RbNode<E>*)source)->entry);
     block.release();
     node->red = source->red;
     node->parent = parent;

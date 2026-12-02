@@ -1,0 +1,69 @@
+// spec: the library builds the elements it holds as std's does, with the global placement new (`::new (p) T(...)`: std::construct_at's, [specialized.construct], which allocator_traits::construct calls): an element class's own placement operator new is never called, so a class that declares one (counting here) or deletes it (OpenTTD's PoolItem) is held as any other: Vector's push_back, emplace_back, insert, resize and growth, Deque's, List's, ForwardList's and Set's inserts, Optional's emplace and construction from a value, std::constructAt and the uninitialized algorithms. Every line is what clang with libstdc++ prints for the C++ with std::vector, std::deque, std::list, std::forward_list, std::set, std::optional, std::construct_at and std::uninitialized_copy
+// found by the OpenTTD thread (2026-12-02): an std::vector<Engine>, whose Pool::PoolItem base has `void *operator new(size_t, void *ptr) = delete;`, was "codegen does not support a call to the deleted function Pool::PoolItem::operator new" (Vector's `new (this.items + this.length) T(...)` looked in T first, as a new-expression without :: does), and a class whose own placement new does something had it run, silently: five times for two push_backs, a reserve and an Optional's emplace
+extern "C" int printf(const char* format, ...);
+
+i32 placed = 0;
+
+struct Counted
+{
+  i32 value = 0;
+
+  static void* operator new(usize, void* at)
+  {
+    ++placed;
+    return at;
+  }
+
+  bool operator<(const Counted& other) const { return this.value < other.value; }
+};
+
+struct Pinned
+{
+  i32 value = 0;
+
+  static void* operator new(usize, void* at) = delete;
+};
+
+void report(const char* what) { printf("%-14s placed %d\n", what, placed); }
+
+int main()
+{
+  std::Vector<Counted> vector;
+  vector.push_back(Counted{1});
+  vector.emplace_back();
+  vector.reserve(100);
+  vector.insert(vector.begin(), Counted{0});
+  vector.resize(6);
+  report("vector");
+  std::Deque<Counted> deque;
+  deque.push_back(Counted{1});
+  deque.push_front(Counted{0});
+  deque.emplace_back();
+  report("deque");
+  std::List<Counted> list;
+  list.push_back(Counted{1});
+  list.emplace_front();
+  std::ForwardList<Counted> forward;
+  forward.push_front(Counted{2});
+  report("lists");
+  std::Set<Counted> set;
+  set.insert(Counted{3});
+  set.emplace(Counted{1});
+  report("set");
+  std::Optional<Counted> optional(Counted{4});
+  optional.emplace();
+  report("optional");
+  alignas(Counted) u8 buffer[sizeof(Counted) * 3];
+  Counted* at = std::constructAt((Counted*)buffer, Counted{5});
+  std::uninitializedCopy(vector.begin(), vector.begin() + 2, at + 1);
+  report("construct_at");
+  std::Vector<Pinned> pins;
+  pins.emplace_back(Pinned{3});
+  pins.resize(4);
+  std::Optional<Pinned> pin;
+  pin.emplace(Pinned{5});
+  printf("vector %d %d %d, deque %d, list %d, forward %d, set %d, optional %d, buffer %d %d %d, pins %d %d %d\n", (int)vector.size(),
+         vector[0].value, vector[1].value, (int)deque.size(), (int)list.size(), forward.front().value, (int)set.size(), optional->value,
+         at[0].value, at[1].value, at[2].value, (int)pins.size(), pins[0].value, pin->value);
+  return 0;
+}

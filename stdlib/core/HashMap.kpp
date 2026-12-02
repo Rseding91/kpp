@@ -255,14 +255,14 @@ public:
     {
       entry = (E*)allocateBytes(sizeof(E), alignof(E));
       OwnedBlock block(entry, alignof(E)); // freed when the entry's constructor throws
-      new (entry) E(forward<Args>(args)...);
+      ::new (entry) E(forward<Args>(args)...);
       block.release();
       ((E**)this.slots)[slot] = entry;
     }
     else
     {
       entry = (E*)this.slots + slot;
-      new (entry) E(forward<Args>(args)...);
+      ::new (entry) E(forward<Args>(args)...);
     }
     if (this.tags[slot] == hashSlotEmpty)
       ++this.used;
@@ -286,7 +286,7 @@ public:
       E* entry = (E*)allocateBytes(sizeof(E), alignof(E));
       OwnedBlock block(entry, alignof(E));
       BuiltObjects built(destroyObjects<E>);
-      built.add(new (entry) E(forward<Args>(args)...));
+      built.add(::new (entry) E(forward<Args>(args)...));
       usize hash = this.hashKey(KeyOf::of(*entry));
       ContainerSize slot = this.place(KeyOf::of(*entry), hash, found);
       if (slot == hashNoSlot)
@@ -537,12 +537,12 @@ private:
         {
           E* entry = (E*)allocateBytes(sizeof(E), alignof(E));
           OwnedBlock block(entry, alignof(E));
-          new (entry) E(*other.entryAt(i));
+          ::new (entry) E(*other.entryAt(i));
           block.release();
           ((E**)this.slots)[i] = entry;
         }
         else
-          new ((E*)this.slots + i) E(*other.entryAt(i));
+          ::new ((E*)this.slots + i) E(*other.entryAt(i));
         this.tags[i] = other.tags[i];
         ++this.count;
         ++this.used;
