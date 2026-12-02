@@ -7438,11 +7438,15 @@ and before a body's `{` it keeps that brace on its own line under `braces = end-
     second one too (`Array<C, 5>{{...}}` named);
   - for a pointer `nullptr`, or the value of `{p}`;
   - in template code, as its instances decide: one error where they agree, and where the type differs by instance
-    (`ScriptObjectHelper<T>::SelectAction({a, b})`, a specialization's parameter each) no fix, each instance naming its
-    own, for a hand edit; but a class template's constructor written in its class that gives the braces to its own
-    instance, delegating (`: Range({}, last)`) or initializing a data member (`: compares({})`), gets the type as the
-    template writes it, the parameter's or member's dependent type (`Tenum{}`, `std::Span<SortFunction * const>{}`), which
-    every instance agrees on (until 2026-12-02 each instance named its own: OpenTTD's EnumRange, 32 instances, no fix).
+    (`ScriptObjectHelper<T>::SelectAction({a, b})`, a specialization's parameter each) no fix, each instance naming
+    its own, for a hand edit, as where one instance's type is one the template's line cannot name, a function's local
+    class (`Tree<Hull>::Info`; until 2026-12-02 the other instance's fix was given alone: Unreal's
+    TFastWindingTree<FDynamicMesh3>'s, wrong for its TFastWindingTree<FHullMeshWrapper>; spec
+    kpp/explicit_by_default_braced_argument_in_a_template_whose_instance_has_no_fix_is_error); but a class template's
+    constructor written in its class that gives the braces to its own instance, delegating (`: Range({}, last)`) or
+    initializing a data member (`: compares({})`), gets the type as the template writes it, the parameter's or
+    member's dependent type (`Tenum{}`, `std::Span<SortFunction * const>{}`), which every instance agrees on (until
+    2026-12-02 each instance named its own: OpenTTD's EnumRange, 32 instances, no fix).
   A list of two or more values that no constructor takes, for want of its elements' conversions to the InitializerList's
   type, is that conversion's error (`Box<Strict> b = {5, 6};`); `{a}` in a copy-initialization needs `implicit`,
   `{a, b}` and `{}` do not. The explicit checks run in template code too (a template's own walk for what is not

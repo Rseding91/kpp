@@ -684,13 +684,25 @@ std::vector<std::string> GlobalScope::checkerErrors(size_t instancesChecked)
   // (`ScriptObjectHelper<T>::SelectAction({a, b})`, a specialization's parameter in each) no one fix fits the line, so
   // none is offered, each instance naming its type (the editor's fix and C's converter wrote one instance's type).
   static const std::string bracedFix = "the braces of a function argument name their type: write `";
+  // (an instance whose type no fix can write, of a class local to a function, `Info<Hull>{...}`, disagrees with every
+  // fix: Unreal's TFastWindingTree<FHullMeshWrapper>, given TFastWindingTree<FDynamicMesh3>'s fix by C's converter)
+  static const std::string bracedNoFix = "the braces of a function argument name their type: ";
   std::map<std::pair<const ParsedFile*, uint32_t>, std::set<std::string>> bracedFixes;
   for (const auto& [f, errors] : impl->instanceNameErrors)
-    if (impl->emitted(f))
-      for (const CheckerError& e : errors)
-        if (size_t at = e.message.find(bracedFix); at != std::string::npos)
-          if (size_t end = e.message.find('`', at + bracedFix.size()); end != std::string::npos)
-            bracedFixes[{e.file, e.token}].insert(e.message.substr(at + bracedFix.size(), end - at - bracedFix.size()));
+  {
+    if (!impl->emitted(f))
+      continue;
+    for (const CheckerError& e : errors)
+    {
+      if (size_t at = e.message.find(bracedFix); at != std::string::npos)
+      {
+        if (size_t end = e.message.find('`', at + bracedFix.size()); end != std::string::npos)
+          bracedFixes[{e.file, e.token}].insert(e.message.substr(at + bracedFix.size(), end - at - bracedFix.size()));
+      }
+      else if (e.message.find(bracedNoFix) != std::string::npos)
+        bracedFixes[{e.file, e.token}].insert(std::string()); // (no fix: no text a fix has)
+    }
+  }
   // (one the template's own walk reported at the definition already is that error, whichever walk
   // ran first)
   for (const auto& [f, errors] : impl->instanceNameErrors)
