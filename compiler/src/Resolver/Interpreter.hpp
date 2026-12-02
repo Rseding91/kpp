@@ -338,8 +338,10 @@
 
   // A free function named symbol (a free operator) visible from the scope and the arguments'
   // classes' namespaces, the arguments choosing among them (GlobalScope::findFree's search).
-  // templates: function templates too, their arguments deduced.
-  FunctionDecl* constFreeFunction(uint32_t symbol, const std::vector<const Ty*>& argTypes, Scope* scope, bool templates = false);
+  // templates: function templates too, their arguments deduced. classArgs: where the arguments' classes have hidden
+  // friends of an instance of a class template, those ranked too, and the instance's arguments for the one chosen
+  // (empty for any other); without it no function is chosen there.
+  FunctionDecl* constFreeFunction(uint32_t symbol, const std::vector<const Ty*>& argTypes, Scope* scope, bool templates = false, Subst* classArgs = nullptr);
 
   // Set when constCallPlace runs a function (constArguments: a call whose result was no place is
   // not run again for its value).

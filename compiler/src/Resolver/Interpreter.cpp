@@ -2757,6 +2757,21 @@ auto GlobalScope::Impl::constCall(CallExpr* c, const TypeContext& ctx, int depth
     bound = memberSubst(instance, f->parent->ownScope, depth + 1);
   else if (callee->name.parts.size() > 1)
     bound = qualifierSubst(callee->name, ctx, depth + 1, lexicalScopeOf(f));
+  else if (f->flags & DF_Friend)
+  {
+    // A hidden friend of a class template's instance (`twice(y)` of `friend constexpr TBaseType twice(const TType& t)` in
+    // the mixin y's class derives from): that instance's arguments, as the arguments' classes give them (the walk's
+    // friend lookup); until 2026-12-02 none, "a member of a class template named with no instance".
+    std::vector<const Ty*> argTypes;
+    for (const ConstValue& v : values)
+      argTypes.push_back(constTypeOfValue(v));
+    Subst friendArgs;
+    Lookup friends = hiddenFriendLookup(f->name.last().symbol, argTypes, friendArgs);
+    bool among = friends.overloads ? std::any_of(friends.overloads->begin(), friends.overloads->end(), [&](const Entry& e) { return e.decl == f; })
+                                   : friends.decl == f;
+    if (among)
+      bound = friendArgs;
+  }
   for (const Subst::Pair& p : bound.pairs)
     params.push(static_cast<TemplateParamDecl*>(p.param)->name, p.param);
   if (!constBindTemplate(f, given, c, values, ctx, depth, bound, params, &categories, &elementTypes))
@@ -3141,13 +3156,19 @@ auto GlobalScope::Impl::constMembersNamed(const Ty* t, uint32_t symbol, Subst& s
   return out;
 }
 
-auto GlobalScope::Impl::constFreeFunction(uint32_t symbol, const std::vector<const Ty*>& argTypes, Scope* scope, bool templates) -> FunctionDecl*
+auto GlobalScope::Impl::constFreeFunction(uint32_t symbol, const std::vector<const Ty*>& argTypes, Scope* scope, bool templates, Subst* classArgs) -> FunctionDecl*
 {
-  // The arguments' classes' friend functions are candidates too; those of a class template's
-  // instance would need its arguments, which no caller here passes on: none is chosen then.
+  // The arguments' classes' friend functions are candidates too; those of a class template's instance ranked under its
+  // arguments, as the walk ranks them (Walker's friend lookup: the call's class arguments), and classArgs gets them when
+  // one is chosen, for the caller to run it with (`END - 1` of StrongType's `friend constexpr TType operator-(const TType&
+  // lhs, const TBaseType& rhs)` in Integer::mixin<Year, i32>; until 2026-12-02 none was chosen, "the constexpr variable
+  // DEF_END is no constant"). A caller passing no classArgs, and a friend template of an instance (its own arguments and
+  // its class's, not bound here), get none.
+  if (classArgs)
+    *classArgs = Subst{};
   Subst friendArgs;
   Lookup friends = hiddenFriendLookup(symbol, argTypes, friendArgs);
-  if (!friendArgs.empty())
+  if (!friendArgs.empty() && !classArgs)
     return nullptr;
   auto choose = [&](const Lookup& look) -> FunctionDecl*
   {
@@ -3161,8 +3182,14 @@ auto GlobalScope::Impl::constFreeFunction(uint32_t symbol, const std::vector<con
     else if (look.decl && look.decl->kind == NodeKind::FunctionDecl && (templates || look.decl->templateParams.empty()))
       candidates.push_back(static_cast<FunctionDecl*>(look.decl));
     bool ambiguous = false;
-    FunctionDecl* f = candidates.empty() ? nullptr : chooseAmong(candidates, argTypes, nullptr, nullptr, ambiguous);
+    FunctionDecl* f = candidates.empty() ? nullptr : chooseAmong(candidates, argTypes, friendArgs.empty() ? nullptr : &friendArgs, nullptr, ambiguous);
     return f && !ambiguous ? f : nullptr;
+  };
+  auto ofFriends = [&](FunctionDecl* f) -> bool
+  {
+    if (friends.overloads)
+      return std::any_of(friends.overloads->begin(), friends.overloads->end(), [&](const Entry& e) { return e.decl == f; });
+    return friends.decl == f;
   };
   std::vector<Scope*> places;
   for (const Ty* a : argTypes)
@@ -3219,7 +3246,13 @@ auto GlobalScope::Impl::constFreeFunction(uint32_t symbol, const std::vector<con
   Lookup merged;
   merged.decl = all[0].decl;
   merged.overloads = &all;
-  return choose(merged);
+  FunctionDecl* chosen = choose(merged);
+  if (!chosen || friendArgs.empty() || !ofFriends(chosen))
+    return chosen;
+  if (!chosen->templateParams.empty())
+    return nullptr;
+  *classArgs = friendArgs;
+  return chosen;
 }
 
 auto GlobalScope::Impl::constCallPlace(FunctionDecl* f, const Subst& subst, const std::vector<ConstValue>& args, const ConstPlace& self, int depth, const std::vector<std::optional<ConstPlace>>* places, const std::vector<uint8_t>* categories, std::optional<ConstValue>* ran, const Ty* callType) -> std::optional<ConstPlace>
@@ -3771,8 +3804,8 @@ auto GlobalScope::Impl::constBinaryValues(P op, const ConstValue& l, const Const
         // (freeOperatorBeatsMember): a free one taking the operands strictly better is called.
         const Ty* at = constOperandType(a, ao);
         const Ty* bt = constOperandType(b, bo);
-        Subst deduced;
-        if (FunctionDecl* free = constFreeFunction(opSymbols[uint32_t(o)], {at, bt}, ctx.scope, true);
+        Subst deduced; // (a friend's class arguments, or a template's own as bindFree deduces them)
+        if (FunctionDecl* free = constFreeFunction(opSymbols[uint32_t(o)], {at, bt}, ctx.scope, true, &deduced);
             free && bindFree(free, a, b, ao, bo, deduced) && freeOperatorBeatsMember(free, deduced, f, subst, at, bt, 2))
         {
           ranked = free;
@@ -3830,13 +3863,11 @@ auto GlobalScope::Impl::constBinaryValues(P op, const ConstValue& l, const Const
     FunctionDecl* free = chosenFree ? chosen : ranked;
     if (!free)
     {
+      // (a hidden friend of a class template's instance with its class's arguments, which recorded() does not give)
       std::vector<const Ty*> operandTypes{constOperandType(a, ao), constOperandType(b, bo)};
-      free = constFreeFunction(opSymbols[uint32_t(o)], operandTypes, ctx.scope, true);
+      free = constFreeFunction(opSymbols[uint32_t(o)], operandTypes, ctx.scope, true, &freeArgs);
       if (free && !bindFree(free, a, b, ao, bo, freeArgs))
-      {
-        freeArgs = Subst{};
-        free = constFreeFunction(opSymbols[uint32_t(o)], operandTypes, ctx.scope);
-      }
+        free = constFreeFunction(opSymbols[uint32_t(o)], operandTypes, ctx.scope, false, &freeArgs);
     }
     if (ao == lo && bo == ro)
       verify(o, free, false);
@@ -3874,11 +3905,12 @@ auto GlobalScope::Impl::constBinaryValues(P op, const ConstValue& l, const Const
         f = constClassOperator(a.type, P::Spaceship, {constOperandType(b, reversed ? lo : ro)}, subst, depth);
       if (!f)
       {
-        // A free operator<=>, a function template's under what the operands deduce.
-        FunctionDecl* free = constFreeFunction(opSymbols[uint32_t(P::Spaceship)], {constOperandType(a, reversed ? ro : lo), constOperandType(b, reversed ? lo : ro)}, ctx.scope, true);
+        // A free operator<=>, a function template's under what the operands deduce, a friend of a class template's
+        // instance under its class's arguments.
+        Subst deduced;
+        FunctionDecl* free = constFreeFunction(opSymbols[uint32_t(P::Spaceship)], {constOperandType(a, reversed ? ro : lo), constOperandType(b, reversed ? lo : ro)}, ctx.scope, true, &deduced);
         if (!free || constDefaulted(free) || !constDefinition(free))
           continue;
-        Subst deduced;
         if (!free->templateParams.empty())
         {
           CallExpr call{};
