@@ -1,0 +1,56 @@
+// spec: an expression expanded over a pack in a template's argument list, `std::IndexSequence<(I * 2)...>`, is an argument for each element, as in C++ ([temp.variadic] 5): in an alias template, a member alias beside arguments before and after it, an alias local to a function, a function's return type, a class's base, a function template's explicit arguments (`sum<(I * I)...>()`), a member alias template naming the class's pack and its own, and over a type pack (`(i32(sizeof(Ts)))...`); clang and g++ print the same
+// found by thread UE (2026-12-02), testing templates/expansion_beside_a_pack_of_the_same_name: the parser read the `...` after an expression and dropped it, so the argument was one expression of the whole pack: `std::isSame<Twice<1, 2>, std::IndexSequence<2, 4>>` was false and `sum<(I * I)...>()` of 1, 2, 3 was 0, silently, and `Twice<1, 2, 3>::size()` codegen's "a class not instantiated yet"
+template <i32... I>
+using Twice = std::IndexSequence<(I * 2)...>;
+
+template <i32... I>
+struct Values
+{
+  using Shifted = std::IndexSequence<0, (I + 1)..., 9>;
+
+  static bool local()
+  {
+    using Squares = std::IndexSequence<(I * I)...>;
+    return std::isSame<Squares, std::IndexSequence<1, 4, 9>>;
+  }
+};
+
+template <i32... I>
+std::IndexSequence<(I * 2)...> doubled(std::IndexSequence<I...>)
+{
+  return {};
+}
+
+template <typename... Ts>
+struct Sizes : std::IndexSequence<(i32(sizeof(Ts)))...>
+{
+};
+
+template <i32... I>
+i32 sum()
+{
+  return (I + ... + 0);
+}
+
+template <i32... I>
+i32 sumOfSquares()
+{
+  return sum<(I * I)...>();
+}
+
+template <i32... A>
+struct Pairwise
+{
+  template <i32... B>
+  using Products = std::IndexSequence<(A * B)...>;
+};
+
+i32 main()
+{
+  std::println(std::isSame<Twice<1, 2>, std::IndexSequence<2, 4>>, " ", Twice<1, 2, 3>::size());
+  std::println(std::isSame<Values<1, 2>::Shifted, std::IndexSequence<0, 2, 3, 9>>, " ", Values<1, 2, 3>::local());
+  std::println(std::isSame<decltype(doubled(std::IndexSequence<1, 2>())), std::IndexSequence<2, 4>>);
+  std::println(std::isBaseOf<std::IndexSequence<1, 2, 8>, Sizes<i8, i16, i64>>, " ", Sizes<i8, i16, i64>::size());
+  std::println(sumOfSquares<1, 2, 3>(), " ", std::isSame<Pairwise<2, 3>::Products<5, 7>, std::IndexSequence<10, 21>>);
+  return 0;
+}
