@@ -3,8 +3,9 @@
 // const { out << this->base(); }` after base() in each class it formats, those whose own members meet the concept its
 // parameter is constrained by (Counter, with no BaseType, gets none), a class template's for all its instances when each
 // instance the program names has a number there (Slot, named as Slot<Legacy>, gets none: {fmt} wrote an enumeration's
-// number, kpp's text writes its name), or the one class a specialization names (Label's name()). The formatters go, the
-// enumerations' one too: an enumeration's field is its number (fmtKindOf).
+// number, kpp's text writes its name), or the one class a specialization names (Label's name()). The formatters go; the
+// enumerations' one becomes fmtText, which a field of a value of unknown type calls (an enumeration's number), where a
+// field of an enumeration is its number (fmtKindOf).
 
 template <typename T>
 concept ConvertibleThroughBase = requires(T const a) {
@@ -56,6 +57,13 @@ struct Label {
 	std::StringView name() const { return this->text; }
 	void appendTo(std::String &out) const { out << this->name(); }
 };
+
+// {fmt}'s formatter of every enumeration: a field of a value whose type the conversion did not know is
+// fmtText(value), an enumeration's number, as the formatter wrote it, any other value as it is.
+template <typename T> requires (std::isEnum<T>)
+std::UnderlyingType<T> fmtText(T value) { return static_cast<std::UnderlyingType<T>>(value); }
+template <typename T> requires (!std::isEnum<T>)
+const T &fmtText(const T &value) { return value; }
 
 enum class Kind : u8 { Rail, Road };
 

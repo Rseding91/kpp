@@ -143,8 +143,20 @@
 
   // The namespaces argument-dependent lookup searches for an argument of type t: a class's or an
   // enumeration's innermost enclosing namespace, the global one too, and those of a class
-  // instance's type arguments.
-  void associatedNamespaces(const Ty* t, std::vector<Scope*>& out, int depth = 0, std::vector<const Ty*>* visited = nullptr);
+  // instance's type arguments. unnamed: the unnamed namespaces (not inline) among them, which kpp has
+  // in the namespace around each (Indexer), for keepArgumentDependent.
+  void associatedNamespaces(const Ty* t, std::vector<Scope*>& out, int depth = 0, std::vector<const Ty*>* visited = nullptr,
+                            std::vector<const NamespaceDecl*>* unnamed = nullptr);
+  // l, which argument-dependent lookup found in a namespace, without the functions of an unnamed namespace in it (not
+  // inline) that is none of `unnamed`, the arguments' (associatedNamespaces): an unnamed namespace's names are the
+  // namespace around it's by a using-directive ([namespace.unnamed] 1), which argument-dependent lookup does not
+  // follow ([basic.lookup.argdep] 4), where kpp has them in that namespace's scope (Indexer). False when none is left.
+  // Until 2026-12-02 they were candidates: `check(t)` in namespace outer::utils called the unnamed namespace's
+  // check(Thing*) over utils::check(const Thing*) for a Thing* t, silently, and VerseCompiler's IsSubtype(Class,
+  // Interface, Version) in SemanticTypeUtils::Join was ambiguous with the unnamed namespace's IsSubtype.
+  bool keepArgumentDependent(Lookup& l, const std::vector<const NamespaceDecl*>& unnamed);
+  std::mutex adlOverloadsMutex;
+  std::map<std::pair<const void*, std::vector<const void*>>, std::unique_ptr<std::vector<Entry>>> adlOverloads;
 
   // The friend functions defined in a class (hidden friends: static members to the compiler, the
   // parser's DF_Static) named symbol, which no lookup finds but argument-dependent lookup through an

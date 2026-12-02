@@ -608,9 +608,13 @@ replacements, in the order of how much code they remove:
    only, not a conversion's C++), so the checker, codegen, the evaluator and the language server's
    inactive code treat it as any discarded branch. Its objects are destroyed at the block's end,
    as before. A label among those statements is an error (a goto from before the if could not
-   enter them): write the else. C++ instantiates the rest; code that compiles as C++ means the
-   same in kpp, which only accepts more. Specs kpp/if_constexpr_early_exit_discards_the_rest,
-   if_constexpr_early_exit_label_in_the_rest_is_error.
+   enter them): write the else. A `fallthrough;` that ends the case stays the case's last
+   statement, after the implicit else (2026-12-02, met in converted code): the instances that take
+   the open branch run on into the next case, as C++'s do, and those that take the leaving branch
+   leave; with nothing else after the if there is no implicit else. C++ instantiates the rest; code
+   that compiles as C++ means the same in kpp, which only accepts more. Specs
+   kpp/if_constexpr_early_exit_discards_the_rest, if_constexpr_early_exit_label_in_the_rest_is_error,
+   if_constexpr_early_exit_before_a_fallthrough.
 5. Typed unions (`union enum`, section 6).
 6. Real enums with `str()`, `fromStr()`, `count` and iteration (section 6). Done 2026-10-24
    except `fromStr()`, see 8.4.
@@ -2764,20 +2768,36 @@ As converted, {fmt} (2026-11-30, for OpenTTD; kovarex chose pieces over porting 
 - A `fmt::format` call with a literal format, or `FMT_STRING(literal)`, is `toString(pieces)`, a
   `fmt::print` statement `print(pieces)` (its `FILE*` first where it names one): the format's text
   between its fields as literals (`{{` and `}}` one brace), each field its argument as the piece that
-  writes it. `{}` and `{N}` read the arguments; an argument read twice is written twice only where its
-  text is a name, a member, a literal or a cast, and a field's `{}` width or precision is the argument
-  after the value, as {fmt}'s. `{:x}` `{:X}` `{:o}` are `hex`, `hexUpper` and `octal`, `{:08X}`
-  `hexUpper(x, 8)`, `{:#x}` `"0x", hex(x)`; `{:02}` is `zeroPadded(x, 2)`, `{:4.1f}`
-  `alignRight(fixed(x, 1), 4)`; `{:e}`, `{:g}` and a float's `{:.3}` are `scientific` and `significant`,
-  `{:+}` `withSign`, `{:<4}` and `{:>4}` `alignLeft` and `alignRight` with the fill; with no alignment
-  a number goes right and text left, as in {fmt}.
+  writes it. A format of literals and the string macros among them is the text they join, as a
+  printf's is (OpenTTD's `NBSP "{}B"`, `LRM "] {}"`; until 2026-12-02 a call in code with one stayed,
+  cppinput fmt_format_of_string_macros_and_literals). `{}` and `{N}` read the arguments, each argument
+  where its fields read it, every argument by one at least (its evaluation would go with it); an
+  argument read twice is written twice only where its text is a name, a member, a literal, a cast or a
+  condition choosing between them (`suspendable ? "@" : ""`), and a field's `{}` width or precision is
+  the argument after the value, as {fmt}'s. Each argument is evaluated once, in the pieces' order (C++
+  leaves the order of a call's arguments unspecified). A call in code whose fields read the
+  arguments out of order, or one twice, is written whole once the rewrites inside its arguments are
+  known, each argument's text where a field reads it, and stays where an argument holds a macro's or a
+  variant's use, which are written after it (until 2026-12-02 every such call in code stayed, an error;
+  cppinput fmt_fields_read_out_of_order_or_twice). `{:x}` `{:X}` `{:o}` are `hex`, `hexUpper` and
+  `octal`, `{:08X}` `hexUpper(x, 8)`, `{:#x}` `"0x", hex(x)`; of a char, and its `{:d}`, they are its
+  number as an unsigned char, as {fmt} writes a char (`{:02X}` of '\xC3' `hexUpper(u8(c), 2)`, C3; until
+  2026-12-02 such a call stayed, cppinput fmt_integer_field_of_a_char_is_its_unsigned_number); `{:02}`
+  is `zeroPadded(x, 2)`, `{:4.1f}` `alignRight(fixed(x, 1), 4)`; `{:e}`, `{:g}` and a float's `{:.3}` are
+  `scientific` and `significant`, `{:+}` `withSign`, `{:<4}` and `{:>4}` `alignLeft` and `alignRight`
+  with the fill; with no alignment a number goes right and text left, as in {fmt}.
 - An enumeration's field is its number, `u8(x)` by its underlying type, as OpenTTD's formatter
-  (core/format.hpp) writes it (164 fields). Written as they are, each counted in the conversion
-  report: a value whose type the converter does not know (248 fields: members of classes it does not
-  resolve, calls' results), where an enumeration among them prints its name; `{:x}` of a signed value
-  or one of unknown type, `hex(x)`, whose negative value prints its bits where {fmt} wrote `-ff` (28);
-  a floating `{}`, the library's shortest text, positional to 1e16, where {fmt} chose the shorter
-  form (none in OpenTTD).
+  (core/format.hpp) writes it (164 fields). A value whose type the converter does not know (members
+  of classes it does not resolve, calls' results, a class template's parameter) is `fmtText(x)` where
+  the program has that formatter of every enumeration, which the conversion writes in the formatter's
+  place: an enumeration's number, any other value as it is (OpenTTD: 268 fields, none of them an
+  enumeration in the code generated so far). Until 2026-12-02 such a value was written as it is, and an
+  enumeration among them printed its name where {fmt} wrote its number, silently (cppinput
+  fmt_field_of_unknown_type_is_an_enumerations_number: `slot Fresh` for {fmt}'s `slot 1`); without
+  that formatter {fmt} formats no enumeration, and such a value stays as it is. Written as they are,
+  each counted in the conversion report: `{:x}` of a signed value or one of unknown type, `hex(x)`,
+  whose negative value prints its bits where {fmt} wrote `-ff` (28); a floating `{}`, the library's
+  shortest text, positional to 1e16, where {fmt} chose the shorter form (none in OpenTTD).
 - The calls in a macro's expansion (OpenTTD's Debug, GrfMsg, UserError, FatalError and ShowInfo) are
   rewritten in the expansion's text, the arguments' types taken from the macro use's arguments.
 - Counts (OpenTTD 5bf68af4, Linux dedicated server, kovarex/OpenTTD's kpp/run.sh): 939 calls in
@@ -2807,8 +2827,9 @@ As converted, {fmt} (2026-11-30, for OpenTTD; kovarex chose pieces over porting 
   string). A call the pieces do not write has its format written `fmt::runtime(format)`, a compile
   error, where the function taking a Text would print the format's braces: no silent wrong text (4
   in OpenTTD: a chrono field, `{:02X}` of a char, a format of a macro and a literal, `{0}` read
-  twice). 3 functions and 158 calls written (OpenTTD 5bf68af4); errors after the fix passes 3,652 to
-  3,507. cppinput fmt_format_functions_take_text.
+  twice; the chrono field's alone since 2026-12-02). 3 functions and 158 calls written (OpenTTD
+  5bf68af4; 161 since 2026-12-02); errors after the fix passes 3,652 to 3,507. cppinput
+  fmt_format_functions_take_text.
 - The program's formatters (OpenTTD's core/format.hpp: `struct fmt::formatter<T, Char> :
   fmt::formatter<typename T::BaseType>` for each type of its concept ConvertibleThroughBase, and
   `fmt::formatter<E, Char>` for every enumeration) are their types' text. One that writes a member's value
@@ -2820,8 +2841,8 @@ As converted, {fmt} (2026-11-30, for OpenTTD; kovarex chose pieces over porting 
   whose result is a number, or a type a parameter of the class gives, a number in each instance the
   program names: {fmt} wrote an enumeration's value by its formatter, as its number, where kpp's text
   writes its name). A class with no such function, or an appendTo of its own, gets none. The formatter
-  goes once it gave a class its appendTo, the enumerations' one always (their fields are their numbers,
-  above); one of another shape stays, an error ("'fmt' is not declared"). OpenTTD (kovarex/OpenTTD
+  goes once it gave a class its appendTo; the enumerations' one always becomes fmtText (their fields are
+  their numbers, above); one of another shape stays, an error ("'fmt' is not declared"). OpenTTD (kovarex/OpenTTD
   7eb88e32's run.sh with md5 and Monocypher): both formatters, and the appendTo of StrongType::Typedef,
   PoolID, BaseBitSet, OverflowSafeInt and DestinationID; errors after the fix passes 554 to 502.
   cppinput fmt_formatter_of_a_type_as_its_append_to. A field of such a class whose options are more than

@@ -1,0 +1,41 @@
+// spec: a `fallthrough;` that ends a case after an `if constexpr` whose branch always leaves stays the case's last statement, outside the implicit else (design.md 7.4): the instances that take the open branch run on into the next case, as C++'s run on without it, the statements between being their implicit else; those that take the leaving branch return (`2 14 4 14 1`). clang's and g++'s output (the C++ with `[[fallthrough]];`)
+// unreal: VerseGrammar.h's `case '\\': if constexpr (ParsePlace == EPlace::String || ParsePlace == EPlace::Content) { ... return S34(); }` before `default:`, after which the converter writes `fallthrough;`: "fallthrough; is the last statement of a case with another case after it ...: not inside another statement"
+enum class Place : u8
+{
+  String,
+  Space
+};
+template<Place P>
+i32 parse(const char* c)
+{
+  i32 seen = 0;
+  switch (c[0])
+  {
+    case 'a':
+      return 1;
+    case '\\':
+      if constexpr (P == Place::String)
+      {
+        if (c[1] == 'x')
+          return 2;
+        return 3;
+      }
+      fallthrough;
+    case 'b':
+      if constexpr (P == Place::String)
+        return 4;
+      seen = 5;
+      fallthrough;
+    case '?':
+      seen += 9;
+      fallthrough;
+    default:
+      return seen;
+  }
+}
+i32 main()
+{
+  std::println(parse<Place::String>("\\x"), " ", parse<Place::Space>("\\x"), " ", parse<Place::String>("b"), " ", parse<Place::Space>("b"), " ",
+               parse<Place::Space>("a"));
+  return 0;
+}

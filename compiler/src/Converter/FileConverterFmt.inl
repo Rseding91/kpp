@@ -6,7 +6,9 @@
     // between its replacement fields as literals (`{{` and `}}` its braces), each field its argument as the piece that
     // writes it so (`{:08X}` hexUpper(x, 8), `{:4.1f}` alignRight(fixed(x, 1), 4), `{:->{}}` alignRight(x, width,
     // '-')). An enumeration's `{}` is its number, as OpenTTD's formatter for enumerations writes it (core/format.hpp),
-    // where the declarations give its type. A field the pieces do not write leaves the call as it is (counted):
+    // where the declarations give its type; where they do not, and the program has that formatter, the field is
+    // fmtText(x), which the conversion writes in its place: an enumeration's number, any other value as it is (until
+    // 2026-12-02 the value as it is, an enumeration's name). A field the pieces do not write leaves the call as it is (counted):
     // chrono's (`{:%Y-%m-%d}`), binary, a text's precision, `^`, a space or `L`, a width on a value of unknown type.
     struct FmtField
     {
@@ -623,7 +625,11 @@
     };
     void countFmtFields(const FmtFieldCounts& fields)
     {
-      if (fields.unknown)
+      if (fields.unknown && fmtEnumerationsFormatter)
+        counts.add("fmt fields of a value whose type the converter does not know written fmtText(x) (an enumeration's number, as the program's "
+                   "formatter for enumerations writes it)",
+                   fields.unknown);
+      else if (fields.unknown)
         counts.add("fmt {} of a value whose type the converter does not know written as it is (an enumeration's name where fmt wrote its number)",
                    fields.unknown);
       if (fields.bits)
@@ -702,18 +708,29 @@
     // argument's and \x03 the precision argument's; prefix a literal piece before it (`{:#x}`'s 0x). False where no
     // piece writes it (unsupported names it). member: the member function whose value the field is, of kind (a class
     // whose formatter writes it, fmtThroughMember), called on the argument as it is where postfix, else in parentheses.
+    // enumerationsText: the program has a formatter of every enumeration (fmtEnumerationsFormatter), and a value of
+    // unknown type is fmtText(value), its number where it is an enumeration.
     static bool fmtPiece(const FmtField& f, FmtKind kind, const std::string& underlying, const std::string& member, bool postfix,
-                         std::string& piece, std::string& prefix, std::string& unsupported)
+                         bool enumerationsText, std::string& piece, std::string& prefix, std::string& unsupported)
     {
       std::string value = "\x01";
       if (!member.empty())
         value = (postfix ? value : "(" + value + ")") + "." + member + "()";
+      else if (kind == FmtKind::Unknown && enumerationsText)
+        value = "fmtText(" + value + ")";
       std::string width = f.widthArg != SIZE_MAX ? std::string("\x02") : f.width >= 0 ? std::to_string(f.width) : std::string();
       std::string precision = f.precisionArg != SIZE_MAX ? std::string("\x03") : f.precision >= 0 ? std::to_string(f.precision) : std::string();
       if (kind == FmtKind::Enumeration)
       {
         value = underlying + "(" + value + ")";
         kind = underlying[0] == 'u' || underlying == "size_t" ? FmtKind::Unsigned : FmtKind::Signed;
+      }
+      // (a char with an integer presentation type is its number as an unsigned char, as fmt writes it: `{:02X}` of
+      // '\xC3' is C3, `{:d}` of it 195)
+      if (kind == FmtKind::Char && f.type && strchr("dxXo", f.type))
+      {
+        value = "uint8_t(" + value + ")";
+        kind = FmtKind::Unsigned;
       }
       // (a class's text is its appendTo's, whose alignment fmt's formatter for it chose: unknown here)
       bool known = kind != FmtKind::Unknown && kind != FmtKind::Class;
@@ -735,7 +752,7 @@
           }
           break;
         case 'd':
-          if (kind == FmtKind::Bool || kind == FmtKind::Char || kind == FmtKind::Floating || kind == FmtKind::Text)
+          if (kind == FmtKind::Bool || kind == FmtKind::Floating || kind == FmtKind::Text)
           {
             unsupported = "{:d} of a value that is no integer";
             return false;
@@ -857,7 +874,8 @@
       return true;
     }
     // Whether an argument's text may be read twice, by two fields: a name, a member of one, a literal, `this`, a cast
-    // of one (`(TileIndex)tile`); no call, index, assignment or increment.
+    // of one (`(TileIndex)tile`), a condition choosing between them (`suspendable ? "@" : ""`); no call, index,
+    // assignment or increment.
     static bool fmtRereadable(const std::string& text)
     {
       if (text.empty())
@@ -867,8 +885,18 @@
       for (size_t k = 0; k < text.size(); ++k)
       {
         char c = text[k];
-        if (isIdentChar(c) || c == '.' || c == ' ' || c == ')' || c == '*' || (c == ':' && k + 1 < text.size() && text[k + 1] == ':') ||
-            (c == ':' && k > 0 && text[k - 1] == ':'))
+        if (c == '"' || c == '\'')
+        {
+          // (a literal's text, to its closing quote; a raw one is none of these)
+          if (c == '"' && k > 0 && text[k - 1] == 'R')
+            return false;
+          for (++k; k < text.size() && text[k] != c; ++k)
+            k += text[k] == '\\';
+          if (k >= text.size())
+            return false;
+          continue;
+        }
+        if (isIdentChar(c) || c == '.' || c == ' ' || c == ')' || c == '*' || c == '?' || c == ':')
           continue;
         if (c == '-' && k + 1 < text.size() && text[k + 1] == '>')
         {
@@ -1200,7 +1228,8 @@
           if (auto found = fmtMacroArguments.find(values[f.arg]); found != fmtMacroArguments.end())
             kind = fmtKindOrMember(found->second.first, found->second.second, underlying, fmtValueOptions(f) ? &member : nullptr);
         std::string piece, prefix;
-        if (!fmtPiece(f, kind, underlying, member, member.empty() || fmtPostfix(values[f.arg]), piece, prefix, unsupported))
+        if (!fmtPiece(f, kind, underlying, member, member.empty() || fmtPostfix(values[f.arg]), fmtEnumerationsFormatter != nullptr, piece,
+                      prefix, unsupported))
         {
           counts.add(left + unsupported + ")");
           return std::string();
@@ -1308,27 +1337,88 @@
         fmtBreakFormat(open, ranges[formatIndex].first, ranges[formatIndex].second);
       return rewritten;
     }
+    // A call whose fields read its arguments out of order, or one of them twice (fmtRewriteInPlace's: OpenTTD's
+    // `fmt::format("{1}{0}{1}", method_name, suspendable ? "@" : "")`), written whole by applyFmtReordered: its format and
+    // arguments one replacement, each argument's text where a field reads it, as a macro's expansion writes such a call
+    // (rewriteFmtCallText).
+    struct FmtReordered
+    {
+      Edit callee{0, 0, ""};                                // fmt's callee, which becomes the library's (none for a program's function)
+      uint32_t begin = 0, end = 0;                          // from the format's first offset to the last argument's end
+      std::vector<std::string> between;                     // the text before each argument a field reads, and after the last
+      std::vector<size_t> order;                            // the argument each field reads, in the fields' order
+      std::vector<std::pair<uint32_t, uint32_t>> arguments; // the arguments after the format, as offsets
+      uint32_t open = 0, formatFirst = 0, formatEnd = 0;    // the call's `(`, the format's tokens [first, end) (fmtBreakFormat)
+      std::string written, left;                            // the counts of the call written, and of one that stays
+      FmtFieldCounts fields;
+    };
+    std::vector<FmtReordered> fmtReordered;
+    // The calls fmtRewriteInPlace left to run() (fmtReordered), now that the rewrites inside their arguments are known: each
+    // becomes one replacement, from its format to its last argument's end, which cancels the edits inside it; the
+    // innermost first, as a call inside another's argument is part of that argument's text. run() calls it before it
+    // writes out the uses of macros, whose arguments' texts then have these calls written. A call with such a use, or a
+    // variant's (written after this), in an argument stays as it is: fmt's an error ('fmt' is not declared), a program's
+    // function's with its format written fmt::runtime(format) (fmtBreakFormat), as its format would be printed as text.
+    template <typename ByOffset>
+    void applyFmtReordered(const ByOffset& byOffset)
+    {
+      std::stable_sort(fmtReordered.begin(), fmtReordered.end(),
+                       [](const FmtReordered& a, const FmtReordered& b) { return a.end - a.begin < b.end - b.begin; });
+      for (const FmtReordered& r : fmtReordered)
+      {
+        // (a use around the call writes its arguments' texts after this, with the call written in them)
+        bool later = false;
+        auto inside = [&](uint32_t begin, uint32_t) { later = later || (begin >= r.begin && begin < r.end); };
+        for (const LocalMacroUse& use : localMacroUses)
+          inside(use.begin, use.end);
+        for (const ArgumentMacroUse& use : argumentMacroUses)
+          inside(use.begin, use.end);
+        for (const VariantUse& use : variantUses)
+          inside(use.begin, use.end);
+        if (later)
+        {
+          counts.add(r.left + "fields that read their arguments out of order, or twice, and an argument with a macro's or a variant's use)");
+          if (r.callee.text.empty())
+          {
+            size_t backs = backEdits.size();
+            fmtBreakFormat(r.open, r.formatFirst, r.formatEnd);
+            edits.insert(edits.end(), backEdits.begin() + backs, backEdits.end());
+            std::stable_sort(edits.begin(), edits.end(), byOffset);
+          }
+          continue;
+        }
+        std::string text = r.between[0];
+        for (size_t k = 0; k < r.order.size(); ++k)
+          text += applyEdits(edits, r.arguments[r.order[k]].first, r.arguments[r.order[k]].second, true) + r.between[k + 1];
+        if (!r.callee.text.empty())
+          edits.push_back(r.callee);
+        edits.push_back({r.begin, r.end - r.begin, text});
+        std::stable_sort(edits.begin(), edits.end(), byOffset);
+        counts.add(r.written);
+        counts.add("fmt calls whose fields read their arguments out of order, or one of them twice, written with each argument where a field reads it");
+        countFmtFields(r.fields);
+      }
+    }
     // A call's rewrite in place (rewriteFmtCall's, fmtOwnCallsByTokens'): the arguments stay where they are, so that the
     // rewrites inside them stand (this->, renames), and the format and the commas become the literals and the pieces'
     // openings and closings. word: format and print (fmt's, whose callee from calleeFirst becomes the library's), or own
     // (a program's format function, whose name stays); formatFirst: the format argument's first token, literal its first
     // literal's, inside FMT_STRING( ) where wrapped; ranges: every argument's tokens (argumentRanges); kindOf: a value's
     // kind by its index after the format, and where asked for (member, for a field with options), the member function
-    // whose value it is (fmtKindOrMember). A field that reads its argument out of order, or twice, leaves the call.
+    // whose value it is (fmtKindOrMember). Where the fields read the arguments out of order, or one of them twice, the
+    // call is written whole in run(), once the rewrites inside its arguments are known (fmtReordered).
     bool fmtRewriteInPlace(std::string_view word, uint32_t calleeFirst, uint32_t formatFirst, uint32_t literal, bool wrapped,
                            const std::vector<std::pair<uint32_t, uint32_t>>& allRanges, size_t formatIndex,
                            const std::function<FmtKind(size_t, std::string&, std::string*)>& kindOf)
     {
       std::string left = word == "own" ? "calls of the program's {fmt} format functions left as they are (" : "fmt calls left as they are (";
-      // the raw text of the format's literals
+      // the raw text of the format's literals, and of the string macros among them (OpenTTD's `NBSP "{}B"`, `LRM "] {}"`)
       std::string raw, rawDelimiter;
       int rawLiterals = 0;
       uint32_t last = literal;
       {
         std::string written;
-        for (; last < toks.size() && toks[last].getKind() == TokenKind::String; ++last)
-          written += std::string(spelling(last)) + " ";
-        --last;
+        last = formatAt(literal, written);
         if (!fmtLiteralText(written, raw, rawDelimiter, rawLiterals))
         {
           counts.add(left + "literals the rewrite does not read)");
@@ -1393,7 +1483,8 @@
         for (uint32_t t = ranges[f.arg].first; !member.empty() && t < ranges[f.arg].second; ++t)
           argument += std::string(spelling(t)) + " ";
         std::string piece, prefix;
-        if (!fmtPiece(f, kind, underlying, member, member.empty() || fmtPostfix(argument), piece, prefix, unsupported))
+        if (!fmtPiece(f, kind, underlying, member, member.empty() || fmtPostfix(argument), fmtEnumerationsFormatter != nullptr, piece, prefix,
+                      unsupported))
         {
           counts.add(left + unsupported + ")");
           return false;
@@ -1413,23 +1504,27 @@
       }
       if (!segments.back().empty() || fields.empty())
         all += (all.empty() ? "" : ", ") + literalText(segments.back());
-      for (size_t k = 0; k < order.size(); ++k)
-        if (order[k] != k)
-        {
-          counts.add(left + "fields that read their arguments out of order, or twice)");
-          return false;
-        }
-      if (order.size() != values)
-        return false;
-      // fmt's callee, then the format with the first piece's opening, each comma with the text between two arguments,
-      // the closing after the last
-      if (word != "own")
+      // Fields that read the arguments out of order, or one twice: every argument read, as its evaluation would go with
+      // it, one read twice a text that may be (fmtRereadable).
+      bool inOrder = order.size() == values;
+      for (size_t k = 0; inOrder && k < order.size(); ++k)
+        inOrder = order[k] == k;
+      if (!inOrder)
       {
-        uint32_t calleeLast = calleeFirst;
-        while (calleeLast + 1 < toks.size() && !toks[calleeLast + 1].is(P::LParen))
-          ++calleeLast;
-        replace(toks[calleeFirst].offset, endOffset(calleeLast) - toks[calleeFirst].offset,
-                word == "format" ? "std::toString" : word == "format_to" ? "std::formatTo" : "std::print");
+        std::vector<int> reads(values, 0);
+        for (size_t a : order)
+          ++reads[a];
+        for (size_t a = 0; a < values; ++a)
+        {
+          std::string argument;
+          for (uint32_t t = ranges[a].first; t < ranges[a].second; ++t)
+            argument += (t == ranges[a].first ? "" : " ") + std::string(spelling(t));
+          if (reads[a] == 0 || (reads[a] > 1 && !fmtRereadable(argument)))
+          {
+            counts.add(left + (reads[a] == 0 ? "an argument no field reads)" : "an argument two fields read, which is no name)"));
+            return false;
+          }
+        }
       }
       std::vector<std::string> between;
       for (size_t at = 0;;)
@@ -1440,35 +1535,68 @@
           break;
         at = mark + 1;
       }
-      uint32_t formatStart = toks[formatFirst].offset;
-      if (values == 0)
-        replace(formatStart, endOffset(formatLast) - formatStart, between[0]);
+      uint32_t calleeLast = calleeFirst;
+      while (calleeLast + 1 < toks.size() && !toks[calleeLast + 1].is(P::LParen))
+        ++calleeLast;
+      std::string callee = word == "own" ? std::string() : word == "format" ? "std::toString" : word == "format_to" ? "std::formatTo" : "std::print";
+      std::string written = word == "format"      ? "fmt::format calls written toString(pieces)"
+                            : word == "format_to" ? "fmt::format_to calls written formatTo(iterator, pieces)"
+                            : word == "print"     ? "fmt::print statements written print(pieces)"
+                                                  : "calls of the program's {fmt} format functions written with pieces";
+      if (!inOrder)
+      {
+        // (written whole once the rewrites inside the arguments are known: applyFmtReordered)
+        FmtReordered r;
+        if (!callee.empty())
+          r.callee = {toks[calleeFirst].offset, endOffset(calleeLast) - toks[calleeFirst].offset, callee};
+        r.begin = toks[formatFirst].offset;
+        r.end = endOffset(ranges[values - 1].second - 1);
+        r.between = between;
+        r.order = order;
+        for (const auto& [first, end] : ranges)
+          r.arguments.push_back({toks[first].offset, endOffset(end - 1)});
+        r.open = calleeLast + 1;
+        r.formatFirst = formatFirst;
+        r.formatEnd = allRanges[formatIndex].second;
+        r.written = written;
+        r.left = left;
+        r.fields = fieldCounts;
+        fmtReordered.push_back(std::move(r));
+        return true;
+      }
       else
       {
-        replace(formatStart, toks[ranges[0].first].offset - formatStart, between[0]);
-        for (size_t k = 1; k < values; ++k)
+        // fmt's callee, then the format with the first piece's opening, each comma with the text between two
+        // arguments, the closing after the last
+        if (!callee.empty())
+          replace(toks[calleeFirst].offset, endOffset(calleeLast) - toks[calleeFirst].offset, callee);
+        uint32_t formatStart = toks[formatFirst].offset;
+        if (values == 0)
+          replace(formatStart, endOffset(formatLast) - formatStart, between[0]);
+        else
         {
-          uint32_t comma = toks[ranges[k - 1].second].offset;
-          replace(comma, toks[ranges[k].first].offset - comma, between[k]);
-        }
-        // (before the call's `)`, which a macro's rewrite may replace; then into its text)
-        if (!between[values].empty())
-        {
-          uint32_t at = endOffset(ranges[values - 1].second - 1), paren = toks[ranges[values - 1].second].offset;
-          Edit* parenRewrite = nullptr;
-          for (Edit& e : edits)
-            if (e.offset == paren && e.length > 0)
-              parenRewrite = &e;
-          if (parenRewrite && at == paren)
-            parenRewrite->text = between[values] + parenRewrite->text;
-          else
-            backEdits.push_back({at, 0, between[values]});
+          replace(formatStart, toks[ranges[0].first].offset - formatStart, between[0]);
+          for (size_t k = 1; k < values; ++k)
+          {
+            uint32_t comma = toks[ranges[k - 1].second].offset;
+            replace(comma, toks[ranges[k].first].offset - comma, between[k]);
+          }
+          // (before the call's `)`, which a macro's rewrite may replace; then into its text)
+          if (!between[values].empty())
+          {
+            uint32_t at = endOffset(ranges[values - 1].second - 1), paren = toks[ranges[values - 1].second].offset;
+            Edit* parenRewrite = nullptr;
+            for (Edit& e : edits)
+              if (e.offset == paren && e.length > 0)
+                parenRewrite = &e;
+            if (parenRewrite && at == paren)
+              parenRewrite->text = between[values] + parenRewrite->text;
+            else
+              backEdits.push_back({at, 0, between[values]});
+          }
         }
       }
-      counts.add(word == "format"      ? "fmt::format calls written toString(pieces)"
-                 : word == "format_to" ? "fmt::format_to calls written formatTo(iterator, pieces)"
-                 : word == "print"     ? "fmt::print statements written print(pieces)"
-                                       : "calls of the program's {fmt} format functions written with pieces");
+      counts.add(written);
       countFmtFields(fieldCounts);
       return true;
     }
@@ -1739,10 +1867,11 @@
         uint32_t first = ranges[formatIndex].first, end = ranges[formatIndex].second;
         bool wrapped = end >= first + 4 && spelling(first) == "FMT_STRING" && toks[first + 1].is(P::LParen) && toks[end - 1].is(P::RParen);
         uint32_t literal = wrapped ? first + 2 : first;
-        if (toks[literal].getKind() != TokenKind::String)
+        auto macro = toks[literal].getKind() == TokenKind::Identifier ? objectMacros.find(std::string(spelling(literal))) : objectMacros.end();
+        if (toks[literal].getKind() != TokenKind::String && !(macro != objectMacros.end() && isStringLiterals(macro->second)))
         {
-          // (a format that is no literal: `LRM "] {}"`, a constant; any but a declaration's parameter,
-          // `fmt::format_string<Args...> format`, which convertFmtFormatFunction writes)
+          // (a format that is no literal, or a string macro before literals (`LRM "] {}"`): a constant; any but a
+          // declaration's parameter, `fmt::format_string<Args...> format`, which convertFmtFormatFunction writes)
           bool parameter = false;
           for (uint32_t p = first; p < end; ++p)
             parameter = parameter || (toks[p].getKind() == TokenKind::Identifier && spelling(p) == "format_string");
@@ -2099,3 +2228,6 @@
     // formatters it writes so, which go.
     const std::map<const Decl*, std::string>* fmtTextMembers = nullptr;
     const std::set<const Decl*>* fmtFormatters = nullptr;
+    // The program's formatter of every enumeration (`requires std::is_enum_v<E>`, OpenTTD's core/format.hpp), which
+    // becomes fmtText (FileConverterDeclarations), or null.
+    const Decl* fmtEnumerationsFormatter = nullptr;

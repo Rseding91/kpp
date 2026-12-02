@@ -3098,9 +3098,11 @@ namespace
       {
         skipAttributes();
         if (at(Kw::const_) && (at(Kw::static_, 1) || at(Kw::inline_, 1) || at(Kw::constexpr_, 1) || at(Kw::extern_, 1) ||
-                              at(Kw::thread_local_, 1) || at(Kw::mutable_, 1)))
+                              at(Kw::thread_local_, 1) || at(Kw::mutable_, 1) || at(Kw::virtual_, 1)))
         {
-          advance(); // `const static int x`: the const belongs to the type, read after the specifiers
+          // `const static int x`: the const belongs to the type, read after the specifiers (`const virtual bool f() const`
+          // too: until 2026-12-02 "expected declaration", spec classes/const_before_virtual_is_the_return_type)
+          advance();
           pendingConst = true;
         }
         else if (accept(Kw::static_)) flags |= DF_Static;
@@ -6717,14 +6719,23 @@ namespace
         }
         if (!allConstexpr || notLeaving != 1)
           continue;
+        // A `fallthrough;` ending the statements before a case label stays the group's last statement, which the open
+        // branch's instances reach and run on into the next case, as C++'s run on without it: the converter writes it
+        // after VerseGrammar's `case '\\': if constexpr (...) { ... return S34(); }` (until 2026-12-02 it was the
+        // implicit else's, "fallthrough; is the last statement of a case ...: not inside another statement").
+        size_t restLast = segmentLast;
+        if (restLast < stmts.size() && stmts[restLast - 1]->kind == NodeKind::FallthroughStmt)
+          --restLast;
+        if (i + 1 >= restLast)
+          continue;
         BlockStmt* rest = node<BlockStmt>(*open ? (*open)->token : stmts[i + 1]->token);
         rest->implicitElse = true;
-        rest->endToken = segmentEnd;
+        rest->endToken = restLast < segmentLast ? stmts[restLast]->token : segmentEnd;
         std::vector<Stmt*> body;
         if (*open)
           body.push_back(*open);
-        body.insert(body.end(), stmts.begin() + i + 1, stmts.begin() + segmentLast);
-        for (size_t k = i + 1; k < segmentLast; ++k)
+        body.insert(body.end(), stmts.begin() + i + 1, stmts.begin() + restLast);
+        for (size_t k = i + 1; k < restLast; ++k)
           forEachNode(stmts[k], [&](Node* n)
           {
             if (n->kind == NodeKind::LabelStmt)
@@ -6733,8 +6744,8 @@ namespace
           });
         rest->stmts = makeSpanOf(body);
         *open = rest;
-        stmts.erase(stmts.begin() + i + 1, stmts.begin() + segmentLast);
-        segmentLast = i + 1;
+        stmts.erase(stmts.begin() + i + 1, stmts.begin() + restLast);
+        segmentLast = i + 1 + (segmentLast - restLast);
         changed = true;
       }
       if (!changed)
@@ -7277,6 +7288,29 @@ namespace
 
     bool looksLikeDeclaration()
     {
+      if (at(P::LBracket) && at(P::LBracket, 1))
+      {
+        // `for ([[maybe_unused]] int i = 0, unused = 0; ...)`, `if ([[maybe_unused]] auto x = f(); ...)`: an attribute
+        // before a for's init-statement or a condition is its declaration's ([stmt.pre]; `[[` opens nothing else,
+        // [dcl.attr.grammar] 7), which parseDeclarationInner reads: what follows it decides (until 2026-12-02 the
+        // attribute was read as a lambda, "expected a capture", spec language/attribute_before_a_for_or_condition_declaration)
+        uint32_t save = pos;
+        while (at(P::LBracket) && at(P::LBracket, 1))
+        {
+          int level = 0;
+          do
+          {
+            if (at(P::LBracket))
+              ++level;
+            else if (at(P::RBracket))
+              --level;
+            advance();
+          } while (level > 0 && !at(TokenKind::End));
+        }
+        bool result = looksLikeDeclaration();
+        restore(save);
+        return result;
+      }
       if (at(TokenKind::Keyword))
       {
         switch (Kw(tok().id))
