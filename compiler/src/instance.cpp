@@ -169,9 +169,16 @@ Decl* InstanceCopier::decl(const Decl* d)
     {
       auto* c = raw(static_cast<const VariableDecl*>(d));
       decls[const_cast<Decl*>(d)] = c;
+      // The parser's `T x(args)` is a cast that shares the declaration's type (parseInitializer), by which the walker, the
+      // interpreter and codegen tell it from one written `T(args)`: the copy's shares the copy's type. Until 2026-12-02 each
+      // had a copy of its own, so an instance's `T& r(h.held)` was a cast to T&, a temporary made by T's copy constructor,
+      // and r was bound to it, silently (RapidJSON's `InputStream& s(copy.s);` read a copy of its stream).
+      bool direct = c->init && c->init->kind == NodeKind::FunctionalCastExpr && static_cast<FunctionalCastExpr*>(c->init)->type == c->type;
       c->type = type(c->type);
       c->name = name(c->name);
       c->init = expr(c->init);
+      if (direct && c->init && c->init->kind == NodeKind::FunctionalCastExpr)
+        static_cast<FunctionalCastExpr*>(c->init)->type = c->type;
       c->bitfield = expr(c->bitfield);
       c->structuredBindings = exprs(c->structuredBindings);
       // A tuple-like binding's hidden `auto&& a = get<i>(e)` belongs to the nodes whose walk made it

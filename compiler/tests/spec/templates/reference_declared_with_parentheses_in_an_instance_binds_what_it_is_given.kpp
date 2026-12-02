@@ -1,0 +1,68 @@
+// spec: in a template's instance a reference declared with its initializer in parentheses (`T& r(h.held)`, `T& r(*p)`, `T& r(pick(x))`, `T& r((x))`, `const T& r(h.held)`, `T&& r(std::move(x))`), in a function template, a member function of a class template or a generic lambda (`decltype(holder.held) r(holder.held)`), is bound to what it is given, as `T& r = ...` is: no copy or move is made; clang and g++ print the same
+// found converting RapidJSON for Unreal's Json (2026-12-02): until then an instance's copy of such a declaration took its initializer for a cast to the reference's type, which constructed a temporary, and the reference was bound to it, silently: RapidJSON's SkipWhitespace, `InputStream& s(copy.s);`, read a copy of its stream, and this printed `constant 0` and `0 7 1` (seven copies and a move, the counter never changed)
+struct Counter
+{
+  Counter() {}
+  Counter(const Counter& other) : value(other.value) { This::copies += 1; }
+  Counter(Counter&& other) : value(other.value) { This::moves += 1; }
+
+  static i32 copies = 0;
+  static i32 moves = 0;
+  i32 value = 0;
+};
+
+template<typename T>
+struct Holder
+{
+  T& held;
+};
+
+Counter& pick(Counter& c) { return c; }
+
+template<typename T>
+void bumpAll(T& original)
+{
+  Holder<T> h(original);
+  T& member(h.held);
+  member.value += 1;
+  T* p = &original;
+  T& dereferenced(*p);
+  dereferenced.value += 10;
+  T& called(pick(original));
+  called.value += 100;
+  T& parenthesized((original));
+  parenthesized.value += 1000;
+  const T& constant(h.held);
+  std::println("constant ", constant.value);
+  T&& moved(std::move(original));
+  moved.value += 10000;
+}
+
+template<typename T>
+struct Bumper
+{
+  void bump()
+  {
+    T& r(*this.target);
+    r.value += 100000;
+  }
+
+  T* target;
+};
+
+i32 main()
+{
+  Counter c;
+  bumpAll(c);
+  Bumper<Counter> b(&c);
+  b.bump();
+  Holder<Counter> h(c);
+  auto bumpThrough = [](auto& holder)
+  {
+    decltype(holder.held) r(holder.held);
+    r.value += 1000000;
+  };
+  bumpThrough(h);
+  std::println(c.value, " ", Counter::copies, " ", Counter::moves);
+  return 0;
+}
