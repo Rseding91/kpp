@@ -1,0 +1,19 @@
+// spec: a view of a temporary container is an error, the view would refer to it after the statement (C++20 moves it into the view, an owning_view, which the library does not have): transformView, its `|` form and reverseView of a Vector a call returns
+// error: static assertion failed: "transformView of a temporary container would refer to it after the statement: keep it in a variable" (in Range = std::Vector<int32>, F = int32(int32)*, asked for at
+// error: static assertion failed: "reverseView of a temporary container would refer to it after the statement: keep it in a variable" (in Range = std::Vector<int32>, asked for at
+// error: static assertion failed: "a temporary container | transformView(f) would refer to it after the statement: keep it in a variable" (in Range = std::Vector<int32>, F = int32(int32)*, asked for at
+// found 2026-12-02 beside library/view_of_a_span_holds_a_copy_of_it: the views held a pointer to the temporary, read after it was destroyed
+std::Vector<i32> numbers() { return std::Vector<i32>{1, 2, 3}; }
+i32 twice(i32 x) { return 2 * x; }
+
+i32 main()
+{
+  i32 sum = 0;
+  for (i32 x : std::transformView(numbers(), &twice))
+    sum += x;
+  for (i32 x : std::reverseView(numbers()))
+    sum += x;
+  for (i32 x : numbers() | std::transformView(&twice))
+    sum += x;
+  return sum;
+}

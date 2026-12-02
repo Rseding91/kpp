@@ -174,6 +174,11 @@ Any (std::any, any.md; 2026-12-01) has no constructor of `in_place_type<T>` and 
 initializer list: `makeAny<T>(args...)` and `emplace<T>(args...)` make the value in place (a converted
 `std::any(std::in_place_type<T>, ...)` is an error, "'std::in_place_type' is not declared").
 
+No owning_view (C++20's, P2415; views.md, 2026-12-02): a view of a temporary container (`transformView(f())`,
+`f() | transformView(g)`, `reverseView(f())` of a Vector f returns) is an error, where C++ moves the container into
+the view. Until 2026-12-02 the view held a pointer to the temporary, and to a temporary Span or StringView too, which a
+view now holds by value as C++'s does.
+
 Not in the library by decision: `<regex>`. Its one user is cxxopts, whose five fixed patterns are
 hand-written matchers in the conversion's overrides (docs/path-to-factorio.md, "cxxopts"); a
 library Regex comes with a second user.
