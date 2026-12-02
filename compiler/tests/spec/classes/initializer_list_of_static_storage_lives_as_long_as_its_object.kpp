@@ -122,6 +122,10 @@ int main()
     ids += t.id * 10;
   std::println(ids, " ", localIds(), " ", localIds());
   noise(5);
+  // (kpp builds a thread_local at its thread's first use of it: main built no perThreadNoted. clang and g++ build all of a
+  // translation unit's at the first use of one, as C++ allows, so main built its own with perThread: only the thread's is
+  // printed, as they print it)
+  threadEventCount = 0;
   std::Thread worker(inThread);
   worker.join();
   for (i32 i = 0; i < threadEventCount; ++i)
