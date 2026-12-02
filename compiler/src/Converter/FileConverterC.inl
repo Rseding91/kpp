@@ -853,8 +853,11 @@
             ++depth;
           else if (toks[k].is(P::RParen) && --depth == 0)
           {
-            if (k + 1 < toks.size() && (toks[k + 1].is(P::Dot) || toks[k + 1].is(P::Arrow) || toks[k + 1].is(P::LBracket) || toks[k + 1].is(P::LParen)))
-              break; // (a postfix after it: the chain means something else)
+            // (a postfix after it: C casts the whole postfix expression, which parenthesizeCastOperand writes
+            // `(U64)(size_t)((x)->m)`; until 2026-12-02 `(T)(U)(x)++` was written `(T)((U)(x))++`)
+            if (k + 1 < toks.size() && (toks[k + 1].is(P::Dot) || toks[k + 1].is(P::Arrow) || toks[k + 1].is(P::LBracket) || toks[k + 1].is(P::LParen) ||
+                                        toks[k + 1].is(P::PlusPlus) || toks[k + 1].is(P::MinusMinus)))
+              break;
             cInsertBefore(toks[i + 3].offset, "(");
             insert(endOffset(k), ")");
             counts.add("C casts of casts parenthesized");

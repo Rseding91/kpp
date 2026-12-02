@@ -3397,7 +3397,8 @@ name lookup" (kovarex, 2026-11-04).
   applied to the casts, silently where Box has the member (OpenTTD's `(ScriptRoad::RoadType)(int)(...)
   ->roadtype`). `++` and `--` were read the parser's way until 2026-11-29, silently where T is a class
   with a postfix operator: `(Counter)(count)++` incremented a Counter made of count, C++ count itself.
-  The converter writes C++'s reading out, `(T)((x)->m)` (Unreal's TraceLog, from lz4).
+  The converter writes C++'s reading out, `(T)((x)->m)` (Unreal's TraceLog, from lz4), after casts one
+  after another too, `(T)(U)((x)->m)` (until 2026-12-02 it wrote them as they were).
 
 Specs: language/statement_type_star_name_is_declaration, statement_variable_star_name_is_error,
 base_naming_a_variable_is_error, type_naming_a_variable_is_error,
@@ -3407,7 +3408,7 @@ namespace_scope_parentheses_declare_a_function, call_of_a_call_stays_a_call,
 parenthesised_type_before_a_postfix_expression_is_error, chained_casts_of_parenthesised_type_names,
 casts_one_after_another_before_a_postfix_expression(_is_error);
 classes/struct_deriving_through_a_base_declared_later_is_error; tests/cppinput
-macro_naming_a_class_is_an_alias, cast_of_a_postfix_expression.
+macro_naming_a_class_is_an_alias, cast_of_a_postfix_expression, casts_one_after_another_of_a_postfix_expression.
 
 Default arguments add up over a function's declarations in one file, as in C++ ([dcl.fct.default] 4),
 with a difference that order independence makes: each declaration has them all, so a call before the

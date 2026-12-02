@@ -992,28 +992,69 @@
                    (d->kind == NodeKind::TemplateParamDecl && static_cast<TemplateParamDecl*>(d)->isType));
     }
 
-    // C's `(T)(x)` with T a type's name, as the parse has it: a call of the parenthesized name with one argument (the
-    // walk of the front end may have made the name itself the callee, the functional cast `T(x)`), the argument no
-    // type's name (`(u64)(u32)(x)`, casts one after another, kpp reads as C++ does).
-    bool isCastOfParenthesized(Expr* e) const
+    // The type's name a parenthesized callee is (`(T)` of `(T)(x)`; the walk of the front end may have made the name
+    // itself the callee, the functional cast `T(x)`), or null.
+    static Expr* parenthesizedTypeCallee(Expr* callee)
     {
-      if (e->kind != NodeKind::CallExpr)
-        return false;
-      auto* call = static_cast<CallExpr*>(e);
-      Expr* callee = call->callee;
       if (callee && callee->kind == NodeKind::ParenExpr)
         callee = static_cast<ParenExpr*>(callee)->inner;
-      if (call->args.size() != 1 || !callee || callee->kind != NodeKind::NameExpr || !resolvesToType(callee) || resolvesToType(call->args[0]))
+      return callee && callee->kind == NodeKind::NameExpr && resolvesToType(callee) ? callee : nullptr;
+    }
+
+    // C's `(T)(x)` with T a type's name, as the parse has it: a call of the parenthesized name with one argument, the
+    // argument no type's name. Or casts one after another, `(T)(U)(x)` (`(u64)(u32)(x)`): the parse has them as calls
+    // of calls, `((T)(U))(x)`, which the walk of the front end may have made casts of casts, `(T)((U)(x))`, its calls at
+    // the `(` of `(x)`. Either way the call's token is the `(` of `(x)`.
+    bool isCastOfParenthesized(Expr* e) const
+    {
+      if (e->kind != NodeKind::CallExpr || static_cast<CallExpr*>(e)->args.size() != 1)
         return false;
-      uint32_t name = callee->token;
-      return name > 0 && toks[name - 1].is(P::LParen) && call->token > 0 && closingParenToken(name - 1) == call->token - 1;
+      auto* call = static_cast<CallExpr*>(e);
+      std::vector<Expr*> names; // (the types' names, in the text's order)
+      Expr* callee = call->callee;
+      for (; callee && callee->kind == NodeKind::CallExpr; callee = static_cast<CallExpr*>(callee)->callee) // (the parse's)
+      {
+        auto* inner = static_cast<CallExpr*>(callee);
+        if (inner->args.size() != 1 || !resolvesToType(inner->args[0]))
+          return false;
+        names.push_back(inner->args[0]);
+      }
+      Expr* first = parenthesizedTypeCallee(callee);
+      if (!first)
+        return false;
+      names.push_back(first);
+      std::reverse(names.begin(), names.end());
+      Expr* operand = call->args[0];
+      while (operand->kind == NodeKind::CallExpr && operand->token == call->token) // (the walk's)
+      {
+        auto* inner = static_cast<CallExpr*>(operand);
+        Expr* name = parenthesizedTypeCallee(inner->callee);
+        if (!name || inner->args.size() != 1)
+          return false;
+        names.push_back(name);
+        operand = inner->args[0];
+      }
+      if (resolvesToType(operand))
+        return false;
+      // (as written: each name in parentheses, the next parentheses right after them, `(x)`'s at the call)
+      uint32_t next = UINT32_MAX;
+      for (Expr* name : names)
+      {
+        uint32_t at = name->token;
+        if (at == 0 || !toks[at - 1].is(P::LParen) || (next != UINT32_MAX && at - 1 != next))
+          return false;
+        next = closingParenToken(at - 1) + 1;
+      }
+      return next == call->token;
     }
 
     // C++'s `(T)(x)->m`, `(T)(x).m`, `(T)(x)[i]`, `(T)(x)(y)` and `(T)(x)++`, with T a type's name, cast the whole
     // postfix expression, which kpp has written out: `(T)((x)->m)` (the error "`(T)(x)` followed by `.`, `->`, `[`, `(`,
     // `++` or `--` is a cast of the whole postfix expression in C++"; Unreal's TraceLog Codec.cpp, from lz4: `(char *)
-    // (uptrval)((LZ4_stream_t*)state)->internal_donotuse.dictionary`). e is a postfix node; the outermost of a chain,
-    // which the walk meets first, writes the parentheses around the whole chain.
+    // (uptrval)((LZ4_stream_t*)state)->internal_donotuse.dictionary`). So do casts one after another, `(T)(U)(x)->m`,
+    // written `(T)(U)((x)->m)` (until 2026-12-02 as they were, which kpp read as `((T)(U)(x))->m`, silently, and then
+    // refused). e is a postfix node; the outermost of a chain, which the walk meets first, writes the parentheses around
+    // the whole chain.
     void parenthesizeCastOperand(Expr* e)
     {
       for (Expr* inner = e;;)
