@@ -62,7 +62,10 @@
   void pushLocalUsingEnum(UsingNameDecl* u, Scope* scope, LocalStack& locals);
 
   // element: the mark of the `for constexpr` element's copy of a body the name is in (elementMarkAround), whose
-  // declarations are the ones visible there, not the loop's own body's.
+  // declarations are the ones visible there, not the loop's own body's. A `using namespace Verse;` before it is one too, an
+  // item that lookups try (LocalStack::usingDirective), as the walk has it: until 2026-12-02 code generation typed
+  // `Vst::Ptr<i32, true>::made` after it without it, an instance's static member as one object shared by every instance,
+  // silently (spec language/using_directive_in_a_body_names_a_class_template_qualifier).
   void collectVisibleLocalAliases(Stmt* s, uint32_t at, LocalStack& out, int depth = 0, uint32_t element = 0);
   // The mark of the element's copy of a `for constexpr` body that d is in (Decl::elementMark of d or the classes and
   // enums around it), 0 for none.

@@ -11907,9 +11907,25 @@ auto GlobalScope::Impl::constStatementIn(Stmt* s, const TypeContext& ctx, std::v
   {
     case NodeKind::BlockStmt:
     {
-      for (Stmt* inner : static_cast<BlockStmt*>(s)->stmts)
-        if (ConstFlow flow = constStatement(inner, ctx, env, result, depth + 1); flow != ConstFlow::Next)
+      // A `using namespace Verse;` among them: the statements after it run with its namespace's names found too, as the
+      // walk has them (`Vst::Box<i64, 3>::twice()`, whose class's arguments the qualifier gives; until 2026-12-02 none,
+      // no constant: spec language/using_directive_in_a_body_names_a_class_template_qualifier).
+      std::optional<LocalStack> withUsings;
+      TypeContext inner = ctx;
+      for (Stmt* statement : static_cast<BlockStmt*>(s)->stmts)
+      {
+        if (statement && statement->kind == NodeKind::DeclStmt)
+          for (Decl* d : static_cast<DeclStmt*>(statement)->decls)
+            if (d->kind == NodeKind::UsingDirectiveDecl)
+            {
+              if (!withUsings)
+                withUsings = ctx.locals ? *ctx.locals : LocalStack{};
+              withUsings->push(LocalStack::usingDirective, d);
+              inner.locals = &*withUsings;
+            }
+        if (ConstFlow flow = constStatement(statement, inner, env, result, depth + 1); flow != ConstFlow::Next)
           return flow;
+      }
       return ConstFlow::Next;
     }
     case NodeKind::ReturnStmt:
