@@ -1,4 +1,4 @@
-# Views: Subrange, iotaView, transformView, reverseView, takeView, filterView
+# Views: Subrange, iotaView, transformView, reverseView, takeView, filterView, ViewInterface
 
 A view is a range computed when it is read, from what it views (what std::views and
 std::ranges::subrange convert to). It has `begin()`, `end()`, `empty()` and `size()`, so a
@@ -33,11 +33,36 @@ access; a reverse view's bidirectional).
   iterators, with `*` and `->` of the element; it has `empty()` but no `size()` (std::ranges::distance,
   `distance(view)`, counts them).
 
+A program's own view derives from `ViewInterface<D>`, naming itself (std::ranges::view_interface:
+`class Lines : public ViewInterface<Lines>` with `begin()` and `end()`), which gives it what std's
+gives, from its own begin() and end(): `empty()` of a forward range or of one with a size() (true
+when its size() is 0), `if (view)` and `bool(view)` (not empty), `size()` of a forward range whose
+end minus its begin is its length (that difference, signed, as C++20 has it), `front()` of a forward
+range, `back()` of a bidirectional one whose end is an iterator, and `view[n]` of a random access
+one, each a reference into the view's elements where its iterators give one, and each also for a
+const view when the const view's begin() and end() allow it; front() and back() of an empty view
+assert. A member the view declares itself hides the one given (empty() then asks the view's own
+size()). A member that the view's iterators do not allow is not there: a call of it is an error, and
+a requires-expression asking for it is false. D is a class, not const; a view may name another
+class, as C++ allows when none of the members given is used (OpenTTD's AlternatingView names its
+iterator). A class derived from ViewInterface is a view: another view holds a copy of it, and a
+temporary of it may be viewed (library/view_interface_gives_a_view_its_members).
+
+`ViewableRange<R>` (std::ranges::viewable_range) says, as C++ does, whether a range given as R (as a
+forwarding reference deduces it) can be made a view: a view that R constructs (a temporary view or a
+reference to one, a Span, a StringView), a container named by a reference, or a temporary movable
+container that is no InitializerList, which C++ moves into the view it makes. The library's views
+take fewer: one of a temporary container is an error. A constructor's `ViewableRange auto&& range`
+parameter takes a container (library/viewable_range_and_a_view_of_another_class).
+
 `base()` of an iterator of a transformView or a filterView, and of a takeView over a range that is not
 random access (std::counted_iterator's), is the viewed range's iterator at the same element; of a
 reverseView's, the viewed range's iterator one past the element, as std::reverse_iterator's base().
 
-*Differences from C++*: only these six views, and the `|` form of transformView, takeView and
-filterView; a view's end is an iterator of its begin's type (no sentinels); no owning_view (a view of a temporary container is an error). The algorithms
-over a whole range, std::ranges' algorithms, are in algorithms.md. An element of a transformView is f's result with the reference f returns
-(`&territories.front()` of a view returning `Territory&` is the territory's address).
+*Differences from C++*: only these six views and ViewInterface, and the `|` form of transformView,
+takeView and filterView; ViewInterface gives no `data()` (of contiguous elements) and no C++23
+`cbegin()` and `cend()`, and its `view[n]` takes an i64; a view's end is an iterator of its begin's
+type (no sentinels); no owning_view (a view of a temporary container is an error). The algorithms
+over a whole range, std::ranges' algorithms, are in algorithms.md. An element of a transformView is
+f's result with the reference f returns (`&territories.front()` of a view returning `Territory&` is
+the territory's address).

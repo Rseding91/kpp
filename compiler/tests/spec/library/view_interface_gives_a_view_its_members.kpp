@@ -1,0 +1,117 @@
+// spec: a class derived from std::ViewInterface<itself> (std::ranges::view_interface) with begin() and end() has empty() and `if (view)` of a forward or sized range, size() of a forward range whose end minus begin is its length (that difference, signed, as C++20 has it), front() of a forward range, back() of a bidirectional common one and view[n] of a random access one, through a const view too, writing through their references; a member the view declares itself (size()) is the one empty() asks; a member the view's iterators do not allow is not there (a requires-expression is false); the range concepts ForwardRange, BidirectionalRange, RandomAccessRange, SizedRange and CommonRange; a temporary of such a class is a view another view holds a copy of; clang++ and g++ print the same with std::ranges
+// The middle elements of a Vector: random access, sized.
+class Middle : public std::ViewInterface<Middle>
+{
+public:
+  Middle(std::Vector<i32>& values) : values(&values) {}
+
+  i32* begin() const { return this.values->data() + 1; }
+  i32* end() const { return this.values->data() + this.values->size() - 1; }
+
+private:
+  std::Vector<i32>* values = nullptr;
+};
+
+struct Node
+{
+  i32 value = 0;
+  Node* next = nullptr;
+};
+
+// A chain of nodes: a forward range, not sized.
+class NodeIterator
+{
+public:
+  using value_type = i32;
+  using difference_type = i64;
+  using pointer = i32*;
+  using reference = i32&;
+  using iterator_category = std::ForwardIteratorTag;
+
+  NodeIterator() {}
+  NodeIterator(Node* node) : node(node) {}
+
+  i32& operator*() const { return this.node->value; }
+
+  NodeIterator& operator++()
+  {
+    this.node = this.node->next;
+    return this;
+  }
+
+  NodeIterator operator++(i32)
+  {
+    NodeIterator old = this;
+    this.node = this.node->next;
+    return old;
+  }
+
+  bool operator==(const NodeIterator& other) const { return this.node == other.node; }
+
+private:
+  Node* node = nullptr;
+};
+
+class Chain : public std::ViewInterface<Chain>
+{
+public:
+  Chain(Node* first) : first(first) {}
+
+  NodeIterator begin() const { return NodeIterator(this.first); }
+  NodeIterator end() const { return NodeIterator(); }
+
+private:
+  Node* first = nullptr;
+};
+
+// A view with a size() of its own, which hides the one given and is what empty() asks.
+class Counted : public std::ViewInterface<Counted>
+{
+public:
+  const i32* begin() const { return this.values; }
+  const i32* end() const { return this.values + 3; }
+  i64 size() const { return 0; }
+
+private:
+  i32 values[3] = {7, 8, 9};
+};
+
+template<typename V>
+constexpr bool hasSize = requires (V& view) { view.size(); };
+template<typename V>
+constexpr bool hasBack = requires (V& view) { view.back(); };
+
+i32 main()
+{
+  std::Vector<i32> values = {1, 2, 3, 4, 5};
+  Middle middle(values);
+  std::println(middle.empty(), " ", middle.size(), " ", middle.front(), " ", middle.back(), " ", middle[1], " ", bool(middle));
+  middle.front() = 20;
+  middle[2] = 40;
+  std::println(values[1], " ", values[3]);
+  const Middle& constMiddle = middle;
+  std::println(constMiddle.size(), " ", constMiddle.back(), " ", constMiddle[0], " ", std::isSame<decltype(middle.size()), i64>);
+  std::Vector<i32> two = {1, 2};
+  Middle none(two);
+  std::println(none.empty(), " ", none.size(), " ", !none);
+  if (middle)
+    std::println("not empty");
+
+  Node c{3};
+  Node b{2, &c};
+  Node a{1, &b};
+  Chain chain(&a);
+  std::println(chain.empty(), " ", chain.front(), " ", bool(chain), " ", Chain(nullptr).empty());
+  std::println(hasSize<Chain>, " ", hasBack<Chain>, " ", hasSize<Middle>, " ", hasBack<const Middle>);
+  std::println(std::ranges::ForwardRange<Chain>, " ", std::ranges::BidirectionalRange<Chain>, " ", std::ranges::RandomAccessRange<Middle>,
+               " ", std::ranges::SizedRange<Middle>, " ", std::ranges::SizedRange<Chain>, " ", std::ranges::CommonRange<Chain>);
+
+  Counted counted;
+  std::println(counted.empty(), " ", bool(counted), " ", counted.front(), " ", counted.back());
+
+  i64 total = 0;
+  for (i32 v : Chain(&a) | std::transformView([](i32 x) { return x * 10; }))
+    total += v;
+  std::println(total);
+  return 0;
+}

@@ -186,6 +186,12 @@ borrowed range (std::ranges::enable_borrowed_range is not asked: an algorithm gi
 2026-12-02, stay until the game's calls of them are std::ranges': argument-dependent lookup finds them, so a program's
 own `find(v, x)` of a non-const std container is taken for std's (pending snippet
 library/a_programs_own_find_is_not_the_librarys). Of std::views, iota, transform, reverse, take and filter (views.md).
+std::ranges::view_interface and viewable_range are ViewInterface and ViewableRange (views.md, 2026-12-02): ViewInterface
+gives no data() and no C++23 cbegin() and cend(), its view[n] takes an i64 (C++'s the range's difference type), and its
+size() is the difference of the view's end and begin, signed, as C++20 has it (C++23's LWG 3646, which MSVC's library
+applies to C++20 too, makes it unsigned). A range's kind (ForwardRange and the others, algorithms.md) is its iterator's
+iterator_category: C++20's iterator_concept is not asked. SizedSentinelFor does not check that the two differences are
+of the iterator's difference type, and C++'s disable_sized_sentinel_for is not in the library.
 
 No owning_view (C++20's, P2415; views.md, 2026-12-02): a view of a temporary container (`transformView(f())`,
 `f() | transformView(g)`, `reverseView(f())` of a Vector f returns) is an error, where C++ moves the container into

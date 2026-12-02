@@ -1,13 +1,107 @@
 // kpp standard library: views, ranges computed on the fly from what they view (what std::views and
 // std::ranges::subrange convert to): Subrange (an iterator pair), iotaView (a run of numbers),
 // transformView (f of each element), reverseView (backwards), takeView (the first n) and filterView (the
-// elements f accepts). A view is cheap to copy: it holds iterators, numbers, a function, or a pointer to
-// the container it views (a view of a view holds a copy of it). Specified in docs/stdlib/views.md.
+// elements f accepts), and ViewInterface, what a program's own view derives from (std::ranges::view_interface).
+// A view is cheap to copy: it holds iterators, numbers, a function, or a pointer to the container it views (a
+// view of a view holds a copy of it). Specified in docs/stdlib/views.md.
 
 // What views derive from: another view holds a view by value and a container by pointer.
 struct ViewBase
 {
 };
+
+// What a program's own view derives from, naming itself (std::ranges::view_interface: `class Lines : public
+// ViewInterface<Lines>` with begin() and end()). It gives the view, as std's does, empty() of a forward range or of one
+// with a size() (its size() is 0), `if (view)` (not empty), size() of a forward range whose end minus its begin is its
+// length (that difference, signed, as C++20 has it), front() of a forward range, back() of a bidirectional one whose end
+// is an iterator, and view[n] of a random access one, each from the view's own begin() and end(), and each also for a
+// const view when the const view's begin() and end() allow it. A member the view declares itself hides the one given. A
+// class derived from it is a view: another view holds a copy of it. data() (of contiguous elements) and C++23's cbegin()
+// and cend() are not given.
+template<typename D> requires isClass<D> && !isConst<D> && !isVolatile<D>
+class ViewInterface : public ViewBase
+{
+public:
+  bool empty() requires ranges::SizedRange<D> || ranges::ForwardRange<D> { return This::emptyOf(this.derived()); }
+
+  bool empty() const requires ranges::SizedRange<const D> || ranges::ForwardRange<const D>
+  {
+    return This::emptyOf(this.derived());
+  }
+
+  operator bool() requires requires (D& view) { view.empty(); } { return !this.derived().empty(); }
+  operator bool() const requires requires (const D& view) { view.empty(); } { return !this.derived().empty(); }
+
+  auto size() requires ranges::ForwardRange<D> && SizedSentinelFor<ranges::RangeSentinel<D>, ranges::RangeIterator<D>>
+  {
+    return end(this.derived()) - begin(this.derived());
+  }
+
+  auto size() const
+    requires ranges::ForwardRange<const D> && SizedSentinelFor<ranges::RangeSentinel<const D>, ranges::RangeIterator<const D>>
+  {
+    return end(this.derived()) - begin(this.derived());
+  }
+
+  decltype(auto) front() requires ranges::ForwardRange<D> { return *This::firstOf(this.derived()); }
+  decltype(auto) front() const requires ranges::ForwardRange<const D> { return *This::firstOf(this.derived()); }
+  decltype(auto) back() requires ranges::BidirectionalRange<D> && ranges::CommonRange<D> { return *This::lastOf(this.derived()); }
+
+  decltype(auto) back() const requires ranges::BidirectionalRange<const D> && ranges::CommonRange<const D>
+  {
+    return *This::lastOf(this.derived());
+  }
+
+  decltype(auto) operator[](i64 n) requires ranges::RandomAccessRange<D> { return begin(this.derived())[n]; }
+  decltype(auto) operator[](i64 n) const requires ranges::RandomAccessRange<const D> { return begin(this.derived())[n]; }
+
+private:
+  D& derived() { return static_cast<D&>(this); }
+  const D& derived() const { return static_cast<const D&>(this); }
+
+  // Whether a view is empty: its size() is 0 when it has one, as std's asks it, else its begin is its end.
+  template<typename V>
+  static bool emptyOf(V& view)
+  {
+    if constexpr (requires { view.size(); })
+      return view.size() == 0;
+    if constexpr (requires { size(view); })
+      return size(view) == 0;
+    return begin(view) == end(view);
+  }
+
+  // The first element's iterator, and the last's (std's precondition: the view is not empty).
+  template<typename V>
+  static auto firstOf(V& view)
+  {
+    auto first = begin(view);
+    assert(first != end(view), "front() of an empty view");
+    return first;
+  }
+
+  template<typename V>
+  static auto lastOf(V& view)
+  {
+    auto last = end(view);
+    assert(begin(view) != last, "back() of an empty view");
+    --last;
+    return last;
+  }
+};
+
+// Whether a range given as R (as a forwarding reference deduces it) can be made a view, as C++'s
+// std::ranges::viewable_range has it: a view that R constructs, a container named by a reference, or a temporary movable
+// container that is no InitializerList (which C++ moves into the view it makes, an owning_view). The library's views
+// take fewer: one of a temporary container is an error (isViewable).
+// (Movable, as std::movable: an object type that is move constructible and move assignable.)
+template<typename R>
+concept ViewableRange =
+  ranges::isRange<R> &&
+  ((isViewedByValue<RemoveCvRef<R>> && isMoveConstructible<RemoveCvRef<R>> && isMoveAssignable<RemoveCvRef<R>> &&
+    isConstructible<RemoveCvRef<R>, R>) ||
+   (!isViewedByValue<RemoveCvRef<R>> &&
+    (isLvalueReference<R> || (isObject<RemoveReference<R>> && isMoveConstructible<RemoveReference<R>> &&
+                              isMoveAssignable<RemoveReference<R>> && !isInstanceOf<RemoveCvRef<R>, InitializerList>))));
 
 // Whether a view holds a range by value: another view, or a Span or a StringView, which refer to elements they do not own
 // as views do (C++'s std::views::all of a span or a string_view is a copy of it). Any other range is a container, held by

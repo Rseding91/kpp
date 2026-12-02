@@ -24,7 +24,9 @@ are bidirectional; HashMap, HashSet and ForwardList's are forward; `backInserter
 `DefaultSentinel` (std::default_sentinel_t), and `defaultSentinel` its value, is the end of a range
 whose iterator knows itself where the range ends: the range's `end()` returns one, and the
 iterator's `bool operator==(const DefaultSentinel&) const` says whether it is at the end, which a
-range-for asks, as do `it != defaultSentinel` and `defaultSentinel == it`.
+range-for asks, as do `it != defaultSentinel` and `defaultSentinel == it`. `SizedSentinelFor<S, I>`
+(std::sized_sentinel_for) is whether `last - first` and `first - last` of an end of type S and an
+iterator of type I are both written: the distance between them.
 
 `ReverseIterator<It>` (std::reverse_iterator) walks a bidirectional iterator It (a pointer, or a
 class's iterator) backwards. `ReverseIterator(it)` refers to the element before it, so a range's
@@ -327,9 +329,16 @@ InFunResult's `in`) gives `ranges::Dangling` (std::ranges::dangling) for a tempo
 its elements: the position would refer to the range after the statement, and Dangling has nothing to
 use (`*`, `==`), so that a use of it is an error. A range named by a variable, and a temporary Span,
 StringView, Subrange or iotaView (`ranges::isBorrowedRange<R>`, std::ranges::borrowed_range), give
-the position. `ranges::RangeIterator<R>`, `BorrowedIterator<R>` and `RangeValue<R>` are
-std::ranges::iterator_t, borrowed_iterator_t and range_value_t (the element without its reference and
-const).
+the position. `ranges::RangeIterator<R>`, `BorrowedIterator<R>`, `RangeSentinel<R>` and
+`RangeValue<R>` are std::ranges::iterator_t, borrowed_iterator_t, sentinel_t (what `end(range)` gives)
+and range_value_t (the element without its reference and const). The concepts
+`ranges::ForwardRange<R>`, `BidirectionalRange<R>` and `RandomAccessRange<R>`
+(std::ranges::forward_range, bidirectional_range, random_access_range) are a range whose iterator's
+`iterator_category` is that kind or more, each the one before and more, so that one subsumes the
+other as in C++; `CommonRange<R>` (common_range) a range whose end is an iterator of its begin's type;
+and `SizedRange<R>` (sized_range) one whose length is known without walking it: it has a `size()`,
+`size(range)` is written, or it is a forward range whose end minus its begin is its length
+(library/view_interface_gives_a_view_its_members).
 
 *Differences from C++*: the range forms are functions, not function objects (std::ranges'
 niebloids): a call names them `std::ranges::find`, and `using` one brings it with argument-dependent

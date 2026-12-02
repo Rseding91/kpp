@@ -3896,7 +3896,8 @@
           }
           if ((name == "views" || name == "ranges") && i + 4 < toks.size() && toks[i + 3].is(P::ColonColon) && toks[i + 4].getKind() == TokenKind::Identifier)
           {
-            // std::views and std::ranges::subrange are the library's views (Views.kpp, docs/stdlib/views.md);
+            // std::views and std::ranges::subrange are the library's views, and std::ranges::view_interface and
+            // viewable_range what a program's own view derives from and takes (Views.kpp, docs/stdlib/views.md);
             // std::ranges' algorithms over a whole range, their results and dangling are the library's std::ranges
             // (Ranges.kpp, algorithms.md), in its names: as in C++, argument-dependent lookup does not find them, so
             // that a program's own find(v, x) or distance(path) stays the program's; a projection stays the last
@@ -3918,12 +3919,15 @@
               {"ranges::distance", "std::ranges::distance"}, {"ranges::next", "std::ranges::next"}, {"ranges::begin", "std::begin"},
               {"ranges::end", "std::end"}, {"ranges::size", "std::size"}, {"ranges::empty", "std::empty"}, {"ranges::data", "std::data"},
               {"ranges::dangling", "std::ranges::Dangling"}, {"ranges::in_out_result", "std::ranges::InOutResult"},
-              {"ranges::in_fun_result", "std::ranges::InFunResult"}, {"ranges::min_max_result", "std::ranges::MinMaxResult"}};
+              {"ranges::in_fun_result", "std::ranges::InFunResult"}, {"ranges::min_max_result", "std::ranges::MinMaxResult"},
+              {"ranges::view_interface", "std::ViewInterface"}, {"ranges::viewable_range", "std::ViewableRange"}};
             auto v = viewNames.find(name + "::" + std::string(spelling(i + 4)));
             if (v != viewNames.end())
             {
               replace(t.offset, endOffset(i + 4) - t.offset, v->second);
-              counts.add(name == "views" || v->second == "std::Subrange" || v->second == "std::reverseView" ? "std::views renamed" : "std::ranges algorithms renamed");
+              bool view = name == "views" || v->second == "std::Subrange" || v->second == "std::reverseView" || v->second == "std::ViewInterface" ||
+                          v->second == "std::ViewableRange";
+              counts.add(view ? "std::views renamed" : "std::ranges algorithms renamed");
               i += 4;
               continue;
             }

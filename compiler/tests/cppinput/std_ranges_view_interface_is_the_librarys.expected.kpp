@@ -1,0 +1,76 @@
+// cppinput: std::ranges::view_interface is the library's std::ViewInterface and std::ranges::viewable_range its
+// std::ViewableRange. As OpenTTD writes them (misc/alternating_iterator.hpp): a view that names its iterator as
+// view_interface's argument and calls none of the members it gives, built from a viewable_range parameter while its
+// class's template argument is deduced from the other one (textfile_gui.cpp's `AlternatingView{this->lines, it}`), and
+// a view that names itself and takes empty(), size(), front() and back() from view_interface.
+
+template <typename Titer>
+class BackwardsIterator {
+public:
+	using value_type = std::IteratorTraits<Titer>::value_type;
+	using difference_type = i64;
+	using iterator_category = std::ForwardIteratorTag;
+	using pointer = std::IteratorTraits<Titer>::pointer;
+	using reference = std::IteratorTraits<Titer>::reference;
+
+	BackwardsIterator() = default;
+	implicit BackwardsIterator(Titer position) : position(position) {}
+	bool operator==(const BackwardsIterator &rhs) const { return this->position == rhs.position; }
+	reference operator*() const { return *std::prev(this->position); }
+
+	BackwardsIterator &operator++()
+	{
+		--this->position;
+		return *this;
+	}
+
+	BackwardsIterator operator++(i32)
+	{
+		BackwardsIterator result = *this;
+		++*this;
+		return result;
+	}
+
+private:
+	Titer position;
+};
+
+template <typename Titer>
+class BackwardsView : public std::ViewInterface<BackwardsIterator<Titer>> {
+public:
+	BackwardsView(std::ViewableRange auto &&range, Titer middle) : first(std::begin(range)), middle(middle) {}
+	auto begin() const { return BackwardsIterator<Titer>{this->middle}; }
+	auto end() const { return BackwardsIterator<Titer>{this->first}; }
+
+private:
+	Titer first;
+	Titer middle;
+};
+
+class Window : public std::ViewInterface<Window> {
+public:
+	Window(const std::Vector<i32> &values, usize from, usize to) : values(&values), from(from), to(to) {}
+	auto begin() const { return this->values->begin() + this->from; }
+	auto end() const { return this->values->begin() + this->to; }
+
+private:
+	const std::Vector<i32> *values;
+	usize from;
+	usize to;
+};
+
+i32 main()
+{
+	std::Vector<i32> lines = {10, 20, 30, 40};
+	auto adapter = BackwardsView{lines, lines.begin() + 3};
+	std::Vector<i32> seen;
+	for (i32 line : adapter) seen.push_back(line);
+	if (seen != std::Vector<i32>{30, 20, 10}) return 1;
+	if (!std::ranges::equal(BackwardsView(lines, lines.begin() + 2), std::Vector<i32>{20, 10})) return 2;
+
+	Window window(lines, 1, 3);
+	if (window.empty() || window.size() != 2 || window.front() != 20 || window.back() != 30 || window[1] != 30) return 3;
+	Window none(lines, 2, 2);
+	if (!none.empty() || none) return 4;
+	return 0;
+}

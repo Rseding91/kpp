@@ -1,0 +1,106 @@
+// spec: std::ViewableRange (std::ranges::viewable_range) as C++ has it: a range named by a reference, a temporary movable container that is no InitializerList, a view a temporary or a reference to one constructs; not a const temporary container or what is no range; a ViewableRange auto&& constructor parameter takes a container while the class's template argument is deduced from another parameter; a view may name another class as ViewInterface's argument when it calls none of the members given (C++ instantiates a member only when it is used); clang++ and g++ print the same with std::ranges
+// openttd: misc/alternating_iterator.hpp's `class AlternatingView : public std::ranges::view_interface<AlternatingIterator<Titer>>` with `AlternatingView(std::ranges::viewable_range auto &&range, Titer middle)`, textfile_gui.cpp's `AlternatingView{this->lines, it}` and the tests' `std::ranges::equal(AlternatingView(sequence_even, sequence_even.begin() + 1), {...})`; until 2026-12-02 "codegen does not support the layout of AlternatingView<Line*>: a base class whose type is unknown (?::view_interface)"
+// The elements from a middle one outwards: the middle, the one before, the one after, and so on (OpenTTD's
+// AlternatingIterator, which runs on after one side ends).
+template<typename It>
+class Alternating
+{
+public:
+  using value_type = typename std::IteratorTraits<It>::value_type;
+  using difference_type = i64;
+  using iterator_category = std::ForwardIteratorTag;
+  using pointer = typename std::IteratorTraits<It>::pointer;
+  using reference = typename std::IteratorTraits<It>::reference;
+
+  Alternating() {}
+
+  Alternating(It first, It last, It middle, bool begin) : first(first), last(last), before(middle), after(middle)
+  {
+    this.position = begin ? 0 : std::distance(first, last);
+    this.nextState = this.before == this.first;
+    this.state = this.nextState;
+  }
+
+  bool operator==(const Alternating& other) const { return this.position == other.position; }
+  reference operator*() const { return this.state ? *this.after : *this.before; }
+
+  Alternating& operator++()
+  {
+    ++this.position;
+    if (this.position < std::distance(this.first, this.last))
+      this.next();
+    return this;
+  }
+
+  Alternating operator++(i32)
+  {
+    Alternating old = this;
+    ++this;
+    return old;
+  }
+
+private:
+  void next()
+  {
+    this.state = this.nextState;
+    if (this.nextState)
+    {
+      ++this.after;
+      this.nextState = this.before == this.first;
+      return;
+    }
+    --this.before;
+    this.nextState = std::next(this.after) != this.last;
+  }
+
+  It first;
+  It last;
+  It before;
+  It after;
+  i64 position = 0;
+  bool nextState = false;
+  bool state = false;
+};
+
+template<typename It>
+class AlternatingView : public std::ViewInterface<Alternating<It>>
+{
+public:
+  AlternatingView(std::ViewableRange auto&& range, It middle) : first(std::begin(range)), last(std::end(range)), middle(middle) {}
+
+  auto begin() const { return Alternating<It>(this.first, this.last, this.middle, true); }
+  auto end() const { return Alternating<It>(this.first, this.last, this.middle, false); }
+
+private:
+  It first;
+  It last;
+  It middle;
+};
+
+class Pair : public std::ViewInterface<Pair>
+{
+public:
+  const i32* begin() const { return this.values; }
+  const i32* end() const { return this.values + 2; }
+
+private:
+  i32 values[2] = {1, 2};
+};
+
+i32 main()
+{
+  std::println(std::ViewableRange<std::Vector<i32>&>, " ", std::ViewableRange<const std::Vector<i32>&>, " ", std::ViewableRange<std::Vector<i32>>,
+               " ", std::ViewableRange<const std::Vector<i32>>, " ", std::ViewableRange<std::InitializerList<i32>>, " ", std::ViewableRange<i32>);
+  std::println(std::ViewableRange<Pair>, " ", std::ViewableRange<Pair&>, " ", std::ViewableRange<const Pair&>, " ", std::ViewableRange<std::Span<i32>>,
+               " ", std::ViewableRange<std::StringView>, " ", std::ViewableRange<i32 (&)[3]>);
+
+  std::Vector<i32> lines = {0, 1, 2, 3, 4};
+  auto adapter = AlternatingView{lines, lines.begin() + 2};
+  for (i32 line : adapter)
+    std::print(line, " ");
+  std::println();
+  std::Vector<i32> expected = {4, 3, 2, 1, 0};
+  std::println(std::ranges::equal(AlternatingView(lines, lines.begin() + 4), expected), " ",
+               std::ranges::equal(AlternatingView(lines, lines.begin() + 1), std::Vector<i32>{1, 0, 2, 3, 4}));
+  return 0;
+}

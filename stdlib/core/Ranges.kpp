@@ -37,6 +37,27 @@ namespace ranges
   template<typename R>
   using BorrowedIterator = typename Conditional<isBorrowedRange<R>, RangeIterator<R>, Dangling>::Type;
 
+  // The end of a range R as end(range) gives it (std::ranges::sentinel_t): its iterator, or a sentinel of another type.
+  template<typename R>
+  using RangeSentinel = decltype(end(declval<R&>()));
+
+  // The kinds of range by what their iterators are (std::ranges::forward_range, bidirectional_range and
+  // random_access_range: the iterator's iterator_category), each the one before and more, so that one subsumes the
+  // other as in C++; a range whose end is an iterator of its begin's type, not a sentinel (common_range); and a range
+  // whose length is known without walking it (sized_range): it has a size(), or it is a forward range whose end minus its
+  // begin is its length.
+  template<typename R>
+  concept ForwardRange = isRange<R> && isBaseOf<ForwardIteratorTag, typename IteratorTraits<RangeIterator<R>>::iterator_category>;
+  template<typename R>
+  concept BidirectionalRange = ForwardRange<R> && isBidirectionalIterator<RangeIterator<R>>;
+  template<typename R>
+  concept RandomAccessRange = BidirectionalRange<R> && isRandomAccessIterator<RangeIterator<R>>;
+  template<typename R>
+  concept CommonRange = isRange<R> && isSame<RangeIterator<R>, RangeSentinel<R>>;
+  template<typename R>
+  concept SizedRange = isRange<R> && (requires (R& range) { range.size(); } || requires (R& range) { size(range); } ||
+                                      (ForwardRange<R> && SizedSentinelFor<RangeSentinel<R>, RangeIterator<R>>));
+
   // A range's element as a value (std::ranges::range_value_t): what `*it` gives without its reference and const.
   template<typename R>
   using RangeValue = RemoveCvRef<decltype(*declval<RangeIterator<R>>())>;
