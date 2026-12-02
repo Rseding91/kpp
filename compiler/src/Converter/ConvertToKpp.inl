@@ -27,9 +27,21 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
       std::filesystem::path r = std::filesystem::absolute(root, ec).lexically_normal();
       if (!std::filesystem::is_directory(r, ec))
         r = r.parent_path();
-      std::string name = r.filename().generic_string(); // (none for a root written with a separator at its end)
+      std::string name = r.filename().generic_string();
       if (name.empty())
+      {
+        // (A root written with a separator at its end, or `.`: its files' keys have no root's name, so --convert-base,
+        // which finds a root's path by its name, wrote them below the output's top, not at the root's path, silently.)
+        if (belowBase(r))
+        {
+          fprintf(stderr,
+                  "error: the root %s has no name (it ends with a separator), and --convert-base finds a root's path by its name: "
+                  "its files would be written below the output's top, not at its path; give the root without the separator at its end\n",
+                  root.generic_string().c_str());
+          ++convertErrors;
+        }
         continue;
+      }
       auto [named, added] = rootNamed.emplace(name, r);
       if (!added && pathKeyOf(named->second) != pathKeyOf(r) && (belowBase(named->second) || belowBase(r)))
       {
