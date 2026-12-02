@@ -20,7 +20,8 @@ access; a reverse view's bidirectional).
   read (std::views::transform(range, f)); f a pointer to a member reads x through it, as std::invoke
   does (`ranges | transformView(&Range::label)` is each element's label, its reference). `range |
   transformView(f)` is the same. `front()` and `back()` (std's view_interface) are f of the first and
-  the last element (the range not empty; back() of a bidirectional one).
+  the last element (the range not empty; back() of a bidirectional one). Its iterators' `value_type` is
+  f's result without its reference and const (an algorithm that keeps an element by value keeps that).
 - `reverseView(range)`: the elements of a bidirectional range from the last to the first
   (std::views::reverse(range)).
 

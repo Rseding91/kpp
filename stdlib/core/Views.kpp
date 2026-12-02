@@ -159,7 +159,9 @@ template<typename It, typename F>
 class TransformIterator
 {
 public:
-  using value_type = typename IteratorTraits<It>::value_type;
+  // What f gives, without its reference and const (C++'s transform_view: remove_cvref_t of invoke_result_t), which
+  // was the viewed range's element type until 2026-12-02.
+  using value_type = RemoveCvRef<InvokeResult<const F&, decltype(*declval<It>())>>;
   using difference_type = i64;
   using pointer = void;
   using reference = void;
