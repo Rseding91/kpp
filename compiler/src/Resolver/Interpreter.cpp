@@ -2624,14 +2624,18 @@ auto GlobalScope::Impl::constCall(CallExpr* c, const TypeContext& ctx, int depth
   {
     out.clear();
     size_t n = g->templateParams.size();
+    EarlierArguments earlier;
     for (Node* w : written.templateArgs)
     {
-      Decl* param = n ? g->templateParams[std::min(out.size(), n - 1)] : nullptr;
-      const Ty* t = templateArgument(w, param, ctx, depth + 1);
-      if (w && w->kind == NodeKind::PackType && t && t->kind == TyKind::Pack)
+      size_t before = out.size();
+      Decl* param = n ? g->templateParams[std::min(before, n - 1)] : nullptr;
+      const Ty* t = templateArgument(w, param, ctx, depth + 1, earlier.get());
+      bool expansion = w && w->kind == NodeKind::PackType;
+      if (expansion && t && t->kind == TyKind::Pack)
         out.insert(out.end(), t->args.begin(), t->args.end());
       else
         out.push_back(t);
+      earlier.add(before < n && !expansion ? param : nullptr, t);
     }
   };
   auto fillsTemplate = [&](FunctionDecl* g, const std::vector<const Ty*>& given)
@@ -6053,12 +6057,14 @@ auto GlobalScope::Impl::constFunctionAddress(FunctionDecl* f, const QualifiedNam
   bool deduced = written.templateArgs.size() != f->templateParams.size();
   if (deduced && (!want || want->kind != TyKind::Function || types.isDependent(want)))
     return std::nullopt; // a template's arguments are the target type's to deduce
+  EarlierArguments earlier; // (`&animate<Spec, u32, callback>` of `template<typename Tspec, typename Textra, u16 (*F)(const Tspec*, Textra)>`)
   if (!deduced)
     for (size_t i = 0; i < f->templateParams.size(); ++i)
     {
-      const Ty* t = templateArgument(written.templateArgs[i], f->templateParams[i], ctx, depth + 1);
+      const Ty* t = templateArgument(written.templateArgs[i], f->templateParams[i], ctx, depth + 1, earlier.get());
       if (!t || !t->isKnown() || types.isDependent(t))
         return std::nullopt;
+      earlier.add(written.templateArgs[i] && written.templateArgs[i]->kind == NodeKind::PackType ? nullptr : f->templateParams[i], t);
       target.args.push_back({f->templateParams[i], t});
     }
   if (member)
@@ -6091,11 +6097,13 @@ auto GlobalScope::Impl::constFunctionAddress(FunctionDecl* f, const QualifiedNam
     {
       if (n == 0)
         return std::nullopt;
-      auto* param = static_cast<TemplateParamDecl*>(f->templateParams[std::min(std::min(given.size(), n - 1), firstPack)]);
+      size_t before = given.size();
+      auto* param = static_cast<TemplateParamDecl*>(f->templateParams[std::min(std::min(before, n - 1), firstPack)]);
       bool expansion = arg && arg->kind == NodeKind::PackType;
-      const Ty* t = templateArgument(arg, param, ctx, depth + 1);
+      const Ty* t = templateArgument(arg, param, ctx, depth + 1, earlier.get());
       if (!t || !t->isKnown() || types.isDependent(t))
         return std::nullopt;
+      earlier.add(before < n && param == f->templateParams[before] && !expansion ? param : nullptr, t);
       if (expansion && t->kind == TyKind::Pack)
         given.insert(given.end(), t->args.begin(), t->args.end());
       else

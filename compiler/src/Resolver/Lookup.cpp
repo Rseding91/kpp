@@ -1899,9 +1899,11 @@ auto GlobalScope::Impl::undecidedClass(const Lookup& l, const NamePart& part, co
   if (!part.hasTemplateArgs || !primary || primary->kind != NodeKind::ClassDecl || !(primary->attributes & ATTR_Specialized))
     return nullptr;
   std::vector<const Ty*> args;
+  EarlierArguments earlier;
   for (size_t i = 0; i < part.templateArgs.size(); ++i)
   {
-    const Ty* a = templateArgument(part.templateArgs[i], parameterFor(primary, i), ctx, depth + 1);
+    const Ty* a = templateArgument(part.templateArgs[i], parameterFor(primary, i), ctx, depth + 1, earlier.get());
+    earlier.add(parameterFor(primary, i), a);
     args.push_back(a ? a : types.unknown());
   }
   return argsUndecided(args) ? types.classType(primary, Span<const Ty*>{args.data(), uint32_t(args.size())}) : nullptr;
@@ -1983,8 +1985,12 @@ auto GlobalScope::Impl::matchSpecialization(const Lookup& l, const std::vector<c
       // `template<> struct is_optional<int>`: the written arguments, then the primary's defaults.
       TypeContext sctx{lexicalScopeOf(c), nullptr, nullptr, c->file ? c->file->tokens : nullptr, c->file ? c->file->text : std::string_view()};
       std::vector<const Ty*> full;
+      EarlierArguments earlier; // (`template<> struct S<int, special>` of `template<class T, void (*F)(T)>`)
       for (size_t i = 0; i < part.templateArgs.size(); ++i)
-        full.push_back(templateArgument(part.templateArgs[i], parameterFor(primary, i), sctx, depth));
+      {
+        full.push_back(templateArgument(part.templateArgs[i], parameterFor(primary, i), sctx, depth, earlier.get()));
+        earlier.add(parameterFor(primary, i), full.back());
+      }
       appendDefaultPatterns(primary, full, depth);
       if (full.size() != args.size())
         continue;
@@ -2273,8 +2279,12 @@ auto GlobalScope::Impl::lookupWritten(const QualifiedName& name, Scope* context,
       std::vector<const Ty*> args;
       const TypeContext& actx = own;
       Decl* primary = step.overloads ? primaryOf(*step.overloads) : step.decl;
+      EarlierArguments earlier;
       for (size_t i = 0; i < part.templateArgs.size(); ++i)
-        args.push_back(templateArgument(part.templateArgs[i], parameterFor(primary, i), actx, depth + 1)); // types, and constants for value parameters
+      {
+        args.push_back(templateArgument(part.templateArgs[i], parameterFor(primary, i), actx, depth + 1, earlier.get())); // types, and constants for value parameters
+        earlier.add(parameterFor(primary, i), args.back());
+      }
       // `typename Nest<I - 1, T*>::Type` in a member of Nest's primary: the injected class name,
       // written with arguments, names the template, whose specialisations they may pick (in a file with private names,
       // beyond them: lookupAt; until 2026-12-01 none there, and `Count<I - 1>` was the primary's instance for every I).

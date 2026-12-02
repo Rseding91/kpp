@@ -2919,11 +2919,13 @@ auto GlobalScope::Impl::Walker::checkSpecializationTie(NamedType* t, const Looku
   std::vector<const Ty*> args;
   TemplateParamDecl* undecided = nullptr; // (the first value parameter whose argument is no constant the checker could evaluate)
   std::string why;
+  EarlierArguments earlier;
   for (size_t i = 0; i < last.templateArgs.size(); ++i)
   {
     auto* p = static_cast<TemplateParamDecl*>(impl.parameterFor(primary, i));
     Impl::constWhy().clear();
-    const Ty* a = impl.templateArgument(last.templateArgs[i], p, ctx(), 0);
+    const Ty* a = impl.templateArgument(last.templateArgs[i], p, ctx(), 0, earlier.get());
+    earlier.add(p, a);
     if (a && a->isKnown() && types.isDependent(a))
       return;
     if ((!a || !a->isKnown()) && !undecided && p && !p->isType && p->name != UINT32_MAX)
@@ -5606,7 +5608,8 @@ auto GlobalScope::Impl::Walker::argTypesOf(const Span<Expr*>& args, std::vector<
   return out;
 }
 
-auto GlobalScope::Impl::Walker::bindExplicitArgs(Span<Decl*> templateParams, const NamePart& namePart, Span<Expr*> args, Subst& s, bool emptyPackWithoutArgs) -> size_t
+auto GlobalScope::Impl::Walker::bindExplicitArgs(Span<Decl*> templateParams, const NamePart& namePart, Span<Expr*> args, Subst& s, bool emptyPackWithoutArgs,
+                                                Decl* owner) -> size_t
 {
   size_t n = templateParams.size(), named = 0;
   std::vector<const Ty*> given;
@@ -5620,10 +5623,20 @@ auto GlobalScope::Impl::Walker::bindExplicitArgs(Span<Decl*> templateParams, con
       firstPack = i;
       break;
     }
+  // The arguments before each one by their parameters, after the classes' around owner that s binds, for a constant
+  // parameter whose type names them (`template<typename Tspec, u16 (*F)(const Tspec*)>`: Impl::functionArgument); none
+  // after a pack's.
+  Subst earlier;
+  for (Decl* d = owner ? owner->parent : nullptr; d; d = d->parent)
+    for (Decl* tp : d->templateParams)
+      if (const Ty* t = s.find(tp))
+        earlier.pairs.push_back({tp, t});
+  bool aligned = true;
   for (Node* written : namePart.templateArgs)
   {
-    Decl* param = n ? templateParams[std::min(std::min(given.size(), n - 1), firstPack)] : nullptr;
-    const Ty* t = explicitArgument(written, param);
+    size_t before = given.size();
+    Decl* param = n ? templateParams[std::min(std::min(before, n - 1), firstPack)] : nullptr;
+    const Ty* t = explicitArgument(written, param, aligned ? &earlier : nullptr);
     bool expansion = written && written->kind == NodeKind::PackType;
     if (expansion && t && t->kind == TyKind::Pack)
     {
@@ -5635,6 +5648,10 @@ auto GlobalScope::Impl::Walker::bindExplicitArgs(Span<Decl*> templateParams, con
       given.push_back(t);
       named += !expansion;
     }
+    aligned = aligned && param && before < n && param == templateParams[before] && !static_cast<TemplateParamDecl*>(param)->isPack &&
+              !expansion && given.size() == before + 1;
+    if (aligned)
+      earlier.pairs.push_back({param, t});
   }
   if (n == 0)
     return named;
@@ -5664,7 +5681,7 @@ auto GlobalScope::Impl::Walker::bindExplicitArgs(Span<Decl*> templateParams, con
 
 auto GlobalScope::Impl::Walker::bindExplicitArgs(FunctionDecl* f, const NamePart& namePart, Span<Expr*> args, Subst& s, bool emptyPackWithoutArgs) -> size_t
 {
-  return bindExplicitArgs(f->templateParams, namePart, args, s, emptyPackWithoutArgs);
+  return bindExplicitArgs(f->templateParams, namePart, args, s, emptyPackWithoutArgs, f);
 }
 
 auto GlobalScope::Impl::Walker::argumentKindFits(const Ty* t, const TemplateParamDecl* p) -> bool
@@ -5684,9 +5701,9 @@ auto GlobalScope::Impl::Walker::argumentKindFits(const Ty* t, const TemplatePara
   return t->kind == TyKind::Value || constantParam || t->kind == TyKind::DependentMember; // `T::value` may be either
 }
 
-auto GlobalScope::Impl::Walker::explicitArgument(Node* written, Decl* param) -> const Ty*
+auto GlobalScope::Impl::Walker::explicitArgument(Node* written, Decl* param, const Subst* earlier) -> const Ty*
 {
-  const Ty* t = impl.templateArgument(written, param, ctx(), 0);
+  const Ty* t = impl.templateArgument(written, param, ctx(), 0, earlier);
   bool packParam = param && param->kind == NodeKind::TemplateParamDecl && static_cast<TemplateParamDecl*>(param)->isPack;
   if (t && t->kind == TyKind::Pack && t->args.size() == 1 && !packParam && !(written && written->kind == NodeKind::PackType))
     return t->args[0];

@@ -2063,7 +2063,8 @@ std::optional<std::string> GlobalScope::runBuild(std::string_view configuration,
 }
 
 // typeOfAstIn's and templateArgumentIn's context: the scope, parameters and aliases at node t written in context, under args.
-const Ty* GlobalScope::inTypeContextOf(Node* t, Decl* param, bool asArgument, Decl* context, const TemplateArgs& args, bool inClass)
+const Ty* GlobalScope::inTypeContextOf(Node* t, Decl* param, bool asArgument, Decl* context, const TemplateArgs& args, bool inClass,
+                                       const TemplateArgs* earlier)
 {
   Impl::DeclContext dc;
   impl->declContextFor(context, dc);
@@ -2104,7 +2105,8 @@ const Ty* GlobalScope::inTypeContextOf(Node* t, Decl* param, bool asArgument, De
     ctx.elementPacks = &args.elementPacks;
     ctx.elementIndex = args.elementIndex;
   }
-  return asArgument ? impl->templateArgument(t, param, ctx, 0) : impl->convertType(static_cast<Type*>(t), ctx, 0);
+  Subst before = earlier ? toSubst(*earlier) : Subst{};
+  return asArgument ? impl->templateArgument(t, param, ctx, 0, earlier ? &before : nullptr) : impl->convertType(static_cast<Type*>(t), ctx, 0);
 }
 
 const Ty* GlobalScope::typeOfAstIn(Type* t, Decl* context, const TemplateArgs& args)
@@ -2127,9 +2129,9 @@ bool GlobalScope::enumeratorDescriptorsOf(const Ty* enumType, std::vector<const 
   return impl->enumeratorDescriptorsOf(enumType, out, 0);
 }
 
-const Ty* GlobalScope::templateArgumentIn(Node* arg, Decl* param, Decl* context, const TemplateArgs& args)
+const Ty* GlobalScope::templateArgumentIn(Node* arg, Decl* param, Decl* context, const TemplateArgs& args, const TemplateArgs* earlier)
 {
-  return inTypeContextOf(arg, param, true, context, args);
+  return inTypeContextOf(arg, param, true, context, args, true, earlier);
 }
 
 std::optional<bool> GlobalScope::typeTraitValue(NameExpr* e, Decl* context, const TemplateArgs& args)

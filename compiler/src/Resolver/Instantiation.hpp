@@ -146,10 +146,12 @@
   // (a Value type of the parameter's declared type), or unknown.
   // A function named as a constant template argument, for a parameter `float (*func)(float,
   // float)`: the function value (TypeTable::functionValue) of the overload whose type the
-  // parameter points to; unknown when none fits or the parameter takes no function.
-  const Ty* functionArgument(const Lookup& l, Decl* param, int depth);
+  // parameter points to; unknown when none fits or the parameter takes no function. earlier: the arguments of the
+  // template's parameters before it, which the parameter's type may name (`u16 (*GetCallback)(const Tspec*)`); names:
+  // those parameters by name, when not earlier's own.
+  const Ty* functionArgument(const Lookup& l, Decl* param, int depth, const Subst* earlier = nullptr, const LocalStack* names = nullptr);
 
-  const Ty* templateArgument(Node* arg, Decl* param, const TypeContext& ctx, int depth);
+  const Ty* templateArgument(Node* arg, Decl* param, const TypeContext& ctx, int depth, const Subst* earlier = nullptr);
   // `ParamTypeHelper<T, PassByValue>` with PassByValue no constant the checker could evaluate: the template's primary with
   // the arguments written there, standing for whichever of its classes they pick, which is not known (in a dependent
   // member, for the code generator's error to name; never looked into). Null when the arguments decide the class.

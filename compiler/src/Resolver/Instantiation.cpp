@@ -653,12 +653,23 @@ auto GlobalScope::Impl::qualifierSubst(const QualifiedName& name, const TypeCont
   return memberSubst(qualifier, foundIn, depth);
 }
 
-auto GlobalScope::Impl::functionArgument(const Lookup& l, Decl* param, int depth) -> const Ty*
+auto GlobalScope::Impl::functionArgument(const Lookup& l, Decl* param, int depth, const Subst* earlier, const LocalStack* names) -> const Ty*
 {
   auto* p = param && param->kind == NodeKind::TemplateParamDecl ? static_cast<TemplateParamDecl*>(param) : nullptr;
   if (!p || p->isType || !p->valueType)
     return types.unknown();
-  const Ty* pt = types.unqualified(convertType(p->valueType, TypeContext{lexicalScopeOf(param), nullptr, nullptr}, depth + 1));
+  // The parameter's type under the earlier arguments, the instance's (`u16 (*GetCallback)(const Tspec*, Tobj*)` of
+  // `template<typename Tspec, typename Tobj, ...>`), where they are given, their parameters by name, as the type names
+  // them (normalizeValueArgs' context): until 2026-12-02 converted without them, so that the names were unknown, no
+  // function matched, and the argument was unknown (OpenTTD's AnimationBase: no class of it was instantiated).
+  LocalStack own;
+  if (earlier && !names)
+    for (const Subst::Pair& q : earlier->pairs)
+      if (q.param && q.param->kind == NodeKind::TemplateParamDecl)
+        own.push(static_cast<TemplateParamDecl*>(q.param)->name, q.param);
+  TypeContext pctx{lexicalScopeOf(param), names ? names : earlier ? &own : nullptr, earlier, param->file ? param->file->tokens : nullptr,
+                   param->file ? param->file->text : std::string_view()};
+  const Ty* pt = types.unqualified(convertType(p->valueType, pctx, depth + 1));
   const Ty* wanted = pt && (pt->kind == TyKind::Pointer || pt->kind == TyKind::MemberPointer) ? pt->inner : pt;
   // `template<auto F>` given one function: a pointer to it, noexcept as it is; given a member function that is not
   // static (`registerRead<&Train::weight>`), a pointer to that member, `R (C::*)(Args...)` const as the function is
@@ -745,10 +756,18 @@ auto GlobalScope::Impl::applyAliasTemplate(const Ty* bound, const std::vector<co
   return convertType(alias->type, actx, depth + 1);
 }
 
-auto GlobalScope::Impl::templateArgument(Node* arg, Decl* param, const TypeContext& ctx, int depth) -> const Ty*
+auto GlobalScope::Impl::templateArgument(Node* arg, Decl* param, const TypeContext& ctx, int depth, const Subst* earlier) -> const Ty*
 {
   if (!arg)
     return types.unknown();
+  // A parameter's default (`u16 (*F)(const Tspec*) = callback`) is converted where the parameter is declared, its
+  // context binding the parameters before it and naming them: what a constant parameter's type names (functionArgument).
+  const LocalStack* earlierNames = nullptr;
+  if (!earlier && param && param->kind == NodeKind::TemplateParamDecl && arg == static_cast<TemplateParamDecl*>(param)->defaultArg)
+  {
+    earlier = ctx.subst;
+    earlierNames = ctx.locals;
+  }
   if (arg->kind == NodeKind::FunctionType && static_cast<FunctionType*>(arg)->asCall && param && param->kind == NodeKind::TemplateParamDecl &&
       !static_cast<TemplateParamDecl*>(param)->isType)
     arg = static_cast<FunctionType*>(arg)->asCall; // `Frac<gcd(N, M)>`: a call, for a constant parameter
@@ -789,7 +808,7 @@ auto GlobalScope::Impl::templateArgument(Node* arg, Decl* param, const TypeConte
       if (Decl* r = static_cast<NamedType*>(arg)->resolved; r && r->kind == NodeKind::VariableDecl && r->parent && r->parent->kind == NodeKind::FunctionDecl)
         l.decl = r; // `Flag<sign>` with a local constant, where the context has no locals: what the walk found
     if (l.decl && l.decl->kind == NodeKind::FunctionDecl)
-      return functionArgument(l, param, depth); // `BinaryOperation<Add, Functions::add>`
+      return functionArgument(l, param, depth, earlier, earlierNames); // `BinaryOperation<Add, Functions::add>`
     bool constant = l.decl && ((l.decl->kind == NodeKind::VariableDecl && !(l.decl->flags & DF_Typedef)) || l.decl->kind == NodeKind::EnumeratorDecl ||
                                (l.decl->kind == NodeKind::TemplateParamDecl && !static_cast<TemplateParamDecl*>(l.decl)->isType));
     if (constant && l.decl->kind == NodeKind::TemplateParamDecl && ctx.subst)
@@ -895,7 +914,7 @@ auto GlobalScope::Impl::templateArgument(Node* arg, Decl* param, const TypeConte
         return types.unknown();
       }
     if (l.decl && l.decl->kind == NodeKind::FunctionDecl)
-      return functionArgument(l, param, depth);
+      return functionArgument(l, param, depth, earlier, earlierNames);
     // `readField<&Pos::x>` for `template<int Pos::*Field>`: a data member of a class, the pointer
     // to it a value of the member pointer type that holds the member's declaration, as a function's
     // value holds the function (D, 2026-11-06: no argument was made, and the instance could not be
@@ -1873,17 +1892,21 @@ auto GlobalScope::Impl::typeOfTypeDecl(Decl* d, const Lookup& l, const NamePart&
           }
         }
       }
+      EarlierArguments earlier; // (the enclosing instance's first)
+      for (size_t k = 0; k < enclosing; ++k)
+        earlier.add(params[k], args[k]);
       for (size_t i = 0; i < lastPart.templateArgs.size(); ++i)
       {
         Decl* param = enclosing + i < params.size() ? params[enclosing + i] : nullptr;
         if (!param && params.size() > enclosing && static_cast<TemplateParamDecl*>(params[params.size() - 1])->isPack)
           param = params[params.size() - 1]; // the pack takes the rest
-        const Ty* a = templateArgument(lastPart.templateArgs[i], param, ctx, depth);
+        const Ty* a = templateArgument(lastPart.templateArgs[i], param, ctx, depth, earlier.get());
         if (a && a->kind == TyKind::Pack)
           for (const Ty* e : a->args)
             args.push_back(e); // `FunctionImpl<R, Args...>` inside the template: the elements
         else
           args.push_back(a);
+        earlier.add(param, a);
       }
       if (args.size() > enclosing || (lastPart.hasTemplateArgs && params.size() > enclosing))
       {
