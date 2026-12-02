@@ -473,6 +473,16 @@
         }
       return false;
     }
+    // Whether `name` written at offset names a value, not a type: a local or parameter in scope there, or a name the
+    // program declares or uses as a value and never as a type (ProgramNames).
+    bool valueNamedAt(const std::string& name, uint32_t offset) const
+    {
+      if (auto l = localNames.find(name); l != localNames.end())
+        for (auto [declared, end] : l->second)
+          if (declared <= offset && offset < end)
+            return true;
+      return programNames && programNames->valueNames.count(name) && !programNames->typeNames.count(name);
+    }
     // Whether an unqualified `name` written at offset finds a declaration of the program before the
     // global (library) one: a namespace's or class's member, a member of a namespace a
     // using-directive names (as ambiguous: the library's needs `::` as well), or a local or

@@ -3329,12 +3329,15 @@
         if (t.is(P::LParen) && i + 4 < toks.size() && toks[i + 1].getKind() == TokenKind::Identifier && isAllCapsName(spelling(i + 1)) &&
             toks[i + 2].is(P::RParen) && (toks[i + 3].is(P::Amp) || toks[i + 3].is(P::Star)) && toks[i + 4].getKind() == TokenKind::Identifier &&
             !(i > 0 && (toks[i - 1].getKind() == TokenKind::Identifier || toks[i - 1].is(P::RParen) || toks[i - 1].is(P::RBracket) ||
-                        toks[i - 1].is(P::Greater) || callsWithParenthesis(i - 1))))
+                        toks[i - 1].is(P::Greater) || callsWithParenthesis(i - 1))) &&
+            !valueNamedAt(std::string(spelling(i + 1)), toks[i + 1].offset))
         {
           // `(LPWSTR)&msg`, a C type's cast of an address or a dereference: kpp reads `(NAME) & x`
           // without knowing that NAME is a type, as a binary `&`, so the operand is parenthesized,
           // `(LPWSTR)(&msg)`, which is a cast. A name in capitals is taken for a C type (the
-          // Windows typedefs), as C++ code does not write `(CONSTANT) & x`.
+          // Windows typedefs), as C++ code does not write `(CONSTANT) & x`; not a value's that C++
+          // finds there, a local's or a constant's (`(D0) * N[D[1][Dim]]`, a product in Unreal's
+          // GridBoxMeshGenerator.h, became the call `(D0)(* N[...])`).
           uint32_t end = i + 4;
           for (;;)
           {
@@ -3366,10 +3369,12 @@
         if (t.is(P::LParen) && i + 4 < toks.size() && toks[i + 1].getKind() == TokenKind::Identifier && isAllCapsName(spelling(i + 1)) &&
             toks[i + 2].is(P::RParen) && toks[i + 3].is(P::Minus) && toks[i + 4].getKind() == TokenKind::Number &&
             !(i > 0 && (toks[i - 1].getKind() == TokenKind::Identifier || toks[i - 1].is(P::RParen) || toks[i - 1].is(P::RBracket) ||
-                        toks[i - 1].is(P::Greater) || callsWithParenthesis(i - 1))))
+                        toks[i - 1].is(P::Greater) || callsWithParenthesis(i - 1))) &&
+            !valueNamedAt(std::string(spelling(i + 1)), toks[i + 1].offset))
         {
           // `(HANDLE) -1`, a C type's cast of a negative number (StackWalker's invalid snapshot
-          // handle), which kpp reads as a subtraction from NAME, as above: `(HANDLE)(-1)`.
+          // handle), which kpp reads as a subtraction from NAME, as above: `(HANDLE)(-1)`; not a
+          // value's subtraction (`(N) - 1` of a local N).
           insert(toks[i + 3].offset, "(");
           insert(endOffset(i + 4), ")");
           counts.add("casts of a negative number parenthesized");
