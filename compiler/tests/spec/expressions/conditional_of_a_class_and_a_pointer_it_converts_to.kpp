@@ -1,0 +1,89 @@
+// spec: a conditional of an object whose class converts to a pointer and a pointer that converts to no object of the class has the pointer's type, the object converted by its conversion function ([expr.cond] 4.3.3: C++ tries each way and takes the one that works): `nested ? scope : outer` of a Ref<ControlScope> with `implicit operator T*()` beside a Scope* is a Scope*, either way round; beside an array or a function, the pointer it decays to (`known ? name : "none"`, `doubled ? doubler : square`), and a lambda's closure beside a function's address is that pointer too, beside a class that class (`given ? [inner](i32 v) { ... } : std::Function<i32(i32)>()`) (`2 1`, `1 2`, `scope none`, `6 9 4 9`, `10 -1`, as clang and g++ print)
+// unreal: VerseCompiler's AnalyzeConcurrentBlock, `TGuardValue<CScope*> CurrentScopeGuard(_Context._Scope, ... ? Scope : _Context._Scope)` of a TSRef<CControlScope> Scope (SemanticAnalyzer.cpp): until 2026-12-02 the conditional had the class's type, "no constructor of uLang::TSPtrG takes (CScope*)", and beside square an empty Doubler was built from the function's name, silently: `apply(false, 3)` was twice's 6 where C++ gives square's 9
+class Scope
+{
+public:
+  virtual i32 id() const { return 1; }
+};
+
+class ControlScope : public Scope
+{
+public:
+  virtual i32 id() const override { return 2; }
+};
+
+template<typename T>
+class Ref
+{
+public:
+  Ref(T* p) : p(p) {}
+
+  implicit operator T*() const { return this.p; }
+  T* operator->() const { return this.p; }
+
+  T* p = nullptr;
+};
+
+struct Name
+{
+  implicit operator const char*() const { return this.text; }
+
+  const char* text = "scope";
+};
+
+i32 twice(i32 x) { return x * 2; }
+i32 square(i32 x) { return x * x; }
+
+struct Doubler
+{
+  using Function = i32 (*)(i32);
+
+  implicit operator Function() const { return &twice; }
+};
+
+i32 pick(bool nested, Scope* outer)
+{
+  ControlScope control;
+  Ref<ControlScope> scope(&control);
+  Scope* chosen = nested ? scope : outer;
+  return chosen->id();
+}
+
+i32 pickOuterFirst(bool outerFirst, Scope* outer)
+{
+  ControlScope control;
+  Ref<ControlScope> scope(&control);
+  return (outerFirst ? outer : scope)->id();
+}
+
+const char* label(bool known)
+{
+  Name name;
+  return known ? name : "none";
+}
+
+i32 apply(bool doubled, i32 x)
+{
+  Doubler doubler;
+  return (doubled ? doubler : square)(x);
+}
+
+i32 applyLambda(bool added, i32 x) { return (added ? [](i32 v) { return v + 1; } : &square)(x); }
+
+i32 callOr(bool given, i32 x)
+{
+  std::Function<i32(i32)> inner = [](i32 v) { return v * 3; };
+  std::Function<i32(i32)> f = given ? [inner](i32 v) { return inner(v) + 1; } : std::Function<i32(i32)>();
+  return f ? f(x) : -1;
+}
+
+i32 main()
+{
+  Scope outer;
+  std::println(pick(true, &outer), " ", pick(false, &outer));
+  std::println(pickOuterFirst(true, &outer), " ", pickOuterFirst(false, &outer));
+  std::println(label(true), " ", label(false));
+  std::println(apply(true, 3), " ", apply(false, 3), " ", applyLambda(true, 3), " ", applyLambda(false, 3));
+  std::println(callOr(true, 3), " ", callOr(false, 3));
+  return 0;
+}

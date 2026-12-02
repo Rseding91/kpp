@@ -16384,21 +16384,28 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
       if (a != b && a->kind == TyKind::Function && (impl.losesNoexcept(a, b) || impl.losesNoexcept(b, a)))
         return record(e, types.lref(types.withNoexcept(a, false)));
       // `cond ? "_" : someString`: the class branch's type; the other converts to it. Unless only
-      // the class converts to the other (`c ? modifier : 0.0` with `operator double()`): then the
-      // other's type, as C++ tries each way.
-      if ((a->kind == TyKind::Class) != (b->kind == TyKind::Class))
+      // the class converts to the other (`c ? modifier : 0.0` with `operator double()`, `nested ? scope : outer` with
+      // `operator T*()` beside a Scope*, a lambda's closure beside a function's address): then the other's type, an array's
+      // or function's the pointer it decays to, as C++ tries each way ([expr.cond] 4.3.3). A pointer was left out until
+      // 2026-12-02, and the conditional had the class's type: VerseCompiler's `... ? Scope : _Context._Scope` was "no
+      // constructor of uLang::TSPtrG takes (CScope*)". A closure is the object beside no class; beside one, the class is
+      // (`callback ? [callback](i32 id) { ... } : std::Function<void(i32)>()`, the closure converting to it).
+      auto object = [](const Ty* t, const Ty* beside) { return t->kind == TyKind::Class || (t->kind == TyKind::Lambda && beside->kind != TyKind::Class); };
+      if (object(a, b) != object(b, a))
       {
-        const Ty* object = a->kind == TyKind::Class ? then : other;
-        const Ty* value = a->kind == TyKind::Class ? other : then;
-        const Ty* cls = types.unqualified(types.stripRef(object));
-        const Ty* plain = types.unqualified(types.stripRef(value));
-        if (plain->kind != TyKind::Pointer && plain->kind != TyKind::Array &&
-            impl.conversionRank(object, plain) < Impl::NotViable && !(impl.conversionRank(value, cls) < Impl::NotViable))
+        const Ty* objectType = object(a, b) ? then : other;
+        const Ty* value = object(a, b) ? other : then;
+        const Ty* cls = types.unqualified(types.stripRef(objectType));
+        const Ty* plain = types.decay(value);
+        if (impl.conversionRank(objectType, plain) < Impl::NotViable && !(impl.conversionRank(value, cls) < Impl::NotViable))
           return record(e, plain);
         // (the value converts to the class: by one constructor, [expr.cond] 4, `flag ? number : 5`)
-        Expr* converted = a->kind == TyKind::Class ? c->else_ : c->then;
-        checkCopyAmbiguity(argumentType(converted, value, types), cls, converted->token, converted);
-        return record(e, cls);
+        if (cls->kind == TyKind::Class)
+        {
+          Expr* converted = object(a, b) ? c->else_ : c->then;
+          checkCopyAmbiguity(argumentType(converted, value, types), cls, converted->token, converted);
+          return record(e, cls);
+        }
       }
       // Two classes: the one the other converts to, as C++ tries each way (`first && second ?
       // Undo(first->start, second->end) : first` with first an Optional<Undo> is an Optional<Undo>).
