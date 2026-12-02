@@ -3915,14 +3915,25 @@ auto GlobalScope::Impl::Walker::bareMemberQualifier(const Decl* d, const Lookup&
     if (s->kind == ScopeKind::Class)
       inner = s;
   bool ownClass = inner && reachThroughBases(inner, l.foundIn, 0);
+  // A member of a class around the innermost one (a nested or a local class's code naming its outer class's member):
+  // `this` is the innermost class's object, which has none of it, so the fix is the outer class's, its static function's
+  // as C++ calls it there (VerseCompiler's `Snip(Start, Stop)` in CParser's nested SInvoke, a static CParserBase::Snip
+  // among non-static overloads, which the --this-warnings pass wrote `this.Snip`: "an assignment whose right operand has no
+  // known type"). Not a member the innermost class reaches through no written base (a base instance's, through a
+  // template parameter: memberThroughBaseInstances), which no class around reaches either.
+  bool outerMember = false;
+  if (inner && !ownClass)
+    for (Scope* s = inner->parent; s && !outerMember; s = s->parent)
+      outerMember = s->kind == ScopeKind::Class && reachThroughBases(s, l.foundIn, 0);
   bool staticBody = bodyOf && (bodyOf->flags & DF_Static); // (a static function's body has no object: its static overload)
   isStatic = valueOfStatic || ((d->flags & DF_Static) != 0 && !anyNonStatic) ||
-             (d->kind == NodeKind::FunctionDecl && !thisType && !(anyNonStatic && ownClass && !staticBody));
+             (d->kind == NodeKind::FunctionDecl && (outerMember || (!thisType && !(anyNonStatic && ownClass && !staticBody))));
   // A data member named in a static or a friend function's body, which has no object: C++ names one there in an
   // unevaluated operand alone (`sizeof Id`, Unreal's FIoChunkId's friend GetTypeHash), and its fix is its class's, as a
-  // static's is, never `this.`, which such a function has none of (the --this-warnings pass wrote `sizeof this.Id`).
-  bool noObject = !isStatic && d->kind == NodeKind::VariableDecl && !thisType && bodyOf &&
-                  (bodyOf->flags & (DF_Static | DF_Friend));
+  // static's is, never `this.`, which such a function has none of (the --this-warnings pass wrote `sizeof this.Id`); an
+  // outer class's likewise.
+  bool noObject = !isStatic && d->kind == NodeKind::VariableDecl &&
+                  (outerMember || (!thisType && bodyOf && (bodyOf->flags & (DF_Static | DF_Friend))));
   if (!isStatic && !noObject)
     return "this.";
   Scope* innermost = nullptr;

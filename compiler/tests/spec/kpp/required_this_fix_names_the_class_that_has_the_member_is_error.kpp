@@ -1,8 +1,10 @@
-// spec: required `this.`'s fix (design.md 23c): a static of the class around a nested class is named by that class, as a nested class's `This` is the nested class itself; a function named in a static function is the static one, whichever overload the name found first; the union enum's tag the parser reads is no bare name of the program's.
+// spec: required `this.`'s fix (design.md 23c): a static of the class around a nested class is named by that class, as a nested class's `This` is the nested class itself, and so is a function of that class among non-static overloads, the static one C++ calls there (`this` is the nested class's object, which has none of them); a function named in a static function is the static one, whichever overload the name found first; the union enum's tag the parser reads is no bare name of the program's.
+// found converting Unreal's VerseCompiler (2026-12-02): `Snip(Start, Stop)` in SInvoke, a class in CParser, of CParserBase's static Snip among two non-static overloads, was given the fix `this.Snip`, and the --this-warnings pass wrote it, which code generation then had no type for
 // kpp: --this-reference
-// error: required_this_fix_names_the_class_that_has_the_member_is_error.kpp:16: error: shared is a static member: write `Outer::shared`, not `shared` (design.md 23c)
-// error: required_this_fix_names_the_class_that_has_the_member_is_error.kpp:18: error: own is a static member: write `This::own`, not `own` (design.md 23c)
-// error: required_this_fix_names_the_class_that_has_the_member_is_error.kpp:23: error: helper is a static member: write `This::helper`, not `helper` (design.md 23c)
+// error: required_this_fix_names_the_class_that_has_the_member_is_error.kpp:18: error: shared is a static member: write `Outer::shared`, not `shared` (design.md 23c)
+// error: required_this_fix_names_the_class_that_has_the_member_is_error.kpp:20: error: own is a static member: write `This::own`, not `own` (design.md 23c)
+// error: required_this_fix_names_the_class_that_has_the_member_is_error.kpp:22: error: helper is a static member: write `Outer::helper`, not `helper` (design.md 23c)
+// error: required_this_fix_names_the_class_that_has_the_member_is_error.kpp:27: error: helper is a static member: write `This::helper`, not `helper` (design.md 23c)
 class Outer
 {
 public:
@@ -15,7 +17,9 @@ public:
     {
       return shared
              +
-             own;
+             own
+             +
+             helper(2);
     }
   };
   int helper(int value, int more) const { return value + more; }
