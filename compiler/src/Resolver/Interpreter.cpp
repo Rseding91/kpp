@@ -9231,6 +9231,41 @@ auto GlobalScope::Impl::constOwnLocal(Expr* e, const TypeContext& ctx) -> bool
   return false;
 }
 
+auto GlobalScope::Impl::constReturnOtherLocal(Expr* e, const Ty* t, const TypeContext& ctx, int depth) -> std::optional<std::optional<ConstValue>>
+{
+  const Ty* u = t ? types.unqualified(types.stripRef(t)) : nullptr;
+  Expr* bare = e;
+  while (bare && bare->kind == NodeKind::ParenExpr)
+    bare = static_cast<ParenExpr*>(bare)->inner;
+  if (!u || u->kind != TyKind::Class || !bare || bare->kind != NodeKind::NameExpr || !constOwnLocal(bare, ctx))
+    return std::nullopt;
+  Decl* d = static_cast<NameExpr*>(bare)->resolved;
+  const Ty* declared = d && (d->kind == NodeKind::ParamDecl || d->kind == NodeKind::VariableDecl) ? declaredTypeOf(d, ctx.subst, 0) : nullptr;
+  if (!declared || !declared->isKnown() || types.isDependent(declared) || declared->isConst || mentionsUnknown(declared))
+    return std::nullopt; // (a const one is copied, as codegen's implicitlyMovableLocal has it)
+  const Ty* local = types.unqualified(declared);
+  if (local->kind != TyKind::Class || local == u)
+    return std::nullopt;
+  bool ambiguous = false;
+  bool taken = chooseConstructor(u, {types.rref(local)}, nullptr, nullptr, true, &ambiguous) || ambiguous;
+  if (!taken && derivesFrom(local, u))
+    if (ClassDecl* def = classDefinition(u); def && !def->isTypedUnion)
+    {
+      SpecialMembers special = specialMembersOf(def, u);
+      taken = !special.copyCtor && !special.copyCtorNonConst && !special.moveCtor;
+    }
+  if (!taken)
+    return std::nullopt;
+  std::optional<ConstValue> v = constValue(bare, ctx, depth + 1);
+  std::optional<ConstPlace> at = constPlaceOf(bare, ctx, depth + 1);
+  if (!v || !at)
+    return std::optional<std::optional<ConstValue>>(std::optional<ConstValue>());
+  std::vector<ConstValue> args{*v};
+  std::vector<std::optional<ConstPlace>> places{at};
+  std::vector<uint8_t> categories{2};
+  return std::optional<std::optional<ConstValue>>(constConstruct(u, args, true, depth + 1, nullptr, nullptr, &places, &categories));
+}
+
 auto GlobalScope::Impl::constRvalueReferenceLocal(Expr* e, const TypeContext& ctx) -> const Ty*
 {
   while (e && e->kind == NodeKind::ParenExpr)
@@ -11792,6 +11827,15 @@ auto GlobalScope::Impl::constStatementIn(Stmt* s, const TypeContext& ctx, std::v
           // `return c;` of a by-value parameter, or of a local that is no named return variable,
           // moves it ([class.copy.elision]/3).
           result = *moved;
+          return result ? ConstFlow::Returned : ConstFlow::Failed;
+        }
+      // `return d;` of such an object of another class: an rvalue first, as for the result's class. Until 2026-12-02 an
+      // lvalue, so `M(const Source&)` ran where the program runs `M(Source&&)`, and a constructor template binding a non-const
+      // lvalue (`template<class K, i32 N> F(F<K, N>& other)`) where the program slices a derived object, silently.
+      if (ctx.returnType && !ctx.returnType->isReference())
+        if (std::optional<std::optional<ConstValue>> made = constReturnOtherLocal(static_cast<ReturnStmt*>(s)->value, ctx.returnType, ctx, depth + 1))
+        {
+          result = *made;
           return result ? ConstFlow::Returned : ConstFlow::Failed;
         }
       // `return r;` of `C&& r` moves from what r refers to, as the program does; of `const C&& r` it

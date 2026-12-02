@@ -414,6 +414,11 @@
     // The class of that local when it is not the function's result class (whose own `return obj;`
     // is a move: returnedLocalObject); null otherwise.
     const Ty* localObjectOfOtherClass(Expr* e);
+    // Whether `return obj;` with obj such a local, of class local, makes the result from it as an
+    // rvalue: the first overload resolution, the rvalue's ([class.copy.elision] 3), finds a
+    // constructor of the result's class, or the implicit copy or move constructor of a result class
+    // that local derives from and that declares no copy or move constructor (a slice).
+    bool returnTakesRvalue(const Ty* local, Node* at);
 
     Decl* returnedLocalObject(Expr* e);
 

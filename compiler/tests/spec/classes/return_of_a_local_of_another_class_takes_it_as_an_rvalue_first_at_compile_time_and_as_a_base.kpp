@@ -1,0 +1,115 @@
+// spec: `return obj;` of a local or by-value parameter (not const) of another class than the function's result takes it as an rvalue first ([class.copy.elision] 3), at compile time as at run time: a converting constructor taking an rvalue reference (Made(Source&&) over Made(const Source&)), a forwarding constructor template (its T deduced as the local's class, no reference) and, for a local of a class derived from the result's that no declared constructor takes as an rvalue, the implicit move constructor (a slice, where `template<typename K, i32 OtherBits> Mutable(Mutable<K, OtherBits>&)` binds no rvalue); a const local, a reference parameter and a local no constructor takes as an rvalue (`NonConstCopy(NonConstCopy&)` alone) are lvalues; clang and g++ print the same
+// found by the OpenTTD thread (2026-12-02) beside classes/constructor_template_taking_a_reference_to_its_class_ties_with_the_implicit_copy_for_a_derived_object: the interpreter took every such local as an lvalue (Made(const Source&) ran, and the template forwarded an lvalue), and code generation one of a derived class that no declared constructor takes as an rvalue
+struct Source
+{
+  i32 value = 1;
+};
+
+struct Made
+{
+  implicit Made(const Source&) : marker(1) {}
+  implicit Made(Source&&) : marker(2) {}
+
+  i32 marker = 0;
+};
+
+template<typename T, i32 Bits>
+struct Mutable
+{
+  Mutable() {}
+  template<typename K, i32 OtherBits>
+  implicit Mutable(Mutable<K, OtherBits>&) : marker(2) {}
+
+  i32 marker = 1;
+};
+
+struct DerivedMutable : Mutable<i32, 8>
+{
+};
+
+struct Forwarding
+{
+  Forwarding() {}
+  template<typename T>
+  implicit Forwarding(T&&) : marker(std::isLvalueReference<T> ? 3 : 2) {}
+
+  i32 marker = 1;
+};
+
+struct DerivedForwarding : Forwarding
+{
+};
+
+struct NonConstCopy
+{
+  NonConstCopy() {}
+  NonConstCopy(NonConstCopy&) : marker(2) {}
+
+  i32 marker = 1;
+};
+
+struct DerivedNonConstCopy : NonConstCopy
+{
+};
+
+struct Digits
+{
+  Digits& operator<<(i32 digit)
+  {
+    this.value = this.value * 10 + digit;
+    return this;
+  }
+
+  i64 value = 0;
+};
+
+Made returnOther()
+{
+  Source s;
+  return s;
+}
+
+Made returnParameter(Source s) { return s; }
+
+Made returnConst()
+{
+  const Source s;
+  return s;
+}
+
+Mutable<i32, 8> returnDerivedMutable()
+{
+  DerivedMutable d;
+  return d;
+}
+
+Forwarding returnDerivedForwarding()
+{
+  DerivedForwarding d;
+  return d;
+}
+
+Forwarding returnDerivedReference(DerivedForwarding& d) { return d; }
+
+NonConstCopy returnDerivedNonConstCopy()
+{
+  DerivedNonConstCopy d;
+  return d;
+}
+
+i64 returns()
+{
+  DerivedForwarding d;
+  Digits out;
+  out << returnOther().marker << returnParameter(Source()).marker << returnConst().marker << returnDerivedMutable().marker;
+  out << returnDerivedForwarding().marker << returnDerivedReference(d).marker << returnDerivedNonConstCopy().marker;
+  return out.value;
+}
+
+constexpr i64 RETURNS = returns();
+
+i32 main()
+{
+  std::println(returns(), " ", RETURNS);
+  return 0;
+}

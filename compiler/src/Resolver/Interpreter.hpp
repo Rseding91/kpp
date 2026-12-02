@@ -1186,6 +1186,11 @@
   // Whether e names, alone, an object of the running function itself: a local or a by-value
   // parameter, not a reference (what `return e;` moves).
   bool constOwnLocal(Expr* e, const TypeContext& ctx);
+  // `return e;` of such an object (not const) of another class than t, the result's: made from it as an rvalue, first
+  // ([class.copy.elision] 3), as codegen makes it, by the constructor of t that takes the rvalue, or by t's implicit copy or
+  // move constructor where its class derives from t (a slice); nullopt where neither takes it (the return takes it as an
+  // lvalue then) or it is no such object.
+  std::optional<std::optional<ConstValue>> constReturnOtherLocal(Expr* e, const Ty* t, const TypeContext& ctx, int depth);
   // The type of the rvalue reference local or parameter e names (`C&& r`, possibly parenthesized),
   // null for anything else: `return r;` moves from it unless it refers to a const object.
   const Ty* constRvalueReferenceLocal(Expr* e, const TypeContext& ctx);

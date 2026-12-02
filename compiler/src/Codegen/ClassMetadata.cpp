@@ -2820,6 +2820,20 @@ auto codegen::Emitter::localObjectOfOtherClass(Expr* e) -> const Ty*
   return cls;
 }
 
+auto codegen::Emitter::returnTakesRvalue(const Ty* local, Node* at) -> bool
+{
+  if (findConstructor(currentReturn, {types.rref(local)}, at))
+    return true;
+  // (Until 2026-12-02 a derived local that no declared constructor takes as an rvalue was taken as an lvalue: a constructor
+  // template binding a non-const lvalue, `template<class K, i32 N> F(F<K, N>& other)`, ran where C++ slices, silently.)
+  const Ty* t = types.unqualified(types.stripRef(currentReturn));
+  ClassDecl* c = isClass(t) ? classDef(t->decl, at) : nullptr;
+  if (!c || c->isTypedUnion || !isOrDerivesFrom(local, t, at))
+    return false;
+  const Ty* moved = types.rref(local);
+  return implicitCopyOrMoveTakes(c, t, types.lref(types.qualified(t, true, false)), moved, at) || implicitCopyOrMoveTakes(c, t, types.rref(t), moved, at);
+}
+
 auto codegen::Emitter::returnedLocalObject(Expr* e) -> Decl*
 {
   const Ty* cls = nullptr;

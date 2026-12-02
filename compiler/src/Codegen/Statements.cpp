@@ -1217,11 +1217,11 @@ auto codegen::Emitter::statement(Stmt* s) -> void
         }
         else if (returnedLocalObject(r->value))
           moveConstruct(sretAddr, lvalue(r->value), currentReturn, s); // `return result;`: the local is moved, as in C++
-        else if (const Ty* local = localObjectOfOtherClass(r->value); local && findConstructor(currentReturn, {types.rref(local)}, s))
+        else if (const Ty* local = localObjectOfOtherClass(r->value); local && returnTakesRvalue(local, s))
         {
           // `return obj;` with obj a local of another class (UniquePtr<Derived> returned as
           // UniquePtr<Base>): C++ takes the local as an rvalue first, for the converting
-          // constructor that takes one.
+          // constructor that takes one, or the implicit move or copy constructor (of a base).
           NamedCastExpr moved{};
           moved.kind = NodeKind::NamedCastExpr;
           moved.token = r->value->token;
