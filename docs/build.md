@@ -1581,6 +1581,21 @@ design.md 18 (decided 2026-11-02): MAJOR.MINOR.PATCH.
   `git rev-list --count --first-parent <base>..HEAD`, where the base is
   `git log -1 --first-parent --format=%H -- VERSION`. The commit that changes VERSION is X.Y.0, and
   every later commit adds 1 with nothing edited.
+- **Master is a straight line of commits** (kovarex, 2026-12-02: "the main master branch should be
+  always a straight line of commits, as if PRs didn't exist, so either we squash or rebase, but not
+  just merge"). A pull request lands as its commits rebased onto master, or squashed into one, and
+  master is fast-forwarded to them: never as a merge commit, and never as a merge of master into the
+  branch that master then moves to. So every commit on master adds 1 to the number. GitHub holds
+  master to it: the repository's ruleset "linear master" (kovarex, 2026-12-02) refuses a push to
+  master that holds a merge commit, a force-push and master's deletion, and no one may bypass it.
+  - Until then the cloud threads landed a branch that master had moved past by merging master into
+    it and moving master to that merge, whose first parent is the branch's last commit: master's
+    first-parent history became the branch's, which held fewer commits, and the number went back.
+    37 merge commits came to master from 2026-11-27 to 12-02, and 11 of its 98 pushes came out at
+    or below an earlier number: dc7a7e44 was 0.2.2064 after c39666a4's 0.2.2079. That number was
+    01d1f25c's release already, and dc7a7e44's run moved the tag v0.2.2064 and replaced that
+    release's files (CI now refuses that, "Publishing" below). Latest, the highest number, stayed
+    on older code until master's number passed 2079 again.
 - **The build:** `compiler/version.cmake` runs at every build of kpp (CMake's target
   `kpp_version`). It rewrites `compiler\build\generated\version.hpp` only when something changed,
   so only version.cpp is compiled again.
@@ -1751,6 +1766,11 @@ Triggers (kovarex, 2026-10-31, chosen from the costs below):
     the lost answer may have made (2026-11-05: two runs in a row lost their release to one 500 and
     one failed upload). run_tests' publish check runs it against a fake GitHub that fails a call
     of each kind once (`tools/release/publish-test.ps1`).
+  - A version names one commit: before anything is published, a push or hand-started run whose tag
+    `v<version>` names another commit already fails (the step "The version is this commit's
+    alone"), and nothing is moved or replaced. The same commit's release is updated in place (a run
+    started again), and the nightly tag, the day's release, is replaced by design. Until
+    2026-12-02 the tag was moved ("Versions" above: v0.2.2064, 01d1f25c's, became dc7a7e44's).
 
   `tools/release/settle.ps1` then makes the release of the highest version GitHub's "Latest",
   which https://github.com/kovarex/kpp/releases/latest and the repository's sidebar show, and
