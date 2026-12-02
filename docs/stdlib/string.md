@@ -118,6 +118,13 @@ after the digits and ec `Errc()`, and value the number; with no digit ptr is fir
 with a number the type cannot hold ptr is after the digits and ec `Errc::result_out_of_range`. value changes only
 with `Errc()`. A base outside 2 to 36 asserts.
 
+`toChars(first, last, value, base = 10)` (std::to_chars of an integer, core/StringConvert.kpp) writes an integer of
+any integer type but bool into the characters `[first, last)`: a `-` when it is negative, then its digits in the base
+(2 to 36; after 9 the lower-case letters), without leading zeros (zero is `0`) and without a terminating zero. It
+returns a `ToCharsResult` (std::to_chars_result: `ptr`, `ec`, and `==`): ptr is one past the last character written
+and ec `Errc()`; when the characters do not fit, ptr is last, ec `Errc::value_too_large`, and nothing is written (C++
+leaves what is written then unspecified). A base outside 2 to 36 asserts.
+
 # WString
 
 A sequence of `wchar_t` (UTF-16 code units on Windows, not checked), what `std::wstring` converts

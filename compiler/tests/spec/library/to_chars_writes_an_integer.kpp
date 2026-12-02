@@ -1,0 +1,43 @@
+// spec: std::toChars(first, last, value[, base]) (std::to_chars of an integer) writes a '-' when the value is negative, then its digits in the base (2 to 36, after 9 the lower-case letters), without leading zeros and without a terminating zero; its ToCharsResult's ptr is one past the last character written and ec Errc(); when the characters do not fit, ptr is last and ec Errc::value_too_large, and nothing is written (C++ leaves what it writes then unspecified); the result binds as `auto [ptr, ec]` and compares with ==; clang and g++ print the same
+// openttd: string_builder.hpp's PutIntegerBase, `auto result = std::to_chars(buf.data(), buf.data() + buf.size(), value, base); if (result.ec != std::errc{}) return;` of int32_t, uint32_t, int64_t and uint64_t; until 2026-12-02 'to_chars' was not declared
+// The text written and its length, or that it does not fit and where ptr is then (what is before it, C++ leaves unspecified).
+template<typename T>
+void show(T value, i32 base = 10, i32 room = 72)
+{
+  char buffer[72];
+  auto [ptr, ec] = std::toChars(buffer, buffer + room, value, base);
+  if (ec == std::Errc())
+    std::print(std::StringView(buffer, usize(ptr - buffer)), "/", ptr - buffer, " ");
+  else
+    std::print("too large/", ptr - buffer, " ");
+}
+
+i32 main()
+{
+  show<i32>(0);
+  show<i32>(-0);
+  show<i32>(42);
+  show<i32>(-42);
+  show<u8>(255);
+  show<i8>(-128);
+  show<i64>(-9223372036854775807 - 1);
+  show<u64>(18446744073709551615u);
+  std::println();
+  show<i32>(255, 16);
+  show<i32>(-255, 16);
+  show<u32>(4294967295u, 2);
+  show<i32>(35, 36);
+  show<i32>(1295, 36);
+  show<u16>(8, 8);
+  std::println();
+  char exact[3];
+  std::ToCharsResult fits = std::toChars(exact, exact + 3, -12);
+  std::ToCharsResult over = std::toChars(exact, exact + 2, 123);
+  std::println(std::StringView(exact, 3), " ", fits.ptr == exact + 3, " ", fits.ec == std::Errc(), " ",
+               over == std::ToCharsResult{exact + 2, std::Errc::value_too_large}, " ", over.ec == std::Errc::value_too_large);
+  show<i32>(1000, 10, 3);
+  show<i32>(-5, 10, 1);
+  show<i32>(0, 10, 0);
+  std::println();
+  return 0;
+}

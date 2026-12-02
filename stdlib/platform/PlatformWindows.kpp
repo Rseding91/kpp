@@ -68,6 +68,7 @@ namespace platform
   const i32 errnoNotSupported = 129;
   const i32 errnoOpNotSupported = 130;
   const i32 errnoTimedOut = 138;
+  const i32 errnoOverflow = 132;
 
   // The text Windows has for a system error (what GetLastError returns): FormatMessage's, in UTF-8,
   // without its line end.

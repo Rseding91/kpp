@@ -70,4 +70,5 @@ namespace platform
   const i32 errnoNotSupported = 95;
   const i32 errnoOpNotSupported = 95;
   const i32 errnoTimedOut = 110;
+  const i32 errnoOverflow = 75;
 }
