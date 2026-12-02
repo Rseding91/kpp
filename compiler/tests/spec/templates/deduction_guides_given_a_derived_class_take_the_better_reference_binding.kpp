@@ -1,0 +1,50 @@
+// spec: deduction guides are chosen as overload resolution chooses functions ([over.match.class.deduct]), with the tie-breakers of two conversions of one rank: given an object of a derived class, a guide whose reference adds no const beats one whose reference does ([over.ics.rank] 3.2.6), and one taking a nearer base beats one taking a farther base (4.4.4): `std::Span span{values}` of a non-const object of a class derived from Array is a Span of mutable elements, as std::span's is
+// found by the OpenTTD thread (2026-12-02): saveload.cpp's `std::span span{collection}` of a TypedIndexContainer<std::array<StringID, 256>, EngineID>, a class derived from std::array, was a Span<const StringID, 256> ("no SlCopy takes (const StringID*, uint64, VarType)"), and where an overload takes a const pointer that one was called, silently; of guides taking Base&, Derived& and const Base&, a MoreDerived took the const Base& one, a Tagged<i8> where clang has Tagged<i64>
+template <typename Container, typename Index>
+class Typed : public Container
+{
+};
+void pointer(i32*) { std::println("mutable"); }
+void pointer(const i32*) { std::println("const"); }
+struct Base
+{
+  i32 id = 1;
+};
+struct Derived : Base
+{
+};
+struct MoreDerived : Derived
+{
+};
+template <typename T>
+struct Tagged
+{
+  Tagged(const Base&) {}
+
+  static constexpr i32 size = i32(sizeof(T));
+};
+Tagged(Base&) -> Tagged<i16>;
+Tagged(Derived&) -> Tagged<i64>;
+Tagged(const Base&) -> Tagged<i8>;
+i32 main()
+{
+  Typed<std::Array<i32, 4>, u8> values;
+  std::Span span{values};
+  pointer(span.data());
+  const Typed<std::Array<i32, 4>, u8> fixed;
+  std::Span view{fixed};
+  pointer(view.data());
+  std::Array<i32, 3> plain;
+  std::Span whole{plain};
+  pointer(whole.data());
+  MoreDerived m;
+  Tagged nearer{m};
+  std::println(decltype(nearer)::size);
+  const MoreDerived c;
+  Tagged constant{c};
+  std::println(decltype(constant)::size);
+  Base b;
+  Tagged exact{b};
+  std::println(decltype(exact)::size);
+  return 0;
+}

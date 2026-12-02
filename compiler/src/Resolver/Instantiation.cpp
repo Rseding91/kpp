@@ -1505,6 +1505,7 @@ auto GlobalScope::Impl::deduceFromGuides(ClassDecl* cls, const std::vector<const
     return nullptr;
   const Ty* best = nullptr;
   FunctionDecl* bestGuide = nullptr;
+  const Ty* bestParams = nullptr; // (bestGuide's type under its deduced arguments)
   for (FunctionDecl* g : it->second)
   {
     if ((copyInit && (g->flags & DF_Explicit)) || !takesArgumentCount(g, argTypes.size()))
@@ -1556,10 +1557,32 @@ auto GlobalScope::Impl::deduceFromGuides(ClassDecl* cls, const std::vector<const
         return true;
       return !moreSpecialized(b, a, argTypes.size(), nullptr) && constraintsSubsume(a, b) && !constraintsSubsume(b, a);
     };
-    if (best && !strictlyBetter(r, ranks) && (strictlyBetter(ranks, r) || !beats(g, bestGuide)))
+    // Their conversions of the arguments first ([over.match.best] 2.1), as a call's candidates' (chooseAmong): the ranks,
+    // and of two of one rank to related types C++'s tie-breakers (relatedTargetsOrder). An object of a class derived from
+    // Array binds `Span(Array<T, N>&)` and `Span(const Array<T, N>&)` alike as a conversion to its base, and the first
+    // takes it, adding no const ([over.ics.rank] 3.2.6), where until 2026-12-02 the second, the more specialized, did:
+    // OpenTTD's `std::span span{collection}` of a TypedIndexContainer was a span of const elements, silently. -1: g's
+    // the better, 1: best's.
+    auto conversions = [&]() -> int
+    {
+      bool gBetter = false, bestBetter = false;
+      for (size_t i = 0; i < r.size() && i < ranks.size(); ++i)
+      {
+        int order = r[i] < ranks[i] ? -1 : r[i] > ranks[i] ? 1 : 0;
+        const Ty* argument = argTypes[i] ? types.unqualified(types.stripRef(argTypes[i])) : nullptr;
+        if (order == 0 && r[i] >= 1 && r[i] <= 3 && argument && argument->kind != TyKind::Nullptr && i < inst->args.size() &&
+            i < bestParams->args.size())
+          order = relatedTargetsOrder(argument, inst->args[i], bestParams->args[i]);
+        gBetter = gBetter || order < 0;
+        bestBetter = bestBetter || order > 0;
+      }
+      return gBetter && !bestBetter ? -1 : bestBetter && !gBetter ? 1 : 0;
+    };
+    if (int order = best ? conversions() : -1; order > 0 || (order == 0 && !beats(g, bestGuide)))
       continue;
     best = result;
     bestGuide = g;
+    bestParams = inst;
     ranks = std::move(r);
   }
   return best;
