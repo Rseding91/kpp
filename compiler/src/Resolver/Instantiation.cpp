@@ -2175,6 +2175,14 @@ auto GlobalScope::Impl::typeOfTypeDecl(Decl* d, const Lookup& l, const NamePart&
           args.push_back(templateArgument(lastPart.templateArgs[i], params[i], argsCtx, depth, &s));
           s.pairs.push_back({params[i], args.back()});
         }
+        // A member alias template's defaults and type: the class's arguments, its packs whole, its own arguments written in
+        // the pattern. (Until 2026-12-02 the defaults had none, `template <typename U, typename V = T> using With =
+        // Pair<U, V>;` was Pair<U, T> with T unbound, codegen's "a class not instantiated yet": spec
+        // templates/member_alias_template_default_names_the_class_parameter.)
+        Subst whole;
+        if (const Subst* around = packsWhole(whole))
+          for (const Subst::Pair& p : around->pairs)
+            s.pairs.push_back(p);
         LocalStack own; // the alias's parameters, found by name while its defaults and type are converted
         for (Decl* p : params)
           own.push(static_cast<TemplateParamDecl*>(p)->name, p);
@@ -2187,10 +2195,6 @@ auto GlobalScope::Impl::typeOfTypeDecl(Decl* d, const Lookup& l, const NamePart&
           args.push_back(templateArgument(p->defaultArg, p, dctx, depth + 1)); // `= Less<K>`: K is an earlier parameter, bound in s
           s.pairs.push_back({params[i], args.back()});
         }
-        Subst whole; // (a member alias template's type: the class's packs whole, its own arguments written in the pattern)
-        if (const Subst* around = packsWhole(whole))
-          for (const Subst::Pair& p : around->pairs)
-            s.pairs.push_back(p);
         TypeContext actx{lexicalScopeOf(u), &own, &s, u->file ? u->file->tokens : nullptr, u->file ? u->file->text : std::string_view()};
         // An argument that does not form, the arguments otherwise known, leaves the alias none, though its type may not
         // name it (`VoidT<decltype(f(declv<Ts>()...))>`, CWG 1558): a substitution failure where one is asked for.
