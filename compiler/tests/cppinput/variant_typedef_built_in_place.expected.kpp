@@ -48,6 +48,13 @@ union enum DescVariant
   template<typename T, typename... Args>
   T& emplace(Args&&... args) { for constexpr (auto a : alternatives(DescVariant)) if constexpr (std::isSame<a.type, T>) { this->~DescVariant(); new (this) DescVariant(a.tag, T(std::forward<Args>(args)...)); return (*this)[a]; } }
   usize index() const { return usize(this->tag()); }
+  static constexpr i32 size = 2;
+  template<i32 I>
+  std::VariantAlternative<I, DescVariant>& get() & { for constexpr (auto a : alternatives(DescVariant)) if constexpr (i32(a.tag) == I) return (*this)[a]; }
+  template<i32 I>
+  const std::VariantAlternative<I, DescVariant>& get() const& { for constexpr (auto a : alternatives(DescVariant)) if constexpr (i32(a.tag) == I) return (*this)[a]; }
+  template<i32 I>
+  std::VariantAlternative<I, DescVariant>&& get() && { for constexpr (auto a : alternatives(DescVariant)) if constexpr (i32(a.tag) == I) return std::move((*this)[a]); }
 };
 
 private const Desc *GetDesc(const DescVariant &desc)

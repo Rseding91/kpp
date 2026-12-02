@@ -1255,6 +1255,14 @@ kpp/typed_union_plain_alternatives_compare_as_one_integer). `VariantAlternative<
 compiler's, as std::variant_alternative_t). Spec snippets: kpp/typed_union_comparisons,
 kpp/typed_union_variant_alternative.
 
+The converter's union for a std::variant has std::variant's API for the code it does not rewrite: `get<T>()`,
+`holds<T>()`, `getIf<T>()`, `emplace<T>(args...)`, `index()`, and since 2026-12-02 `size` (its number of alternatives)
+and `get<I>()` (`&`, `const&` and `&&`), what the stdlib's visit, variantSize and get<I> read: a std::visit whose
+variant the converter cannot tell (it writes the others as a switch over the alternatives) visits the union as
+std::visit does. Until then the stdlib's visit, chosen by the union's index(), was "the constexpr variable count is no
+constant" (OpenTTD: 4 calls; cppinput variant_visit_the_converter_cannot_tell_visits_the_union). A union written in
+kpp has none of them, and visit or get of it is an error (kpp/typed_union_variant_api_is_error).
+
 `u[Name] = x` and `u = x` are std::variant's assignment ([variant.assign]):
 - x is evaluated first, a temporary `T(...)` included: it may read what the union holds, directly or
   through a reference, and if that throws the union keeps its alternative.

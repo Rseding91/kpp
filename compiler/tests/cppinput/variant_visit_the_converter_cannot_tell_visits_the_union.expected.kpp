@@ -1,0 +1,67 @@
+// A std::visit of a variant the converter cannot tell (a member read through a range-for's `const auto &` over a
+// std::Span) stays as written, the stdlib's visit, which asks the union for index(), get<I>() and its number of
+// alternatives, `size`: the union has them, which std::variantSize and std::get<I> of it read too. Until
+// 2026-12-02 it had index() alone, and the visit was "the constexpr variable count is no constant" (OpenTTD's
+// strings.cpp: `for (const auto &param : params) std::visit(v, param.data);`, and three more).
+
+union enum Data
+{
+  { {Monostate, std::Monostate}, {Uint64_t, u64}, {String, std::String} }
+  template<typename Other> requires (std::isSame<Other, Data>)
+  bool operator==(const Other& other) const
+  {
+    for constexpr (auto a : alternatives(Data))
+      if (*this == a.tag)
+        return other == a.tag && (*this)[a] == other[a];
+    return false;
+  }
+  template<typename T>
+  T& get() { for constexpr (auto a : alternatives(Data)) if constexpr (std::isSame<a.type, T>) return (*this)[a]; }
+  template<typename T>
+  const T& get() const { for constexpr (auto a : alternatives(Data)) if constexpr (std::isSame<a.type, T>) return (*this)[a]; }
+  template<typename T>
+  bool holds() const { for constexpr (auto a : alternatives(Data)) if constexpr (std::isSame<a.type, T>) return *this == a.tag; return false; }
+  template<typename T>
+  T* getIf() { for constexpr (auto a : alternatives(Data)) if constexpr (std::isSame<a.type, T>) return *this == a.tag ? &(*this)[a] : nullptr; return nullptr; }
+  template<typename T>
+  const T* getIf() const { for constexpr (auto a : alternatives(Data)) if constexpr (std::isSame<a.type, T>) return *this == a.tag ? &(*this)[a] : nullptr; return nullptr; }
+  template<typename T, typename... Args>
+  T& emplace(Args&&... args) { for constexpr (auto a : alternatives(Data)) if constexpr (std::isSame<a.type, T>) { this->~Data(); new (this) Data(a.tag, T(std::forward<Args>(args)...)); return (*this)[a]; } }
+  usize index() const { return usize(this->tag()); }
+  static constexpr i32 size = 3;
+  template<i32 I>
+  std::VariantAlternative<I, Data>& get() & { for constexpr (auto a : alternatives(Data)) if constexpr (i32(a.tag) == I) return (*this)[a]; }
+  template<i32 I>
+  const std::VariantAlternative<I, Data>& get() const& { for constexpr (auto a : alternatives(Data)) if constexpr (i32(a.tag) == I) return (*this)[a]; }
+  template<i32 I>
+  std::VariantAlternative<I, Data>&& get() && { for constexpr (auto a : alternatives(Data)) if constexpr (i32(a.tag) == I) return std::move((*this)[a]); }
+};
+
+struct Parameter {
+	Data data;
+};
+
+struct Summer {
+	u64 total = 0;
+	void operator()(const std::Monostate &) { this->total += 1000; }
+	void operator()(const u64 &value) { this->total += value; }
+	void operator()(const std::String &text) { this->total += text.size() * 10; }
+};
+
+private u64 Sum(std::Span<const Parameter> parameters)
+{
+	Summer summer;
+	for (const auto &parameter : parameters) {
+		std::visit(summer, parameter.data);
+	}
+	return summer.total;
+}
+
+i32 main()
+{
+	std::Vector<Parameter> parameters(3);
+	parameters[1].data = u64{5};
+	parameters[2].data = std::String("abc");
+	if (std::variantSize<Data> != 3) return 2;
+	return Sum(parameters) == 1035 ? 0 : 1;
+}

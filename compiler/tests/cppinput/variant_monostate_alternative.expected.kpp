@@ -27,6 +27,13 @@ union enum ParameterData
   template<typename T, typename... Args>
   T& emplace(Args&&... args) { for constexpr (auto a : alternatives(ParameterData)) if constexpr (std::isSame<a.type, T>) { this->~ParameterData(); new (this) ParameterData(a.tag, T(std::forward<Args>(args)...)); return (*this)[a]; } }
   usize index() const { return usize(this->tag()); }
+  static constexpr i32 size = 3;
+  template<i32 I>
+  std::VariantAlternative<I, ParameterData>& get() & { for constexpr (auto a : alternatives(ParameterData)) if constexpr (i32(a.tag) == I) return (*this)[a]; }
+  template<i32 I>
+  const std::VariantAlternative<I, ParameterData>& get() const& { for constexpr (auto a : alternatives(ParameterData)) if constexpr (i32(a.tag) == I) return (*this)[a]; }
+  template<i32 I>
+  std::VariantAlternative<I, ParameterData>&& get() && { for constexpr (auto a : alternatives(ParameterData)) if constexpr (i32(a.tag) == I) return std::move((*this)[a]); }
 };
 
 struct Describe
