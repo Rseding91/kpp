@@ -12267,6 +12267,11 @@ auto GlobalScope::Impl::Walker::typeOfBinaryOperator(BinaryExpr* b, OperatorCall
     return types.boolType(); // `p == Property::Integer`: the typed union's tag (design.md 8.5)
   if (ls->kind == TyKind::Class || rs->kind == TyKind::Class)
   {
+    // `a = {5, 6}`, `a = {}`: the implicit assignment from the list's temporary, the object (`a = b = {}`, `auto& r = (a =
+    // {})`, until 2026-12-02 code generation's "no known type").
+    if (op == P::Assign && ls->kind == TyKind::Class && !rs->isKnown())
+      if (const Ty* t = braceAssignment(b, ls))
+        return t;
     if (!ls->isKnown() || !rs->isKnown())
       return types.unknown();
     if (types.isDependent(ls) || types.isDependent(rs))
@@ -12487,6 +12492,45 @@ auto GlobalScope::Impl::Walker::typeOfBinaryOperator(BinaryExpr* b, OperatorCall
     default:
       return unknown(Why::Unsupported);
   }
+}
+
+auto GlobalScope::Impl::Walker::braceAssignment(BinaryExpr* b, const Ty* object) -> const Ty*
+{
+  auto* list = b->rhs && b->rhs->kind == NodeKind::BraceInitExpr ? static_cast<BraceInitExpr*>(b->rhs) : nullptr;
+  if (!list || list->text || probing || substituting || !object || object->kind != TyKind::Class || !object->isKnown() || types.isDependent(object) ||
+      Impl::mentionsUnknown(object) || typedUnionOf(object))
+    return nullptr;
+  const Ty* cls = types.unqualified(object);
+  ClassDecl* def = impl.classDefinition(cls);
+  if (!def)
+    return nullptr;
+  for (Decl* m : membersRead(def))
+  {
+    // (an operator= of its own, a template too, or a base's that a using-declaration brings in, as codegen's
+    // declaresAssignment: C++ chooses among them for the list, which then initializes what the chosen one takes)
+    const QualifiedName* name = m->kind == NodeKind::FunctionDecl    ? &static_cast<FunctionDecl*>(m)->name
+                                : m->kind == NodeKind::UsingNameDecl ? &static_cast<UsingNameDecl*>(m)->name
+                                                                     : nullptr;
+    if (name && !name->empty() && name->last().special == 2 && P(name->last().opToken) == P::Assign)
+      return nullptr;
+  }
+  // The assignment, as `a = T{5, 6}`'s: to a const object, or by an implicit assignment C++ defines as deleted (a const or
+  // reference member), is an error, where until 2026-12-02 it wrote the const object or rebound the reference.
+  checkConstModification(b->token, object, "assignment to", b->lhs);
+  checkImplicitAssignmentVolatile(object, nullptr, b->token);
+  if (std::string why = deletedAssignment(cls, true, 0, {}); !why.empty())
+    reportCheck(b->token, types.toString(cls, &impl.symbols) + " is assigned by its implicit assignment, which C++ defines as deleted: " + why +
+                              " ([class.copy.assign] 2, 7)");
+  // The list, as `T tmp = {5, 6};`'s (checkInitialization): its elements arranged by type and packed for a Text
+  // constructor, an unmarked constructor taking `{a}`, a narrowing (`a = {half, 2}` of i32 members wrote 1 until
+  // 2026-12-02).
+  checkAggregateClosures(list, cls);
+  if (list->designators.empty())
+    packListText(list->args, cls, list->token);
+  checkExplicitListCopy(list, cls);
+  if (list->designators.empty())
+    checkListNarrowing(list->args, cls);
+  return types.lref(object);
 }
 
 auto GlobalScope::Impl::Walker::memberPointerAccess(BinaryExpr* b, const Ty* pointer) -> const Ty*

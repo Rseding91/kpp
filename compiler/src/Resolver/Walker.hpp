@@ -1341,6 +1341,12 @@
     // prefix names the base or member in the reason (`its member f's member c is const`).
     // defaulted: cls's own operator= the walk calls is defaulted, and what it assigns is checked.
     std::string deletedAssignment(const Ty* cls, bool move, int level, const std::string& prefix, bool defaulted = false);
+    // `a = {5, 6}`, `a = {}` (b) of an object of a class declaring no operator= (object: a's type without its reference): the
+    // class's implicit assignment from the temporary the list copy-list-initializes, as `T tmp = {5, 6};` would ([expr.ass]
+    // 9, [over.ics.list] 9; codegen's), checked as that is and as the assignment is (const, deleted), and the object, an
+    // lvalue. Null where the walk leaves the list untyped: a class with an operator= of its own (C++ chooses among them for
+    // the list), a typed union, a dependent class, a probe.
+    const Ty* braceAssignment(BinaryExpr* b, const Ty* object);
     // Why C++ defines cls's defaulted operator= f (`S& operator=(const S&) = default;`, the one an
     // assignment calls) as deleted, as it would the implicit one ([class.copy.assign] 7), or nothing.
     // A defaulted move assignment defined as deleted leaves the rvalue to the copy assignment.

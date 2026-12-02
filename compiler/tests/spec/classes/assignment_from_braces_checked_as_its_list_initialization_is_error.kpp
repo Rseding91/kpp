@@ -1,0 +1,49 @@
+// spec: an assignment from braces to an object of a class that declares no operator= is checked as `a = T{...}` is and as `T tmp = {...};` is (classes/assignment_from_braces_is_an_lvalue): to a const object, or by an implicit assignment C++ defines as deleted (a const or reference member), it is an error, and so is a list that narrows an element or gives `{a}` to a constructor not marked implicit; clang refuses the C++ of each line (an explicit constructor for the unmarked one), and g++ each but the narrowing, which it warns of
+// found by the OpenTTD thread (2026-12-02), beside elrail.cpp's `a = b = {}`: each line compiled, `c = {5, 6}` wrote the const object, `h = {y}` rebound h's reference to y, and `p = {half, 2}` wrote 1 to an i32
+// error: assignment_from_braces_checked_as_its_list_initialization_is_error.kpp:35: error: assignment to a const value (const Pair)
+// error: assignment_from_braces_checked_as_its_list_initialization_is_error.kpp:39: error: Held is assigned by its implicit assignment, which C++ defines as deleted: its member r is a reference
+// error: assignment_from_braces_checked_as_its_list_initialization_is_error.kpp:41: error: Fixed is assigned by its implicit assignment, which C++ defines as deleted: its member k is const
+// error: assignment_from_braces_checked_as_its_list_initialization_is_error.kpp:44: error: a brace initialization narrows double to int32
+// error: assignment_from_braces_checked_as_its_list_initialization_is_error.kpp:46: error: copy-list-initialising Meters by its constructor, which converts only when marked implicit
+struct Pair
+{
+  i32 a = 0;
+  i32 b = 0;
+};
+
+struct Held
+{
+  i32& r;
+};
+
+struct Fixed
+{
+  const i32 k = 1;
+};
+
+struct Meters
+{
+  Meters() = default;
+  Meters(i32 v) : value(v) {}
+
+  i32 value = 0;
+};
+
+i32 main()
+{
+  const Pair c(1, 2);
+  c = {5, 6};
+  i32 x = 1;
+  i32 y = 2;
+  Held h{x};
+  h = {y};
+  Fixed f;
+  f = {};
+  Pair p;
+  f64 half = 1.5;
+  p = {half, 2};
+  Meters m;
+  m = {5};
+  std::println(c.a, " ", h.r, " ", f.k, " ", p.a, " ", m.value);
+  return 0;
+}
