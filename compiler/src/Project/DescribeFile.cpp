@@ -95,6 +95,7 @@ namespace projects
        [](Reading& r, const std::string& v) { (r.section == InProgram ? r.d.programs.back().cIncludes : r.d.libraries.back().cIncludes).push_back(v); }},
       {"platform", InProgram, [](Reading& r, const std::string& v) { r.d.programs.back().platform = v; }},
       {"unavailable", InProgram, [](Reading& r, const std::string& v) { r.d.programs.back().unavailable = v; }},
+      {"universal", InProgram, [](Reading& r, const std::string& v) { r.d.programs.back().universal.push_back(v); }},
       {"build-info", InProgram, [](Reading& r, const std::string& v) { r.d.programs.back().buildInfo.wanted = v == "1"; }},
       {"build-info-since", InProgram, [](Reading& r, const std::string& v) { r.d.programs.back().buildInfo.since = v; }},
       {"build-info-base", InProgram, [](Reading& r, const std::string& v) { r.d.programs.back().buildInfo.base = v; }},

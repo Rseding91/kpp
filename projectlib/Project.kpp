@@ -324,6 +324,11 @@ struct Executable
     kppStep(this.afterBuildSteps, "link-if-there", from, to, "");
   }
 
+  // After the build: every file under the directory `from` linked under `to` at the same path (hard links, a
+  // copy where none can be made), the ones that are there and the same left alone: an app bundle's
+  // Resources. Nothing under `to` is removed. Both inside the project's directory.
+  void linkDirectoryAfterBuild(std::StringView from, std::StringView to) { kppStep(this.afterBuildSteps, "link-directory", from, to, ""); }
+
   // After the build: the file `path` written with `text` when it is missing (a config file a person may then
   // edit); one that is there is left as it is.
   void writeAfterBuildIfMissing(std::StringView path, std::StringView text)
@@ -359,11 +364,22 @@ struct Cell
   Platform platform = Platform::Windows;
   // Why this cell is not built (unavailable()): "" when it is.
   std::String unavailableReason;
+  std::Vector<std::String> universalParts; // universal()'s configurations
 
   // This cell does not exist: `kpp TARGET CONFIGURATION` names the reason instead of building it, a
   // build of several cells leaves it out, and the IDE files have no such configuration of the target
   // (Factorio's tests in final, which its FinalRelease leaves out what they use).
   void unavailable(std::StringView reason) { this.unavailableReason = reason; }
+
+  // This cell's executable is a universal one (macOS): the target's executables of these configurations, one
+  // per architecture, joined by lipo; nothing of its own is compiled. kpp builds each of them first, joins them
+  // when one changed, and then runs this cell's steps on the result:
+  // `if (cell.configuration.name == "universal") cell.universal({"arm64", "x64"});`
+  void universal(std::InitializerList<std::StringView> configurations)
+  {
+    for (std::StringView configuration : configurations)
+      this.universalParts.push_back(configuration);
+  }
 
   // A config:: constant of this cell, over the target's.
   void config(std::StringView name, bool value) { kppConfig(this.configs, name, value ? "true" : "false"); }
@@ -935,6 +951,7 @@ void kppCell(std::String& out, const Project& project, const Executable& target,
   out << '\n';
   kppLine(out, "platform", config::platformName(cell.platform));
   kppLine(out, "unavailable", cell.unavailableReason);
+  kppLines(out, "universal", cell.universalParts);
   kppConfigurationLines(out, project, cell.configuration);
   kppConfigs(out, "target", e.configs);
   kppConfigs(out, "cell", cell.configs);

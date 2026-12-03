@@ -479,6 +479,7 @@ both ends must be inside the project (links and junctions followed): one outside
 |---|---|
 | `linkAfterBuild(FROM, TO)` | TO made a hard link to FROM, replacing what is there (a copy where a link cannot be made, which kpp says); TO's directory made |
 | `linkAfterBuildIfThere(FROM, TO)` | the same, nothing when FROM is missing (a PDB) |
+| `linkDirectoryAfterBuild(FROM, TO)` | every file under the directory FROM linked at the same path under TO (a copy where a link cannot be made); a file that is there and the same is left, and nothing under TO is removed (2026-12-03: an app bundle's Resources) |
 | `writeAfterBuildIfMissing(PATH, TEXT)` | PATH written with TEXT when it is missing; one that is there (a config file a person edited) kept |
 
 The game's copy into `bin\Debugx64\` and its `config-path.cfg` and `config\config.ini` are three of
@@ -990,6 +991,18 @@ void build(Project& project)
   with lld and with Apple's linker (`--toolchain xcode`) alike. Test: tests/targets/objc (a C, an
   Objective-C and an Objective-C++ file with ARC, Foundation and a weak CoreHaptics: `objc 42 7 5`),
   built and run by ci.yml's macos_host job with both toolchains, in debug and release.
+- **A universal executable (2026-12-03).** macOS programs for both of Apple's processors are one file, the
+  arm64 and the x86-64 executables joined by `lipo`. In build.kpp that is a cell that compiles nothing: in
+  `configure(Cell& cell)`, `if (cell.configuration.name == "universal") cell.universal({"arm64", "x64"});`
+  names the configurations whose executables of the same target it is made of, each a configuration with
+  its own `--target` (`macos`, `macos-x64`). `kpp game universal` builds each of them as the cell it is,
+  joins them when one of them is another file than at the last join (or the executable is missing), and
+  then runs the cell's own steps on the result, as after any link: its command steps (`dsymutil` on the
+  universal executable) and its steps after the build. `--check` checks the parts and joins nothing. The
+  tool is Apple's `lipo` on a Mac, LLVM's `llvm-lipo` elsewhere. kpp's lines: `kpp: built .../universal/game
+  (universal, universal: arm64 + x64 joined by lipo)`, and `... is up to date` when nothing changed (which
+  needs the compile server: without it every build links its parts again). Test: tests/targets/universal,
+  built by ci.yml's macos_host job with both toolchains.
 - **A precompiled header (2026-11-07, thread E, from B's whole-build profile: the C libraries were 214
   s of the whole build's 507 s of CPU, SDL 118 s of it, mostly Windows' and SDL's headers).**
   `sdl.precompiledHeader("SDL_internal.h")`: the header, the file the library's include directories

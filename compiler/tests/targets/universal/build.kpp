@@ -1,0 +1,23 @@
+// ci.yml's macos_host job (step "A universal executable and a bundle's resources"): one program built for
+// Apple's arm64 and for x86-64, and the two joined into a universal executable by a cell that compiles
+// nothing itself (Cell::universal); its resources linked beside it (linkDirectoryAfterBuild). `universal 8`.
+void build(Project& project)
+{
+  Executable& app = project.executable("app", {"src"});
+  Configuration& arm = project.configuration("arm64", "release");
+  arm.argument("--target");
+  arm.argument("macos");
+  Configuration& intel = project.configuration("x64", "release");
+  intel.argument("--target");
+  intel.argument("macos-x64");
+  Configuration& both = project.configuration("universal", "release");
+  both.argument("--target");
+  both.argument("macos");
+  app.linkDirectoryAfterBuild("resources", "bin/{configuration}/Resources");
+}
+
+void configure(Cell& cell)
+{
+  if (cell.configuration.name == "universal")
+    cell.universal({"arm64", "x64"});
+}

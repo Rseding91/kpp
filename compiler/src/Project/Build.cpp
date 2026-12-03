@@ -269,6 +269,84 @@ namespace projects
     return true;
   }
 
+  // A universal cell (Cell::universal; design.md, "Xcode's tools for what is not kpp code"): its executable is
+  // its target's executables of the configurations named, one per architecture, joined by lipo, and nothing of
+  // its own is compiled. Each part is built as the cell it is first (a check checks the parts and joins
+  // nothing). lipo runs when a part is another file than at the last join or the executable is missing; then
+  // the cell's own steps run on the result, as after any link.
+  static int buildUniversal(const fs::path& root, const Description& d, const Program& p, const Request& request, CompileFunction compile,
+                            const fs::path& exe, CommandPlan& commands, bool checkOnly)
+  {
+    auto wrong = [&](const std::string& what)
+    {
+      fprintf(stderr, "error: %s (%s): %s\n", p.name.c_str(), p.configuration.c_str(), what.c_str());
+      return 1;
+    };
+    if (std::string platform = targetPlatform(p, request); platform != "mac")
+      return wrong("a universal executable is macOS's (Cell::universal), and this cell is built for " + platform);
+    std::vector<fs::path> parts;
+    std::string names;
+    for (const std::string& name : p.universal)
+    {
+      const Program* part = findCell(d, p.name, name);
+      if (!part)
+        return wrong("Cell::universal names the configuration " + name + ", which " + p.name + " has no cell of");
+      if (part == &p || !part->universal.empty())
+        return wrong("Cell::universal names the configuration " + name + ", which is " + (part == &p ? "this cell itself" : "a universal cell too"));
+      if (int code = buildProgram(root, d, *part, request, compile))
+        return code;
+      parts.push_back(exeOf(root, *part, request));
+      names += (names.empty() ? "" : " + ") + name;
+    }
+    if (checkOnly)
+      return 0;
+    if (!p.commands.empty() && !runCommands(root, p, exe, commands, false))
+      return 1;
+    std::error_code ec;
+    std::string inputs;
+    for (const fs::path& part : parts)
+    {
+      std::error_code missing;
+      auto size = fs::file_size(part, missing);
+      int64_t time = int64_t(fs::last_write_time(part, missing).time_since_epoch().count());
+      inputs += part.string() + "\t" + (missing ? std::string("missing") : std::to_string(size) + "\t" + std::to_string(time)) + "\n";
+    }
+    fs::path inputsFile = exe.string() + ".universal.inputs";
+    if (!fs::exists(exe, ec) || readText(inputsFile) != inputs)
+    {
+      // Apple's lipo on a Mac (Xcode's, on PATH), else LLVM's (llvm-lipo beside kpp's clang, or on PATH).
+      fs::path lipo = host::findOnPath("lipo");
+      if (lipo.empty())
+      {
+        fs::path beside = fs::path(clangPath()).parent_path() / (std::string("llvm-lipo") + host::executableSuffix());
+        lipo = fs::is_regular_file(beside, ec) ? beside : host::findOnPath("llvm-lipo");
+      }
+      if (lipo.empty())
+        return wrong("a universal executable needs lipo (Xcode's) or llvm-lipo (LLVM's), and neither is on PATH nor beside " + clangPath());
+      std::vector<std::string> arguments = {"-create", "-output", exe.string()};
+      for (const fs::path& part : parts)
+        arguments.push_back(part.string());
+      fs::remove(inputsFile, ec);
+      fs::create_directories(exe.parent_path(), ec);
+      std::string why;
+      int code = host::run(lipo.string(), arguments, host::Run{}, why);
+      if (code != 0 || !fs::exists(exe, ec))
+        return wrong(lipo.filename().string() + (code == -1 ? " could not be started: " + why : " failed (exit " + std::to_string(code) + ")") +
+                     ", joining " + names);
+      if (!writeText(inputsFile, inputs, "the stamps of a universal executable's parts"))
+        return 1;
+      printf("kpp: built %s (%s, universal: %s joined by %s)\n", exe.string().c_str(), p.configuration.c_str(), names.c_str(),
+             lipo.filename().string().c_str());
+    }
+    else
+      printf("kpp: %s (%s, universal: %s) is up to date\n", exe.string().c_str(), p.configuration.c_str(), names.c_str());
+    if (!p.commands.empty() && !runCommands(root, p, exe, commands, true))
+      return 1;
+    if (!p.steps.empty() && !runSteps(root, p, exe))
+      return 1;
+    return 0;
+  }
+
   int buildProgram(const fs::path& root, const Description& d, const Program& p, const Request& request, CompileFunction compile)
   {
     fs::path exe = exeOf(root, p, request);
@@ -330,6 +408,8 @@ namespace projects
     bool checkOnly = false;
     for (const std::vector<std::string>* list : {&p.arguments, &request.passed})
       checkOnly = checkOnly || std::find(list->begin(), list->end(), "--check") != list->end();
+    if (!p.universal.empty()) // (its parts are built or checked, and it compiles nothing of its own)
+      return buildUniversal(root, d, p, request, compile, exe, commands, checkOnly);
     if (checkOnly)
     {
       int code = invoke(buildCommand(root, d, p, request), request.server, compile);

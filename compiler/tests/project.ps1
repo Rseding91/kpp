@@ -1204,9 +1204,13 @@ if (Run 'buildinfo')
     $steps = "  app.linkAfterBuild(`"{exe}`", `"bin/{configuration}/app.exe`");`n" +
              "  app.linkAfterBuildIfThere(`"build/{configuration}/app.pdb`", `"bin/{configuration}/app.pdb`");`n" +
              "  app.linkAfterBuildIfThere(`"build/{configuration}/none.pdb`", `"bin/{configuration}/none.pdb`");`n" +
+             "  app.linkDirectoryAfterBuild(`"assets`", `"bin/{configuration}/assets`");`n" +
              "  app.writeAfterBuildIfMissing(`"config/config.ini`", `"[path]\nread-data=data\n`");`n"
     Set-Content 'build.kpp' (& $describe '.text("version", "version.txt")' $steps)
     Set-Content 'version.txt' "1.2.3`r`n"
+    New-Item -ItemType Directory -Force 'assets\sub' | Out-Null
+    Set-Content 'assets\a.txt' 'a'
+    Set-Content 'assets\sub\b.txt' 'b'
     Set-Content 'src\main.kpp' 'int main() { std::println(buildInfo::number, " ", std::StringView(buildInfo::version), " ", std::StringView(buildInfo::revision).size()); return 0; }'
     RunGit @('init', '-q') | Out-Null
     RunGit @('add', '-A') | Out-Null
@@ -1222,16 +1226,21 @@ if (Run 'buildinfo')
       if (-not (Test-Path $made)) { Fail "the after-build steps made no $made" }
     }
     if (Test-Path 'bin\debug\none.pdb') { Fail "linkAfterBuildIfThere of a missing file made bin\debug\none.pdb" }
+    # linkDirectoryAfterBuild: every file of the directory at its path under the other one
+    if ((Get-Content -Raw 'bin\debug\assets\a.txt' -ErrorAction SilentlyContinue) -notmatch '^a' -or (Get-Content -Raw 'bin\debug\assets\sub\b.txt' -ErrorAction SilentlyContinue) -notmatch '^b') { Fail "linkDirectoryAfterBuild did not make bin\debug\assets\a.txt and sub\b.txt" }
     $built = (& '.\bin\debug\app.exe') -join ''
     if ($built -ne '3 1.2.3 40') { Fail "bin\debug\app.exe printed '$built'" }
     if ((Get-Content -Raw 'config\config.ini') -ne "[path]`nread-data=data`n") { Fail "config\config.ini is '$(Get-Content -Raw 'config\config.ini')'" }
     Set-Content 'config\config.ini' 'edited'
+    Remove-Item 'bin\debug\assets\sub\b.txt'
+    Set-Content 'assets\c.txt' 'c'
     $info = 'build\kpp\buildinfo\app\BuildInfo.kpp'
     $written = (Get-Item $info).LastWriteTimeUtc
     $output = @(Kpp @('--no-server', '--run'))
     if ($code -ne 0 -or $output[-1] -ne '3 1.2.3 40') { Fail "built again: exit $code, '$($output[-1])'`n$($output -join "`n")" }
     if ((Get-Item $info).LastWriteTimeUtc -ne $written) { Fail "HEAD unchanged, and $info was written again" }
     if ((Get-Content -Raw 'config\config.ini').Trim() -ne 'edited') { Fail "writeAfterBuildIfMissing replaced a config.ini that was there" }
+    if (-not (Test-Path 'bin\debug\assets\sub\b.txt') -or -not (Test-Path 'bin\debug\assets\c.txt')) { Fail "linkDirectoryAfterBuild did not put back a file removed from the copy, or add a new one" }
     RunGit @('commit', '-q', '--allow-empty', '-m', 'four') | Out-Null
     $output = @(Kpp @('--no-server', '--run'))
     if ($code -ne 0 -or $output[-1] -ne '4 1.2.3 40') { Fail "after a commit: exit $code, '$($output[-1])', not '4 1.2.3 40'`n$($output -join "`n")" }
@@ -1250,6 +1259,7 @@ if (Run 'buildinfo')
                         @('.text("version", "../version.txt")', '', 'the file must be in the project''s directory'),
                         @('.text("version", "missing.txt")', '', 'no such file in the project'),
                         @('.text("version", "version.txt")', "  app.linkAfterBuild(`"{exe}`", `"../app.exe`");`n", 'its files must be in the project''s directory'),
+                        @('.text("version", "version.txt")', "  app.linkDirectoryAfterBuild(`"nodir`", `"bin/x`");`n", 'nodir is no directory'),
                         @('.text("version", "version.txt")', "  project.configuration(`"debug`").clangFlag(`"-O1 -fplugin=x.dll`");`n", 'the clang flag "-fplugin=x.dll" is not one build.kpp may give'),
                         @('.text("version", "version.txt")', "  project.configuration(`"debug`").cFlag(`"-Xclang`");`n", 'the clang flag "-Xclang" is not one build.kpp may give'),
                         @('.text("version", "version.txt")', "  app.argument(`"--clang-flags`");`n  app.argument(`"-O1`");`n", '"--clang-flags" is not one'),

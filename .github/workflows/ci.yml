@@ -1357,6 +1357,34 @@ jobs:
           done
           exit $failed
 
+      # A universal executable (Cell::universal: tests/targets/universal's arm64 and x64 builds joined by lipo
+      # in a cell that compiles nothing) and a bundle's resources (linkDirectoryAfterBuild), with both toolchains:
+      # both architectures in the file, it runs, its resources are beside it, and a second build joins nothing
+      # (through the compile server: without it every build links its parts again).
+      - name: A universal executable and a bundle's resources
+        run: |
+          kpp="$GITHUB_WORKSPACE/compiler/build/kpp"
+          set +e
+          failed=0
+          for toolchain in "" "--toolchain xcode"; do
+            rm -rf /tmp/universal && cp -r "$GITHUB_WORKSPACE/compiler/tests/targets/universal" /tmp/universal && cd /tmp/universal
+            out=$("$kpp" universal $toolchain 2>&1)
+            code=$?
+            echo "$out" | grep -e '^kpp:' -e error
+            what="universal $toolchain"
+            [ $code -eq 0 ] || { echo "FAIL $what: exit $code"; echo "$out" | tail -n 30; failed=1; }
+            archs=$(lipo -archs build/universal/app 2>&1)
+            echo "architectures: $archs"
+            echo "$archs" | grep -q arm64 && echo "$archs" | grep -q x86_64 || { echo "FAIL $what: not both architectures"; failed=1; }
+            [ "$(./build/universal/app 2>&1)" = "universal 8" ] || { echo "FAIL $what: it did not print universal 8"; failed=1; }
+            [ "$(cat bin/universal/Resources/sounds/beep.txt 2>&1)" = "beep" ] || { echo "FAIL $what: its resources are not beside it"; failed=1; }
+            again=$("$kpp" universal $toolchain 2>&1)
+            echo "$again" | grep -e '^kpp:' -e error
+            echo "$again" | grep -q "universal: arm64 + x64) is up to date" || { echo "FAIL $what: a second build joined the parts again"; failed=1; }
+            "$kpp" --stop-server > /dev/null 2>&1
+          done
+          exit $failed
+
       # (the server's log is in the user's temporary directory, $TMPDIR on a Mac)
       - name: the compile server
         run: |

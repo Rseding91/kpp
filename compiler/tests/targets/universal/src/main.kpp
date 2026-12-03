@@ -1,0 +1,5 @@
+int main()
+{
+  std::println("universal ", sizeof(void*));
+  return 0;
+}

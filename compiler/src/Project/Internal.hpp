@@ -114,6 +114,7 @@ namespace projects
     std::vector<CommandStep> commands; // Executable::step's
     std::string platform; // the platform configure(cell) saw (Cell::platform): windows, linux, freebsd
     std::string unavailable; // Cell::unavailable's reason: the cell is not built (Description::unavailable)
+    std::vector<std::string> universal; // Cell::universal's configurations: its executable is theirs, joined by lipo
     std::vector<Use> uses;
     std::vector<ProjectOption> options; // after resolveUses: its libraries' options, with their values
     std::vector<ProjectLibrary> kppLibraries; // after resolveUses: the kpp libraries it uses

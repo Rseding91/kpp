@@ -403,6 +403,45 @@ namespace projects
           printf("kpp: no hard link possible (%s), copied %s to %s\n", why.c_str(), from.string().c_str(), to.string().c_str());
         }
       }
+      else if (step.kind == "link-directory")
+      {
+        // Every file under `from` at its path under `to`: a hard link, a copy where none can be made. One
+        // that is the same file already (the link of an earlier build), or a copy of its size and time, stays.
+        if (!fs::is_directory(from, ec))
+        {
+          fprintf(stderr, "error: %s: %s is no directory\n", name.c_str(), from.string().c_str());
+          return false;
+        }
+        std::vector<fs::path> files;
+        for (fs::recursive_directory_iterator it(from, fs::directory_options::skip_permission_denied, ec), end; !ec && it != end; it.increment(ec))
+          if (it->is_regular_file(ec))
+            files.push_back(it->path());
+        std::sort(files.begin(), files.end());
+        for (const fs::path& file : files)
+        {
+          fs::path target = to / file.lexically_relative(from);
+          std::error_code same, size, time;
+          if (fs::equivalent(file, target, same) && !same)
+            continue;
+          if (fs::is_regular_file(target, ec) && fs::file_size(target, size) == fs::file_size(file, size) && !size &&
+              fs::last_write_time(target, time) == fs::last_write_time(file, time) && !time)
+            continue;
+          fs::create_directories(target.parent_path(), ec);
+          fs::remove(target, ec);
+          fs::create_hard_link(file, target, ec);
+          if (ec)
+          {
+            fs::copy_file(file, target, fs::copy_options::overwrite_existing, ec);
+            if (ec)
+            {
+              fprintf(stderr, "error: %s: %s could be neither linked nor copied to %s: %s\n", name.c_str(), file.string().c_str(),
+                      target.string().c_str(), ec.message().c_str());
+              return false;
+            }
+            fs::last_write_time(target, fs::last_write_time(file, time), ec); // (a copy keeps its source's time: the next build leaves it)
+          }
+        }
+      }
       else if (step.kind == "write-if-missing")
       {
         if (fs::exists(to, ec))

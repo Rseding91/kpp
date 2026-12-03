@@ -7256,6 +7256,12 @@ everything). kovarex, 2026-11-25, after the options were laid out: "Ok, so do it
   library.
 - **Not yet:** the default on a Mac (still lld: the option is asked for), `--lto full` and `--via-cpp` with
   it (errors), an iOS target.
+- **The Mac build's last steps (2026-12-03):** FASTBuild's `lipo` node is a cell of the project's matrix
+  that compiles nothing, `cell.universal({"arm64", "x64"})`: its executable is those configurations'
+  executables joined, built when one of them changed, and its own steps run on it (the dSYM of the
+  universal executable). Typed, not a command step: a command step belongs to one cell and cannot make kpp
+  build two others first. The bundle's resources are `linkDirectoryAfterBuild(FROM, TO)`, a step kpp does
+  itself. docs/build.md, "C and C++ libraries" and "Steps after the build".
 - **The system's version (decided by kovarex, 2026-12-03: "yea, the name is ok"):** clang's
   `__builtin_available(macOS 10.15, *)` is the library's `std::osAtLeast(std::MacOS(10, 15))`: true on macOS of
   that version or later and on every other system, the same run-time check on a Mac (compiler-rt's, which the
