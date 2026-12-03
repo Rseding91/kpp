@@ -638,6 +638,7 @@ namespace projects
       ProjectLibrary& used = libraries.emplace_back(ProjectLibrary{use.name, {}, library->unscoped});
       used.systemLibraries = library->systemLibraries;
       used.thisReference = library->thisReference;
+      used.platforms = library->platforms;
       fs::path buildFile = directory / "build.kpp";
       for (const std::string& r : library->roots)
       {

@@ -33,7 +33,7 @@ function Kpp([string[]]$arguments)
 
 # The sections, each started as `project.ps1 -Section NAME`, its output kept and shown in this order,
 # its exit code its failures; one that stops on an error of its own (not a Fail) is a failure too.
-$sections = 'basic', 'clibs', 'libraries', 'syslibs', 'matrix', 'sanitize', 'outside', 'runfile', 'measure', 'paths', 'readonly', 'linkinputs', 'pch', 'buildinfo', 'commands', 'usersettings'
+$sections = 'basic', 'clibs', 'libraries', 'syslibs', 'matrix', 'sanitize', 'outside', 'runfile', 'measure', 'paths', 'readonly', 'linkinputs', 'pch', 'buildinfo', 'commands', 'usersettings', 'publish'
 function Run([string]$name) { return $Section -eq $name }
 if (-not $Section)
 {
@@ -1430,6 +1430,147 @@ if (Run 'usersettings')
         $output -match 'kpp: built')
     { Fail "an error in build.kpp.user: exit $code`n$output" }
     Kpp @('--stop-server') | Out-Null
+  }
+  finally { Pop-Location }
+}
+# kpp publish (docs/build.md, "Publishing a library"): a library's release written into a store in a directory
+# (kppnet/registry/layout.md), its tree hash what tree_hash.py gives for the files the archive unpacks to, its
+# signature OpenSSH's, and what a release refuses. Then targets(): a program built for a platform its library
+# does not support. Written to run on Linux too (pwsh project.ps1 -KppExe compiler/build/kpp -Section publish).
+if (Run 'publish')
+{
+  $onWindows = $env:OS -eq 'Windows_NT'
+  $python = if ($onWindows) { 'python' } else { 'python3' }
+  $treeHash = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot (Join-Path '..' (Join-Path '..' (Join-Path 'kppnet' (Join-Path 'registry' 'tree_hash.py'))))))
+  $root = Join-Path $work 'publish'
+  $store = Join-Path $root 'store'
+  $library = Join-Path $root 'greet'
+  foreach ($d in 'src', 'tests', 'notes', '.hidden', 'libraries')
+  { New-Item -ItemType Directory -Force (Join-Path $library $d) | Out-Null }
+  # The maintainer's key, readable by its owner alone (OpenSSH refuses a private key others can read).
+  $key = Join-Path $root 'key'
+  if ($onWindows)
+  {
+    cmd /c "ssh-keygen -q -t ed25519 -N `"`" -C tester -f `"$key`"" | Out-Null
+    icacls $key /inheritance:r /grant:r "$($env:USERNAME):F" | Out-Null
+  }
+  else { ssh-keygen -q -t ed25519 -N '' -C tester -f $key | Out-Null }
+  function GreetBuild([string]$name = 'greet', [string]$version = '1.2.0', [string]$more = '')
+  {
+    return "void build(Project& project)`n{`n  Library& greet = project.library(`"$name`");`n  greet.version = `"$version`";`n  greet.license = `"MIT`";`n" +
+           "  greet.summary = `"Greets by name`";`n  greet.author(`"Tester`");`n  greet.test(`"tests`");`n$more}"
+  }
+  function Publish([string[]]$more = @()) { return (Kpp (@('publish', '--store', $store, '--key', $key, '--no-server') + $more)) -join "`n" }
+  function Releases() { return @((Get-Content (Join-Path (Join-Path $store 'index') 'greet.json') -Raw | ConvertFrom-Json).releases) }
+  Push-Location $library
+  try
+  {
+    Set-Content 'build.kpp' (GreetBuild -more "  greet.option(`"loud`", false, `"Shouts`");`n")
+    Set-Content (Join-Path 'src' 'greet.kpp') "std::String greeting(std::StringView name) { return std::toString(`"hello `", name, config::greet::loud ? `"!`" : `"`"); }"
+    Set-Content (Join-Path 'tests' 'greetTest.kpp') "test greetsByName`n{`n  check(greeting(`"kpp`") == `"hello kpp`");`n}"
+    Set-Content 'LICENSE' 'MIT License, the test library'
+    Set-Content 'README.md' '# greet'
+    Set-Content (Join-Path 'notes' 'n.txt') 'not in the release'
+    Set-Content (Join-Path '.hidden' 'h.txt') 'not in the release'
+    Set-Content (Join-Path 'libraries' 'l.txt') 'not in the release'
+
+    $output = Kpp @('publish')
+    if ($code -ne 1 -or ($output -join "`n") -notmatch 'publishing to kpp.net is not built yet') { Fail "kpp publish without --store: exit $code`n$($output -join "`n")" }
+
+    $output = Publish
+    $tree = if ($output -match 'kpp: published greet 1\.2\.0#0 \((sha256-tree:[0-9a-f]{64})\) into') { $Matches[1] } else { '' }
+    if ($code -ne 0 -or -not $tree) { Fail "kpp publish of greet 1.2.0: exit $code`n$output" }
+    else
+    {
+      $release = @(Releases)
+      $r = $release[0]
+      if ($release.Count -ne 1 -or $r.version -ne '1.2.0' -or $r.revision -ne 0 -or $r.tree -ne $tree -or $r.license -ne 'MIT' -or $r.summary -ne 'Greets by name' -or
+          "$($r.authors)" -ne 'Tester' -or $r.options[0].name -ne 'loud' -or $r.options[0].default -ne $false -or $r.publisher -notmatch '^SHA256:' -or
+          $r.archive -ne "archives/$($tree.Substring(12, 2))/$($tree.Substring(12)).zip" -or $r.yanked -ne $null)
+      { Fail "greet 1.2.0's index entry:`n$(Get-Content (Join-Path (Join-Path $store 'index') 'greet.json') -Raw)" }
+      # tree_hash.py, the reference: the store's archives hash to their names, and the files greet's unpacks to
+      # are the release's (no tests\, notes\, .hidden\, libraries\, build\ or build.kpp.user) and hash to its tree.
+      $verified = (& $python -I $treeHash verify $store) -join "`n"
+      if ($verified -notmatch '1 archives, 0 mismatches') { Fail "tree_hash.py verify of the store: $verified" }
+      $unpacked = Join-Path $root 'unpacked'
+      & $python -I -c "import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])" (Join-Path $store $r.archive) $unpacked
+      $listed = @(Get-ChildItem -Recurse -File -Force $unpacked | ForEach-Object { $_.FullName.Substring($unpacked.Length + 1).Replace('\', '/') } | Sort-Object) -join ' '
+      if ($listed -ne 'build.kpp LICENSE README.md src/greet.kpp') { Fail "greet 1.2.0's archive holds: $listed" }
+      $hashed = @(& $python -I $treeHash hash $unpacked)[-1]
+      if ($hashed -ne $tree) { Fail "tree_hash.py hashes greet 1.2.0's files to $hashed, and kpp to $tree" }
+      # The signature: OpenSSH's, over the release's name, version, revision and tree hash, by the tester's key.
+      $message = Join-Path $root 'message.txt'
+      [IO.File]::WriteAllText($message, "kpp release 1`nname greet`nversion 1.2.0`nrevision 0`ntree $tree`n")
+      $allowed = Join-Path $root 'allowed_signers'
+      [IO.File]::WriteAllText($allowed, "tester $((Get-Content "$key.pub" -Raw).Trim())`n")
+      $signature = Join-Path $store $r.signature
+      $checked = if ($onWindows) { cmd /c "ssh-keygen -Y verify -f `"$allowed`" -I tester -n kpp-release -s `"$signature`" < `"$message`" 2>&1" }
+                 else { sh -c "ssh-keygen -Y verify -f '$allowed' -I tester -n kpp-release -s '$signature' < '$message' 2>&1" }
+      if ("$checked" -notmatch 'Good "kpp-release" signature for tester') { Fail "greet 1.2.0's signature: $checked" }
+    }
+
+    # A release comes after the last one, and a revision takes nothing away unless --breaking says a kpp change forced it.
+    $output = Publish
+    if ($code -ne 1 -or $output -notmatch 'has greet 1\.2\.0#0, and a release comes after the last one: 1\.2\.0#0 is published') { Fail "greet 1.2.0 again: exit $code`n$output" }
+    Set-Content 'build.kpp' (GreetBuild -version '1.1.0')
+    $output = Publish
+    if ($code -ne 1 -or $output -notmatch '1\.1\.0#0 is older') { Fail "greet 1.1.0 after 1.2.0: exit $code`n$output" }
+    Set-Content 'build.kpp' (GreetBuild -more "  greet.revision = 1;`n")
+    Set-Content (Join-Path 'src' 'greet.kpp') "std::String greeting(std::StringView name) { return std::toString(`"hello `", name); }"
+    $output = Publish
+    if ($code -ne 1 -or $output -notmatch 'greet 1\.2\.0#1 takes away what its revision 0 has: the option loud is gone') { Fail "greet 1.2.0#1 without loud: exit $code`n$output" }
+    $output = Publish @('--breaking')
+    if ($code -ne 0 -or $output -notmatch 'kpp: published greet 1\.2\.0#1' -or (Releases)[1].breaking -ne $true) { Fail "greet 1.2.0#1 --breaking: exit $code`n$output" }
+
+    # Refused before anything is built: a name that is no registry name, a use() by a path, no licence, a key not Ed25519.
+    Set-Content 'build.kpp' (GreetBuild -name 'Greet2' -version '1.3.0')
+    $output = Publish
+    if ($code -ne 1 -or $output -notmatch 'cannot be published under its name: a registry name is lowercase letters') { Fail "a library named Greet2: exit $code`n$output" }
+    Set-Content 'build.kpp' (GreetBuild -version '1.3.0' -more "  greet.use(`"other`", local(`"../other`"));`n")
+    New-Item -ItemType Directory -Force (Join-Path $root (Join-Path 'other' 'src')) | Out-Null
+    Set-Content (Join-Path $root (Join-Path 'other' 'build.kpp')) "void build(Project& project)`n{`n  Library& other = project.library(`"other`");`n  other.version = `"1.0.0`";`n}"
+    Set-Content (Join-Path $root (Join-Path 'other' (Join-Path 'src' 'other.kpp'))) 'i32 otherValue() { return 1; }'
+    $output = Publish
+    if ($code -ne 1 -or $output -notmatch 'uses other by local\("\.\./other"\), which its users do not have') { Fail "a library using another by its path: exit $code`n$output" }
+    Set-Content 'build.kpp' (GreetBuild -version '1.3.0')
+    Move-Item 'LICENSE' (Join-Path $root 'moved.txt')
+    $output = Publish
+    if ($code -ne 1 -or $output -notmatch 'has no LICENSE, LICENCE or COPYING file at its top') { Fail "a library without a licence: exit $code`n$output" }
+    Move-Item (Join-Path $root 'moved.txt') 'LICENSE'
+    Set-Content (Join-Path 'src' 'helper.dll') 'MZ'
+    $output = Publish
+    if ($code -ne 1 -or $output -notmatch 'src/helper\.dll is a prebuilt binary') { Fail "a library with a .dll: exit $code`n$output" }
+    Remove-Item (Join-Path 'src' 'helper.dll')
+    $rsa = Join-Path $root 'rsa'
+    if ($onWindows)
+    {
+      cmd /c "ssh-keygen -q -t rsa -b 2048 -N `"`" -f `"$rsa`"" | Out-Null
+      icacls $rsa /inheritance:r /grant:r "$($env:USERNAME):F" | Out-Null
+    }
+    else { ssh-keygen -q -t rsa -b 2048 -N '' -f $rsa | Out-Null }
+    $output = (Kpp @('publish', '--store', $store, '--key', $rsa, '--no-server')) -join "`n"
+    if ($code -ne 1 -or $output -notmatch 'is a \(RSA\) key, and kpp.net takes Ed25519 keys') { Fail "a release signed with an RSA key: exit $code`n$output" }
+    # Refused after the tests: one that fails. The store keeps its two releases.
+    Set-Content (Join-Path 'tests' 'greetTest.kpp') "test greetsByName`n{`n  check(greeting(`"kpp`") == `"hi kpp`");`n}"
+    $output = Publish
+    if ($code -ne 1 -or $output -notmatch 'the tests of greet failed' -or @(Releases).Count -ne 2) { Fail "greet 1.3.0 with a failing test: exit $code`n$output" }
+  }
+  finally { Pop-Location }
+
+  # targets(): a library for a Mac alone, used by a program built for this platform.
+  $app = Join-Path $root 'app'
+  New-Item -ItemType Directory -Force (Join-Path $app 'src'), (Join-Path $app (Join-Path 'libraries' (Join-Path 'maconly' 'src'))) | Out-Null
+  Push-Location $app
+  try
+  {
+    Set-Content 'build.kpp' "void build(Project& project)`n{`n  project.executable(`"app`", {`"src`"});`n  project.use(`"maconly`");`n}"
+    Set-Content (Join-Path 'src' 'main.kpp') "i32 main()`n{`n  return maconly::value();`n}"
+    Set-Content (Join-Path 'libraries' (Join-Path 'maconly' 'build.kpp')) "void build(Project& project)`n{`n  Library& l = project.library(`"maconly`");`n  l.version = `"1.0.0`";`n  l.targets({Platform::Mac});`n}"
+    Set-Content (Join-Path 'libraries' (Join-Path 'maconly' (Join-Path 'src' 'value.kpp'))) 'i32 value() { return 0; }'
+    $output = (Kpp @('--no-server')) -join "`n"
+    $platform = if ($onWindows) { 'windows' } elseif ($IsMacOS) { 'mac' } else { 'linux' }
+    if ($platform -ne 'mac' -and ($code -ne 1 -or $output -notmatch "app \(debug\) is built for $platform, and the library maconly it uses supports mac \(targets\(\) in its build.kpp\)"))
+    { Fail "a library for a Mac in a program for $platform`: exit $code`n$output" }
   }
   finally { Pop-Location }
 }

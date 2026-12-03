@@ -953,6 +953,12 @@ jobs:
           if grep -q "kpp: built" out.txt; then echo "kpp debug built a program"; exit 1; fi
           "$kpp" --stop-server
 
+      # kpp publish on Linux (docs/build.md, "Publishing a library"): tests/project.ps1's section publish, which runs
+      # with PowerShell on Linux too (the runner's pwsh): a release written into a store in a directory, its tree hash
+      # tree_hash.py's, its signature OpenSSH's, what a release refuses, and a library's targets().
+      - name: kpp publish
+        run: pwsh -NoProfile -File compiler/tests/project.ps1 -KppExe "$GITHUB_WORKSPACE/compiler/build/kpp" -Section publish
+
       # The language server on Linux (tests/lsp_smoke.py): an error published at its place, none once
       # the file is fixed, a namespace's function found by workspace/symbol, shutdown and exit.
       - name: the language server

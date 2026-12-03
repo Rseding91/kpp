@@ -29,6 +29,8 @@ void usage(FILE* out)
           "       --test, --set NAME=VALUE, --verbose (kpp's report of each build), --rebuild (from scratch),\n"
           "       --clean (the cells' kpp objects and compile servers gone) and the options below;\n"
           "       kpp new, kpp options, kpp measure [--rounds N] [--compare DIR] [--check]; docs/build.md)\n"
+          "       kpp publish --store DIR [--key FILE] in a library's directory: its release, signed, into a store in a\n"
+          "       directory (docs/build.md, \"Publishing a library\")\n"
           "       kpp query [--target T] [--configuration C] TOOL [ARGUMENTS] in a project's directory: what an agent\n"
           "       asks of the program by name (find, declaration, members, references, callers, body, implementations,\n"
           "       outline, check), answered by the cell's compile server (docs/ide.md, \"Code queries\"; kpp query --help)\n"

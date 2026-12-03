@@ -242,10 +242,30 @@ namespace projects
     return args;
   }
 
+  // A library that supports only some platforms (Library::targets) in a program built for another: an
+  // error naming it, before anything is built.
+  bool platformsSupported(const Program& p, const Request& request)
+  {
+    std::string platform = targetPlatform(p, request);
+    for (const ProjectLibrary& l : p.kppLibraries)
+      if (!l.platforms.empty() && std::find(l.platforms.begin(), l.platforms.end(), platform) == l.platforms.end())
+      {
+        std::string supported;
+        for (const std::string& s : l.platforms)
+          supported += (supported.empty() ? "" : ", ") + s;
+        fprintf(stderr, "error: %s (%s) is built for %s, and the library %s it uses supports %s (targets() in its build.kpp)\n", p.name.c_str(),
+                p.configuration.c_str(), platform.c_str(), l.name.c_str(), supported.c_str());
+        return false;
+      }
+    return true;
+  }
+
   int buildProgram(const fs::path& root, const Description& d, const Program& p, const Request& request, CompileFunction compile)
   {
     fs::path exe = exeOf(root, p, request);
     std::error_code ec;
+    if (!platformsSupported(p, request))
+      return 1;
     // configure(cell) chose the cell's steps by cell.platform (projectlib's kppCellPlatform): a build for
     // another platform would run them, Windows' cmd steps in a Linux build. They differ when configure
     // adds a --target itself, or when projectlib's reading of a target name is not kpp's.
@@ -560,6 +580,9 @@ namespace projects
       if (asked(l.name) && !libraryProgram(root, configuration, l, request, chosen.emplace_back()))
         return 1;
     int result = 0;
+    for (const Program& p : chosen)
+      if (!platformsSupported(p, request))
+        return 1;
     for (const Program& p : chosen)
     {
       if (std::string error; p.buildInfo.wanted && !writeBuildInfo(root, p, error))

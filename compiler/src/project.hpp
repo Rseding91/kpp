@@ -60,6 +60,7 @@ struct ProjectLibrary
   std::vector<std::string> excluded; // files under its roots that are not its sources: its build.kpp
   std::vector<std::string> systemLibraries; // what a program using it links: NAME or PLATFORM NAME (Library::systemLibrary)
   bool thisReference = false; // its sources written with `this` the object (design.md 23d), whoever uses it
+  std::vector<std::string> platforms; // the platforms it supports (Library::targets: windows, linux, mac, freebsd); none: every one
 };
 struct ProjectCell
 {

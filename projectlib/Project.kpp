@@ -460,9 +460,48 @@ struct Library
   // Its sources (and tests) are written with `this` the object (design.md 23d), whoever uses it: until that is the default.
   bool thisReference = false;
   std::Vector<std::String> systemLibraries; // systemLibrary()'s: NAME, or PLATFORM NAME (windows, linux, freebsd)
+  // What a release of it says beside its version (docs/build.md, "kpp libraries" and "Publishing a library"):
+  // the package revision, `zlib 1.3.2#1` (a port's conversions of one upstream release; 0 otherwise), one
+  // line for its page, its web page and its source's repository (https:// URLs, both optional), and its authors.
+  i32 revision = 0;
+  std::String summary;
+  std::String homepage;
+  std::String repository;
+  std::Vector<std::String> authors;  // author()'s
+  // A port's (a library kpp's converter wrote from another's release): upstream()'s name, version,
+  // archive URL and the archive's SHA-256, and the kpp version whose converter wrote its sources.
+  std::String upstreamName;
+  std::String upstreamVersion;
+  std::String upstreamUrl;
+  std::String upstreamSha256;
+  std::String converter;
+  std::Vector<std::String> platforms;    // targets()'s: the platforms it supports (windows, linux, mac, freebsd); none: every one
+  std::Vector<std::String> releasePaths; // release()'s: what its releases hold beside build.kpp, its roots and its readme and licence files
 
   void root(std::StringView path) { this.roots.push_back(path); }
   void test(std::StringView path) { this.testRoots.push_back(path); }
+  void author(std::StringView name) { this.authors.push_back(name); }
+
+  // Where a port's code comes from: `upstream("zlib", "1.3.2", "https://zlib.net/zlib-1.3.2.tar.gz", "<sha256>")`.
+  void upstream(std::StringView name, std::StringView version, std::StringView url, std::StringView sha256)
+  {
+    this.upstreamName = name;
+    this.upstreamVersion = version;
+    this.upstreamUrl = url;
+    this.upstreamSha256 = sha256;
+  }
+
+  // The platforms it supports, `targets({Platform::Windows, Platform::Linux})`: a program built for another
+  // that uses it is an error naming it. Without targets(), every platform.
+  void targets(std::InitializerList<Platform> supported)
+  {
+    for (Platform p : supported)
+      this.platforms.push_back(config::platformName(p));
+  }
+
+  // A file or directory its releases hold beside the ones they always do (`release("docs")`), relative to its
+  // directory and inside it.
+  void release(std::StringView path) { this.releasePaths.push_back(path); }
   // A system library every program using this one links, its own tests too: kpp's --lib -lNAME
   // (`systemLibrary("ssl")`), as Executable::systemLibrary; with a platform, only a build for it
   // (`systemLibrary("ssl", Platform::FreeBSD)`).
@@ -1073,6 +1112,19 @@ std::String describe(const Project& project)
     kppLines(out, "root", l.roots);
     kppLines(out, "test-root", l.testRoots);
     kppLines(out, "system-library", l.systemLibraries);
+    if (l.revision != 0)
+      kppLine(out, "revision", std::toString(l.revision));
+    kppLine(out, "summary", l.summary);
+    kppLine(out, "homepage", l.homepage);
+    kppLine(out, "repository", l.repository);
+    kppLines(out, "author", l.authors);
+    kppLine(out, "upstream-name", l.upstreamName);
+    kppLine(out, "upstream-version", l.upstreamVersion);
+    kppLine(out, "upstream-url", l.upstreamUrl);
+    kppLine(out, "upstream-sha256", l.upstreamSha256);
+    kppLine(out, "converter", l.converter);
+    kppLines(out, "supported-platform", l.platforms);
+    kppLines(out, "release-path", l.releasePaths);
     // Per option: `option NAME`, its type, its default (none when required: `option-required`), its
     // values and its description.
     for (const LibraryOption& o : l.options)

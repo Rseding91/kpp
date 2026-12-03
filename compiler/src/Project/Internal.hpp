@@ -131,6 +131,12 @@ namespace projects
     std::vector<Use> uses;
     std::vector<Option> options;
     std::vector<Found> used; // after resolveUses: itself and the libraries it uses (applyOptions)
+    // What its releases say beside its version (Release.cpp, kpp publish): the package revision, its page's
+    // lines, a port's upstream and converter, the platforms it supports (none: every one) and the paths its
+    // releases hold beside build.kpp, its roots and its readme and licence files.
+    std::string revision, summary, homepage, repository, converter;
+    std::vector<std::string> authors, platforms, releasePaths;
+    struct Upstream { std::string name, version, url, sha256; } upstream;
   };
 
   // A C or C++ library of the project (Project.kpp's CLibrary).
@@ -267,6 +273,7 @@ namespace projects
   bool describe(const fs::path& root, const Request& request, Description& out, const fs::path& cache = {});
   bool writeText(const fs::path& path, const std::string& text, const char* what);
   fs::path rooted(const fs::path& root, const std::string& path);
+  bool isInside(const fs::path& directory, const fs::path& path);
   bool versionNumbers(const std::string& text, std::vector<unsigned long>& numbers);
   bool resolveUses(const fs::path& project, const fs::path& by, const std::vector<Use>& uses, const Request& request,
                    std::vector<Found>& found, std::vector<ProjectLibrary>& libraries);
@@ -329,6 +336,8 @@ namespace projects
   int generate(const fs::path& root, const Description& d, const Request& request);
   // Measure.cpp
   int measureProject(const fs::path& root, int argc, char** argv);
+  // Release.cpp
+  int publishLibrary(const fs::path& root, int argc, char** argv);
   // Menu.cpp
   int newProject(const fs::path& directory);
   std::string ask(const char* prompt);

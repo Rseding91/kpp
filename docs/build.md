@@ -625,14 +625,17 @@ void build(Project& project)
   library that needs a newer one. A kpp built outside a git checkout has no version: a library with a
   `minimumKpp` is then an error, not a guess. (Until 2026-11-03 the version compared was a constant,
   0.1.0, so every library needing 0.2 was refused.)
-- **Fields decided on 2026-12-03, not built yet** (library-registry.md, "The libraries the game uses,
-  on kpp.net"): `revision`, the package revision (0 when not given; a port's version is upstream's,
-  `zlib 1.3.2#1`); `upstream(NAME, VERSION, URL, SHA256)`, where a port's code comes from;
-  `converter`, the kpp version whose converter wrote a port's sources; `targets(...)`, the platforms
-  a release supports (a build for another is an error naming the library); `cInclude(DIR)`, a C
-  include directory inside the library's own directory, for its imports and its users' (one outside
-  it is an error, as for roots); `summary`, `homepage`, `repository` (optional) and `authors`, for
-  the library's page. A library's name is an identifier: lowercase letters, digits and `_`.
+- **Fields decided on 2026-12-03** (library-registry.md, "The libraries the game uses, on kpp.net"),
+  built on 2026-12-03 apart from `cInclude`: `revision`, the package revision (0 when not given; a
+  port's version is upstream's, `zlib 1.3.2#1`); `upstream(NAME, VERSION, URL, SHA256)`, where a
+  port's code comes from; `converter`, the kpp version whose converter wrote a port's sources;
+  `targets({Platform::Windows, Platform::Linux})`, the platforms it supports: a program built for
+  another that uses it is an error naming it, before anything compiles (tests/project.ps1, section
+  publish); `summary`, `homepage`, `repository` (optional, https:// URLs) and `author(NAME)`, for
+  the library's page; `release(PATH)`, what its releases hold beside what they always do ("Publishing
+  a library" below). Not built yet: `cInclude(DIR)`, a C include directory inside the library's own
+  directory, for its imports and its users' (one outside it is an error, as for roots). A library's
+  name is an identifier; a registry name is lowercase letters, digits and `_`.
 - **Using one:** `project.use("json")` for every executable, `game.use("json")` for one, and
   `json.use("base64")` in a library. `use("json", "0.2")` also states the lowest version that will
   do; a lower one is an error. `use("json", local("../json"))` gives the library's directory,
@@ -706,6 +709,57 @@ void build(Project& project)
 `Project::library(path)`, the C link file, is now `Project::linkFile(path)` (and
 `Executable::linkFile`; `Executable::library` stays its older name until factorio-in-kpp's
 build.kpp moves).
+
+#### Publishing a library (2026-12-03, into a store in a directory)
+
+`kpp publish --store DIR` in a library's directory makes a release of it and writes it into the store
+at DIR, laid out as kpp.net's will be ([kppnet/registry/layout.md](../kppnet/registry/layout.md)).
+kpp.net's own publishing, `registry.cgi`, comes after phase 0 (library-registry.md, "The libraries the
+game uses, on kpp.net"); until then `kpp publish` without `--store` says so. `kpp publish NAME`
+names the library when build.kpp declares several. Tested by tests/project.ps1, section publish.
+
+```
+kpp publish --store D:\store --key C:\Users\me\.ssh\id_ed25519
+kpp: testing zlib (debug)
+kpp: signing zlib 1.3.2#1 with C:\Users\me\.ssh\id_ed25519 (SHA256:gQ2u3T...)
+kpp: published zlib 1.3.2#1 (sha256-tree:84a9...) into D:\store
+```
+
+- **What a release holds:** build.kpp, the library's roots, the paths `release(PATH)` names, and the
+  files at its top whose names start with README, LICENSE, LICENCE, COPYING, NOTICE, AUTHORS or
+  CHANGELOG (in any letter case). Left out: anything whose name starts with a dot (`.git`), the
+  test roots unless `release()` names them, and at the top `build/`, `libraries/` (the libraries it
+  uses, which are releases of their own) and build.kpp.user. A symbolic link or another file that is
+  not a regular one, two paths that differ only in letter case, a prebuilt binary (`.exe`, `.dll`,
+  `.so`, `.lib`, `.a`, `.o`, `.obj`, `.pdb`...) and a path `release()` or a root names that the
+  release would leave out are errors. A release has at most 65535 files and 64 MiB.
+- **Its tree hash** is the registry's: tree_hash.py's manifest of those files, as stored (a line per
+  file: SHA-256, size, path), and the SHA-256 of the manifest. kpp computes it itself and agrees with
+  tree_hash.py byte for byte (the test unpacks the archive and hashes it with tree_hash.py).
+- **Its archive** is a zip of those files in the manifest's order, dated 1980-01-01, stored without
+  compression for now (compression comes with kpp's downloads). Packing the same files gives the
+  same bytes.
+- **Checked before anything is built:** a registry name; a version of three numbers and a revision
+  of 0 or more; an SPDX `license` (its form; whether each identifier is on SPDX's list is not
+  checked) and a licence file (LICENSE, LICENCE or COPYING) at the top; https:// URLs; all four of
+  `upstream()`'s values, its SHA-256 as 64 lowercase hex digits; no `use()` by `local(...)`, which
+  its users do not have (a published library names a registry library: `use("zlib", "1.3")`). The
+  release comes after the store's last one of the library, by version then revision: the same one
+  again, or an older one, is an error. A new revision of a version keeps every option of the
+  version's last revision, of the same type: one taken away or changed is an error, unless
+  `--breaking` says a kpp language change forced it (the index entry then has `"breaking": true`).
+  The exported names are not compared yet: `kpp --exports` is not built.
+- **Then its tests run** (`kpp --test` of the library, in debug); a failure publishes nothing.
+- **The signature:** `kpp publish` signs the release's name, version, revision and tree hash (the text
+  in layout.md, ".sig") with the maintainer's SSH key through OpenSSH's `ssh-keygen -Y sign`, in the
+  namespace `kpp-release`. The key is `--key FILE`, else `KPP_PUBLISH_KEY`, else `~/.ssh/id_ed25519`,
+  and an Ed25519 one (`ed25519-sk` for a hardware key): another type is an error. ssh-keygen asks for
+  the key's passphrase itself. kpp.net will check the signature against the library's maintainers'
+  keys; in a store in a directory, the index entry's `publisher` is the key's fingerprint.
+- **Into the store,** in this order: the archive, its manifest and the signature under
+  `archives/HH/HEX` (write once: an archive already there is kept), the library's `index/NAME.json`
+  with the release added, `index/config.json` when the store is new, and a line of `log/YYYY-MM.jsonl`.
+  Each file is written whole through a temporary file and a rename.
 
 #### Library options (decided 2026-11-01, working now)
 
@@ -1010,7 +1064,7 @@ with its tree hash checked; offline, a release missing from the cache is an erro
 | `kpp vendor [NAMES]` | copies locked releases into `libraries/NAME` and records the copies in build.lock |
 | `kpp diff NAME` | the copy's changes against the release it came from, to review them or send them to the library's maintainers |
 | `kpp update [NAMES]` | moves each library to its newest release within its major that this kpp can build (minimumKpp), skipping yanked ones. A copy's changes are carried over by a three-way merge with the old release as the base; a conflict is marked in the file as git marks one, and the command ends with exit code 1; `--overwrite` drops the changes. It prints every change: version, revision, licence, options and exported names. `--check` only reports, with exit code 1 when something is newer |
-| `kpp publish` | in a library's directory: builds and tests it, packs the release, signs it with the maintainer's SSH key and sends it to kpp.net; `--store DIR` writes it into a store in a directory |
+| `kpp publish` | in a library's directory: builds and tests it, packs the release, signs it with the maintainer's SSH key and sends it to kpp.net; `--store DIR` writes it into a store in a directory (built 2026-12-03: "Publishing a library" above) |
 | `kpp owner`, `kpp yank` | add, remove and list a library's maintainers; yank a release with a reason; signed as `kpp publish` is |
 | `--locked` | for buildbot and CI: any change to build.lock is an error |
 

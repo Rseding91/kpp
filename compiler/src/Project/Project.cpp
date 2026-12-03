@@ -31,6 +31,16 @@ int runProject(int argc, char** argv, CompileFunction compile)
     fs::current_path(root, currentPathError);
     return measureProject(root, argc, argv);
   }
+  if (argc >= 2 && strcmp(argv[1], "publish") == 0 && !options)
+  {
+    if (root.empty())
+    {
+      fprintf(stderr, "error: kpp publish publishes a library, and there is no build.kpp here or above\n");
+      return 2;
+    }
+    fs::current_path(root, currentPathError);
+    return publishLibrary(root, argc, argv);
+  }
   if (argc == 1 && !options)
   {
     bool asking = interactiveInput();

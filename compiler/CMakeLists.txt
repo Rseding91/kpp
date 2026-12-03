@@ -90,6 +90,7 @@ add_executable(kpp
   src/Project/IdeProjects.cpp
   src/Project/Measure.cpp
   src/Project/Menu.cpp
+  src/Project/Release.cpp
   src/Project/Steps.cpp
   src/Project/UserSettings.cpp
   src/tests.cpp

@@ -139,6 +139,10 @@ builds as kpp, the conversions checked on Linux (png, curl, SDL3, sdl3_mixer, li
 ones (imgui, re2, open_vcdiff, crc32fast). CommonUtil, Agui, Wube's Lua, kpp-native, glad and the binary
 SDKs stay in the game.
 
+**Built so far:** phase 0's first step (2026-12-03), the release fields in build.kpp (`revision`,
+`upstream`, `converter`, `targets`, `summary`, `homepage`, `repository`, `author`, `release`), the tree
+hash in kpp and `kpp publish --store DIR`, signed ([build.md](build.md), "Publishing a library").
+
 ## What exists today
 - `kpp` takes the program's files, compiles the standard library from source with every program
   (`--std DIR`, `--no-std`), and links C libraries given with `--lib`; `extern "C" import "h.h";`
