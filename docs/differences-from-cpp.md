@@ -217,6 +217,15 @@ template<class T> std::Optional<std::String> structToCode(const T& value)
 when (config::timeMeasuring) TimeMeasurer timer("buildPhase");
 ```
 
+### The system's version: `std::osAtLeast` (built)
+
+- **C++:** clang's `__builtin_available(macOS 10.15, *)` (Objective-C's `@available`), a compiler built-in
+  with its own syntax.
+- **kpp:** a library function, `std::osAtLeast(std::MacOS(10, 15))`: true on macOS of that version or
+  later and on every other system. The same check at run time on a Mac; the constant `true` elsewhere.
+- **Why:** it needs no syntax of its own. clang's warning for a use without the check is not there.
+- **See:** [stdlib/osversion.md](stdlib/osversion.md); spec `library/os_at_least`.
+
 ### `assert`, `conditional` and `CallerLocation` (built)
 
 - **C++:** macros: `assert`, logging macros that vanish, `__FILE__` and `__LINE__`, or

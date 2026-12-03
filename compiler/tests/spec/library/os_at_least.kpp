@@ -1,0 +1,7 @@
+// spec: std::osAtLeast(std::MacOS(major, minor, patch)) is true where the program runs on macOS of that version or a later one, and on every other system (C's `__builtin_available(macOS 10.15, *)`): `true true true`, and `true true false` on a Mac, where no macOS 999 runs it
+// found by a Factorio Mac developer's list (2026-11-23): the Metal back end asks the system's version 21 times before it uses what an older macOS has not got
+int main()
+{
+  std::println(std::osAtLeast(std::MacOS(10, 13)), " ", std::osAtLeast(std::MacOS(11)), " ", std::osAtLeast(std::MacOS(999, 1, 2)));
+  return 0;
+}

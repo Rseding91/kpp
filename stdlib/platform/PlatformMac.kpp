@@ -27,6 +27,11 @@ namespace posix
 
 namespace platform
 {
+  // The check behind clang's __builtin_available, compiler-rt's, which the link's clang brings on a Mac
+  // (libclang_rt.osx.a; platform 1 is macOS): it asks the system once and compares.
+  extern "C" i32 __isPlatformVersionAtLeast(u32 platform, u32 major, u32 minor, u32 patch);
+  bool macosAtLeast(i32 major, i32 minor, i32 patch) { return __isPlatformVersionAtLeast(1, u32(major), u32(minor), u32(patch)) != 0; }
+
   // The clocks' ids (time.h's clockid_t; clock_gettime is there from macOS 10.12).
   const i32 clockRealtime = 0;
   const i32 clockMonotonic = 6;

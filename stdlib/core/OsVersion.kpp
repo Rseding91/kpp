@@ -1,0 +1,20 @@
+// Whether the system the program runs on is a version or later (docs/stdlib/osversion.md): what C, C++ and
+// Objective-C code for Apple's systems writes `__builtin_available(macOS 10.15, *)` and `@available` for,
+// before it touches something an older system has not got. The check is the platform's (PlatformMac.kpp).
+
+// macOS MAJOR.MINOR.PATCH: `std::MacOS(10, 15)`, `std::MacOS(11)`.
+struct MacOS
+{
+  i32 major = 0;
+  i32 minor = 0;
+  i32 patch = 0;
+};
+
+// True where the program runs on macOS of that version or a later one, and on every other system (C's `*`:
+// a system the check does not name has nothing to wait for). A constant on those other systems.
+bool osAtLeast([[maybe_unused]] MacOS version)
+{
+  if constexpr (config::platform != Platform::Mac)
+    return true;
+  return platform::macosAtLeast(version.major, version.minor, version.patch);
+}

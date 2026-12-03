@@ -7232,6 +7232,12 @@ everything). kovarex, 2026-11-25, after the options were laid out: "Ok, so do it
   library.
 - **Not yet:** the default on a Mac (still lld: the option is asked for), `--lto full` and `--via-cpp` with
   it (errors), an iOS target.
+- **The system's version (decided by kovarex, 2026-12-03: "yea, the name is ok"):** clang's
+  `__builtin_available(macOS 10.15, *)` is the library's `std::osAtLeast(std::MacOS(10, 15))`: true on macOS of
+  that version or later and on every other system, the same run-time check on a Mac (compiler-rt's, which the
+  link's clang brings), the constant `true` elsewhere. iOS becomes a second argument with the iOS target. The
+  game's Metal back end asks 21 times, 13 of which decide something on an Intel Mac. docs/stdlib/osversion.md;
+  spec library/os_at_least.
 - **Apple's C framework headers through the C import (2026-12-03):** the first imports on CI's Mac
   (2026-11-25) stopped at three things, each fixed. A macro whose body is a pragma (CoreFoundation's
   `CF_IMPLICIT_BRIDGING_DISABLED`, `_Pragma("clang arc_cf_code_audited end")`) is no constant and is no

@@ -35,6 +35,7 @@ Files:
 - [Atomic](atomic.md): values that threads share without locks; Atomic<SharedPtr<T>>.
 - [Limits](limits.md): the properties of the arithmetic types (std::numeric_limits), and Endian (std::endian).
 - [Time](time.md): Duration, TimePoint, SteadyClock, SystemClock (std::chrono).
+- [The system's version](osversion.md): osAtLeast(MacOS(10, 15)), for `__builtin_available`.
 - [Views](views.md): Subrange, iotaView, transformView, reverseView, takeView, filterView (std::views,
   std::ranges::subrange).
 - [Span](span.md): a view of contiguous elements, of a fixed extent or any length (std::span), and
