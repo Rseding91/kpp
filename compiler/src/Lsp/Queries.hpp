@@ -279,6 +279,19 @@ struct Queries
 
   std::string qualified(Decl* d) { return shownName(this->server.qualifiedNameShown(this->program, d)); }
 
+  // What an answer about the declarations a name found calls them: their one qualified name (Radar::getPictureBox is
+  // Entity::getPictureBox, which Radar inherits; overloads share theirs), else the name as written.
+  std::string named(const std::vector<Decl*>& found, const std::string& name)
+  {
+    std::string one;
+    for (Decl* d : found)
+      if (std::string q = this->qualified(d); one.empty())
+        one = q;
+      else if (q != one)
+        return name;
+    return one.empty() ? name : one;
+  }
+
   // A declaration's kind and qualified name, as an answer's line starts: `function Box::grow`, `test Counting::Empty`,
   // `suite Counting`.
   std::string title(Decl* d)
@@ -1108,7 +1121,7 @@ struct Queries
     std::sort(rows.begin(), rows.end(), [](const auto& a, const auto& b)
               { return std::tie(a.second->path, a.second->line, a.first) < std::tie(b.second->path, b.second->line, b.first); });
     std::string verb = access.empty() ? "use" : access;
-    std::string out = std::to_string(rows.size()) + (rows.size() == 1 ? " function " + verb + "s " : " functions " + verb + " ") + name;
+    std::string out = std::to_string(rows.size()) + (rows.size() == 1 ? " function " + verb + "s " : " functions " + verb + " ") + this->named(found, name);
     size_t shown = std::min(rows.size(), limit);
     for (size_t k = 0; k < shown; ++k)
     {
@@ -1388,14 +1401,15 @@ struct Queries
       return text;
     };
     std::string out;
+    std::string target = this->named(found, name);
     if (reached.empty())
-      out = "no test reaches " + name +
+      out = "no test reaches " + target +
             (functions ? "; " + std::to_string(functions) + (functions == 1 ? " function uses" : " functions use") + " it, at any depth" : std::string());
     else if (!direct.empty())
-      out = counted(direct) + (direct.size() == 1 ? " reaches " : " reach ") + name +
+      out = counted(direct) + (direct.size() == 1 ? " reaches " : " reach ") + target +
             (throughVirtual.empty() ? std::string() : "; " + counted(throughVirtual) + " more only through calls of virtual functions");
     else
-      out = counted(throughVirtual) + (throughVirtual.size() == 1 ? " reaches " : " reach ") + name +
+      out = counted(throughVirtual) + (throughVirtual.size() == 1 ? " reaches " : " reach ") + target +
             " only through calls of virtual functions, which run it only for some objects";
     // Each test, or when they are more than limit, their suites.
     auto list = [&](const std::vector<const Reached*>& rows)

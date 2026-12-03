@@ -240,6 +240,12 @@ note: grow appears in 2 places where the compiler resolved nothing (references l
 (file scope)  src/ShapeTests.kpp:3
 totalArea  src/main.kpp:7
 
+> callers geometry::Circle::grow
+2 functions use geometry::Shape::grow
+geometry::Square::grow  src/geometry/Square.kpp:19
+main  src/main.kpp:26
+note: grow appears in 2 places where the compiler resolved nothing (references lists them)
+
 > callers Stock::boxes
 3 functions use Stock::boxes
 Stock::add  src/Stock.kpp:10  (2 uses, writes)
@@ -350,6 +356,10 @@ no test reaches Box::stacked; 1 function uses it, at any depth
 > tests Nothing
 nothing is named Nothing
 [exit 1]
+
+> tests geometry::Circle::grow
+no test reaches geometry::Shape::grow; 2 functions use it, at any depth
+note: grow appears in 2 places where the compiler resolved nothing (references lists them)
 
 > outline src/BoxTests.kpp
 src/BoxTests.kpp: 6 declarations
