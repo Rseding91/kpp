@@ -628,16 +628,18 @@ void build(Project& project)
   `minimumKpp` is then an error, not a guess. (Until 2026-11-03 the version compared was a constant,
   0.1.0, so every library needing 0.2 was refused.)
 - **Fields decided on 2026-12-03** (library-registry.md, "The libraries the game uses, on kpp.net"),
-  built on 2026-12-03 apart from `cInclude`: `revision`, the package revision (0 when not given; a
+  built on 2026-12-03: `revision`, the package revision (0 when not given; a
   port's version is upstream's, `zlib 1.3.2#1`); `upstream(NAME, VERSION, URL, SHA256)`, where a
   port's code comes from; `converter`, the kpp version whose converter wrote a port's sources;
   `targets({Platform::Windows, Platform::Linux})`, the platforms it supports: a program built for
   another that uses it is an error naming it, before anything compiles (tests/project.ps1, section
   publish); `summary`, `homepage`, `repository` (optional, https:// URLs) and `author(NAME)`, for
   the library's page; `release(PATH)`, what its releases hold beside what they always do ("Publishing
-  a library" below). Not built yet: `cInclude(DIR)`, a C include directory inside the library's own
-  directory, for its imports and its users' (one outside it is an error, as for roots). A library's
-  name is an identifier; a registry name is lowercase letters, digits and `_`.
+  a library" below); `cInclude(DIR)` and `cInclude(DIR, Platform::Linux)`, a C include directory inside
+  the library's own directory (one outside it is an error, as for roots), which the C import searches for
+  the library's imports and those of every program that uses it, after the program's own directories,
+  and whose files are in every release (tests/project.ps1, section cinclude). A library's name is an
+  identifier; a registry name is lowercase letters, digits and `_`.
 - **Using one:** `project.use("json")` for every executable, `game.use("json")` for one, and
   `json.use("base64")` in a library. `use("json", "0.2")` also states the lowest version that will
   do; a lower one is an error. `use("json", local("../json"))` gives the library's directory,
@@ -731,15 +733,16 @@ kpp: signing zlib 1.3.2#1 with C:\Users\me\.ssh\id_ed25519 (SHA256:gQ2u3T...)
 kpp: published zlib 1.3.2#1 (sha256-tree:84a9...) into D:\store
 ```
 
-- **What a release holds:** build.kpp, the library's roots, the paths `release(PATH)` names, and the
-  files at its top whose names start with README, LICENSE, LICENCE, COPYING, NOTICE, AUTHORS or
-  CHANGELOG (in any letter case). Left out: anything whose name starts with a dot (`.git`), the
-  test roots unless `release()` names them, and at the top `build/`, `libraries/` (the libraries it
-  uses, which are releases of their own), build.kpp.user and build.lock (the library's own pins: its
-  users choose the releases of the libraries it uses). A symbolic link or another file that is
-  not a regular one, two paths that differ only in letter case, a prebuilt binary (`.exe`, `.dll`,
-  `.so`, `.lib`, `.a`, `.o`, `.obj`, `.pdb`...) and a path `release()` or a root names that the
-  release would leave out are errors. A release has at most 65535 files and 64 MiB.
+- **What a release holds:** build.kpp, the library's roots, the paths `release(PATH)` names, its C
+  include directories (`cInclude`, every platform's), and the files at its top whose names start with
+  README, LICENSE, LICENCE, COPYING, NOTICE, AUTHORS or CHANGELOG (in any letter case). Left out:
+  anything whose name starts with a dot (`.git`), the test roots unless `release()` names them, and at
+  the top `build/`, `libraries/` (the libraries it uses, which are releases of their own),
+  build.kpp.user and build.lock (the library's own pins: its users choose the releases of the
+  libraries it uses). A symbolic link or another file that is not a regular one, two paths that
+  differ only in letter case, a prebuilt binary (`.exe`, `.dll`, `.so`, `.lib`, `.a`, `.o`, `.obj`,
+  `.pdb`...) and a path `release()`, a root or a C include directory names that the release would
+  leave out are errors. A release has at most 65535 files and 64 MiB.
 - **Its tree hash** is the registry's: tree_hash.py's manifest of those files, as stored (a line per
   file: SHA-256, size, path), and the SHA-256 of the manifest. kpp computes it itself and agrees with
   tree_hash.py byte for byte (the test unpacks the archive and hashes it with tree_hash.py).

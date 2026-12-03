@@ -147,7 +147,8 @@ DIR`), with build.lock, kpp's read-only cache of releases, minimal version selec
 ([build.md](build.md), "build.lock and the copies"); its third (2026-12-03), a project's copies of releases:
 `kpp vendor` and `kpp diff` (the same section); its fourth (2026-12-03), `kpp update`: each library to its newest
 release within its major, a copy's changes carried over by a three-way merge, its conflicts marked as git marks
-them, `--check` and `--overwrite` (the same section).
+them, `--check` and `--overwrite` (the same section); and a library's own C include directories, `cInclude`
+([build.md](build.md), "kpp libraries").
 
 ## What exists today
 - `kpp` takes the program's files, compiles the standard library from source with every program

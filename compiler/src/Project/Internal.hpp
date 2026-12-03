@@ -129,6 +129,7 @@ namespace projects
     bool thisReference = false; // its sources written with `this` the object (design.md 23d), whoever uses it
     std::vector<std::string> roots, testRoots;
     std::vector<std::string> systemLibraries; // NAME or PLATFORM NAME (Library::systemLibrary)
+    std::vector<std::string> cIncludes; // PATH or PLATFORM PATH, inside its directory (Library::cInclude)
     std::vector<ProjectLibrary> kppLibraries;
     std::vector<Use> uses;
     std::vector<Option> options;
@@ -398,6 +399,7 @@ namespace projects
   // CLibraryBuild.cpp
   LibraryTarget libraryTarget(const Program& p, const Request& request);
   std::vector<std::string> forPlatform(const std::vector<std::string>& entries, const std::string& platform);
+  std::string entryPath(const std::string& entry); // an entry's path or name without forPlatform's "PLATFORM " before it
   fs::path clibDirectory(const fs::path& root, const std::vector<std::string>& cFlags, const std::string& platform = "windows");
   std::vector<std::string> libraryFlags(const Program& p, const Request& request);
   fs::path libraryDirectory(const fs::path& root, const CLibrary& c, const std::vector<std::string>& cFlags, const std::string& platform = "windows");

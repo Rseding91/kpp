@@ -57,6 +57,16 @@ namespace projects
   // A C library's entries (sources, includes, defines...) for one platform: an entry build.kpp gave
   // with a platform (`define("_GNU_SOURCE", Platform::Linux)`, kept as "linux _GNU_SOURCE", as
   // systemLibrary's are) only for that platform, without it; every other entry for every platform.
+  std::string entryPath(const std::string& entry)
+  {
+    size_t blank = entry.find(' ');
+    if (blank != std::string::npos)
+      for (const PlatformName& p : platformNames)
+        if (entry.compare(0, blank, p.name) == 0)
+          return entry.substr(blank + 1);
+    return entry;
+  }
+
   std::vector<std::string> forPlatform(const std::vector<std::string>& entries, const std::string& platform)
   {
     std::vector<std::string> out;

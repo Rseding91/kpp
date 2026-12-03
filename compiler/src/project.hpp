@@ -61,6 +61,7 @@ struct ProjectLibrary
   std::vector<std::string> systemLibraries; // what a program using it links: NAME or PLATFORM NAME (Library::systemLibrary)
   bool thisReference = false; // its sources written with `this` the object (design.md 23d), whoever uses it
   std::vector<std::string> platforms; // the platforms it supports (Library::targets: windows, linux, mac, freebsd); none: every one
+  std::vector<std::string> cIncludes; // the C import's include directories it gives (Library::cInclude): absolute, PATH or PLATFORM PATH
 };
 struct ProjectCell
 {

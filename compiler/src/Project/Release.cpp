@@ -598,6 +598,9 @@ namespace projects
     for (const std::string& r : l.releasePaths)
       if (!collected.add(r, "its release path", error))
         return fail(file + ": " + error);
+    for (const std::string& c : l.cIncludes) // (every platform's)
+      if (!collected.add(entryPath(c), "its C include directory", error))
+        return fail(file + ": " + error);
     bool licence = false;
     for (fs::directory_iterator it(root, ec), last; !ec && it != last; it.increment(ec))
     {

@@ -33,7 +33,7 @@ function Kpp([string[]]$arguments)
 
 # The sections, each started as `project.ps1 -Section NAME`, its output kept and shown in this order,
 # its exit code its failures; one that stops on an error of its own (not a Fail) is a failure too.
-$sections = 'basic', 'clibs', 'libraries', 'syslibs', 'matrix', 'sanitize', 'outside', 'runfile', 'measure', 'paths', 'readonly', 'linkinputs', 'pch', 'buildinfo', 'commands', 'usersettings', 'publish', 'registry', 'copies', 'update'
+$sections = 'basic', 'clibs', 'libraries', 'syslibs', 'matrix', 'sanitize', 'outside', 'runfile', 'measure', 'paths', 'readonly', 'linkinputs', 'pch', 'buildinfo', 'commands', 'usersettings', 'publish', 'registry', 'copies', 'update', 'cinclude'
 function Run([string]$name) { return $Section -eq $name }
 if (-not $Section)
 {
@@ -1988,5 +1988,60 @@ if (Run 'update')
     if ($code -ne 1 -or $output -notmatch 'the project uses no registry library nothing') { Fail "kpp update of no library: exit $code`n$output" }
   }
   finally { Pop-Location }
+}
+# A library's C include directories (Library::cInclude, docs/build.md "kpp libraries"): inside its directory, in its
+# releases, searched by its imports and by those of the program using it, another platform's left out, and one outside
+# its directory an error. Written to run on Linux too (pwsh project.ps1 -KppExe compiler/build/kpp -Section cinclude).
+if (Run 'cinclude')
+{
+  $onWindows = $env:OS -eq 'Windows_NT'
+  $here = if ($onWindows) { 'Windows' } elseif ($IsMacOS) { 'Mac' } elseif ((uname) -eq 'FreeBSD') { 'FreeBSD' } else { 'Linux' }
+  $other = if ($onWindows) { 'Linux' } else { 'Windows' }
+  $root = Join-Path $work 'cinclude'
+  $store = Join-Path $root 'store'
+  $env:KPP_LIBRARY_CACHE = Join-Path $root 'cache'
+  New-Item -ItemType Directory -Force $root | Out-Null
+  $key = NewTestKey $root
+  # stars: its headers in include/, a header of this platform's in include/here and another platform's of the same
+  # name in include/elsewhere, which would stop the import with its #error; the directory is no root of the library.
+  $include = Join-Path (Join-Path $root 'lib-stars') 'include'
+  New-Item -ItemType Directory -Force (Join-Path $include 'here'), (Join-Path $include 'elsewhere') | Out-Null
+  Set-Content (Join-Path $include 'stars.h') '#define STARS_COUNT 3'
+  Set-Content (Join-Path (Join-Path $include 'here') 'stars_extra.h') '#define STARS_EXTRA 1'
+  Set-Content (Join-Path (Join-Path $include 'elsewhere') 'stars_extra.h') "#error another platform's header"
+  $more = "  l.cInclude(`"include/elsewhere`", Platform::$other);`n  l.cInclude(`"include`");`n  l.cInclude(`"include/here`", Platform::$here);`n"
+  $source = "extern `"C`" import `"stars.h`";`nextern `"C`" import `"stars_extra.h`";`n`nstd::String stars()`n{`n  std::String text;`n" +
+            "  for (i32 i = 0; i < STARS_COUNT + STARS_EXTRA; ++i)`n    text << `"*`";`n  return text;`n}"
+  PublishLibrary 'stars' '1.0.0' $more $source
+  $app = Join-Path $root 'app'
+  SetApp $app "  project.use(`"stars`");`n" 'stars::stars(), " ", STARS_COUNT'
+  Set-Content (Join-Path $app (Join-Path 'src' 'imports.kpp')) 'extern "C" import "stars.h";'
+  Push-Location $app
+  try
+  {
+    $output = (Kpp @('--no-server', '--registry', $store, 'app', '--run')) -join "`n"
+    if ($code -ne 0 -or $output -notmatch '(?m)^\*\*\*\* 3$') { Fail "a program using a library with C include directories: exit $code`n$output" }
+    $release = @(Get-ChildItem -Directory (Join-Path $env:KPP_LIBRARY_CACHE 'stars-1.0.0-*') -ErrorAction SilentlyContinue)
+    $headers = if ($release.Count -eq 1) { @(Get-ChildItem -Recurse -File (Join-Path $release[0].FullName 'include') | ForEach-Object { $_.Name }) } else { @() }
+    if ($headers.Count -ne 3) { Fail "the release of stars holds $($headers.Count) of its 3 headers: $($headers -join ', ')" }
+    # The project's copy: its include directories are the copy's.
+    $output = (Kpp @('vendor', 'stars')) -join "`n"
+    if ($code -ne 0) { Fail "kpp vendor stars: exit $code`n$output" }
+    Set-Content (Join-Path $app (Join-Path 'libraries' (Join-Path 'stars' (Join-Path 'include' 'stars.h')))) '#define STARS_COUNT 4'
+    $output = (Kpp @('--no-server', '--locked', 'app', '--run')) -join "`n"
+    if ($code -ne 0 -or $output -notmatch '(?m)^\*\*\*\*\* 4$') { Fail "a program using a copy of a library with C include directories: exit $code`n$output" }
+  }
+  finally { Pop-Location }
+  # A C include directory outside the library's directory.
+  $outside = Join-Path $root 'lib-outside'
+  New-Item -ItemType Directory -Force (Join-Path $outside 'src') | Out-Null
+  Set-Content (Join-Path $outside 'build.kpp') "void build(Project& project)`n{`n  Library& l = project.library(`"outside`");`n  l.version = `"1.0.0`";`n  l.license = `"MIT`";`n  l.cInclude(`"../lib-stars/include`");`n}"
+  Set-Content (Join-Path $outside (Join-Path 'src' 'outside.kpp')) 'i32 answer() { return 42; }'
+  Set-Content (Join-Path $outside 'LICENSE') 'MIT License, a test library'
+  Push-Location $outside
+  try { $output = (Kpp @('publish', '--store', $store, '--key', $key, '--no-server')) -join "`n" }
+  finally { Pop-Location }
+  if ($code -eq 0 -or $output -notmatch "the library outside's C include directory \.\./lib-stars/include is outside its directory")
+  { Fail "a library's C include directory outside its directory: exit $code`n$output" }
 }
 exit $failed

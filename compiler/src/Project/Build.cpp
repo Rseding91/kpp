@@ -147,8 +147,17 @@ namespace projects
     // The C import's include directories, another platform's left out (cInclude(path, Platform),
     // kept as "PLATFORM PATH").
     std::string platform = targetPlatform(p, request);
+    std::vector<std::string> cIncludes;
     for (const std::string& c : forPlatform(p.cIncludes, platform))
-      args.push_back("--cinclude"), args.push_back(rooted(root, c).string());
+      cIncludes.push_back(rooted(root, c).string());
+    // Then those of the kpp libraries it uses (Library::cInclude: inside each one's directory, absolute already), each
+    // once.
+    for (const ProjectLibrary& l : p.kppLibraries)
+      for (const std::string& c : forPlatform(l.cIncludes, platform))
+        if (std::find(cIncludes.begin(), cIncludes.end(), c) == cIncludes.end())
+          cIncludes.push_back(c);
+    for (const std::string& c : cIncludes)
+      args.push_back("--cinclude"), args.push_back(c);
     for (const std::string& l : p.libraries)
       args.push_back("--lib"), args.push_back(l[0] == '-' ? l : rooted(root, l).string());
     for (const std::string& n : p.natvis)

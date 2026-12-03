@@ -2167,16 +2167,18 @@ constant; the interpreter runs memcpy, memmove, memset, memcmp, memchr, strcmp a
 its own values), and its steps and memory are bounded. Its one output is the description text, which
 kpp parses; a used library's description is untrusted, since its build.kpp may overload projectlib's
 helpers and write any text. Of a used library's description kpp takes only its library section (name,
-version, licence, minimum kpp, roots, use(), system libraries, options, unscoped, thisReference): its
-executables, configurations, before- and after-build commands, debug commands, compiler and linker
-arguments, C include directories and `kpp measure` commands are the project's own build.kpp's alone,
-and a used library that declares C libraries is an error. (Decided 2026-12-03, not built yet: a used library
-may give C include directories inside its own directory, `cInclude`, for its imports and its users',
-checked as its roots are; section 35.) What it could still point kpp at is checked
+version, licence, minimum kpp, roots, use(), system libraries, options, unscoped, thisReference, and its
+C include directories, `cInclude`, decided and built on 2026-12-03, section 35): its executables,
+configurations, before- and after-build commands, debug commands, compiler and linker arguments, the
+project's C include directories and `kpp measure` commands are the project's own build.kpp's alone,
+and a used library that declares C libraries is an error. What it could still point kpp at is checked
 (Project/Describe.cpp; tests/project.ps1, section libraries):
 - A library's roots and test roots are inside its directory, after links and junctions are followed;
   one outside is an error before any file of it is read (it would put any directory's .kpp files into
   the program).
+- A library's C include directories (`cInclude`) are inside its directory too, checked the same way: the
+  C import reads headers from them for every program that uses the library (one outside would let it
+  read any directory's headers).
 - A system library (`systemLibrary(NAME)`) is a name: letters, digits, `_ . + -`, not starting with
   `-`, optionally after one `:` (`:libssl.a`); kpp passes it to the linker as `-lNAME`, and a path or
   a name read as an option is an error, for a project's own too.
@@ -4513,8 +4515,8 @@ compiler, but an ecosystem". His answers to the proposal, and its recommendation
 - **The order:** phase 0 in kpp with a store in a directory, the zlib and minizip pilot, kpp.net's service (a thread
   of its own), the first release on kpp.net with kovarex's OK, then the rest of the game's libraries. Built so far
   (2026-12-03): `kpp publish --store DIR`, builds reading such a store (`--registry DIR`) with build.lock, kpp's
-  cache of releases and `--locked`, and a project's copies of releases (`kpp vendor`, `kpp diff`, `kpp update` with
-  its three-way merge); build.md has their forms.
+  cache of releases and `--locked`, a project's copies of releases (`kpp vendor`, `kpp diff`, `kpp update` with
+  its three-way merge) and a library's `cInclude`; build.md has their forms.
 
 Details, and the rules it changed: [library-registry.md](library-registry.md), "The libraries the game uses, on
 kpp.net"; [build.md](build.md), "build.lock and the copies"; [kppnet/registry/layout.md](../kppnet/registry/layout.md).

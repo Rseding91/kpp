@@ -477,6 +477,7 @@ struct Library
   std::String converter;
   std::Vector<std::String> platforms;    // targets()'s: the platforms it supports (windows, linux, mac, freebsd); none: every one
   std::Vector<std::String> releasePaths; // release()'s: what its releases hold beside build.kpp, its roots and its readme and licence files
+  std::Vector<std::String> cIncludes;    // cInclude()'s: C include directories inside its directory, PATH or PLATFORM PATH
 
   void root(std::StringView path) { this.roots.push_back(path); }
   void test(std::StringView path) { this.testRoots.push_back(path); }
@@ -502,6 +503,11 @@ struct Library
   // A file or directory its releases hold beside the ones they always do (`release("docs")`), relative to its
   // directory and inside it.
   void release(std::StringView path) { this.releasePaths.push_back(path); }
+  // A directory inside the library's own that the C import searches, for the library's imports and those of every
+  // program using it (`cInclude("include")`: its C headers), its files in every release; with a platform, only a
+  // build for it (`cInclude("include/linux", Platform::Linux)`).
+  void cInclude(std::StringView path) { this.cIncludes.push_back(path); }
+  void cInclude(std::StringView path, Platform platform) { this.cIncludes.push_back(kppPlatformLibrary(path, platform)); }
   // A system library every program using this one links, its own tests too: kpp's --lib -lNAME
   // (`systemLibrary("ssl")`), as Executable::systemLibrary; with a platform, only a build for it
   // (`systemLibrary("ssl", Platform::FreeBSD)`).
@@ -1125,6 +1131,7 @@ std::String describe(const Project& project)
     kppLine(out, "converter", l.converter);
     kppLines(out, "supported-platform", l.platforms);
     kppLines(out, "release-path", l.releasePaths);
+    kppLines(out, "cinclude", l.cIncludes);
     // Per option: `option NAME`, its type, its default (none when required: `option-required`), its
     // values and its description.
     for (const LibraryOption& o : l.options)

@@ -379,6 +379,16 @@ namespace projects
                     file.c_str(), l.name.c_str(), r.c_str(), fs::absolute(root, ec).lexically_normal().string().c_str());
             out.errors.push_back(r);
           }
+    // Its C include directories too (Library::cInclude), whose headers the C import reads for every program using it.
+    for (const KppLibrary& l : out.libraries)
+      for (const std::string& c : l.cIncludes)
+        if (!isInside(root, rooted(root, entryPath(c))))
+        {
+          fprintf(stderr, "%s: error: the library %s's C include directory %s is outside its directory %s: a library's C include "
+                          "directories are inside it\n",
+                  file.c_str(), l.name.c_str(), entryPath(c).c_str(), fs::absolute(root, ec).lexically_normal().string().c_str());
+          out.errors.push_back(c);
+        }
     // kpp's options and clang's flags a configuration or a cell gives: an allowlist (allowedKppOption, allowedClangFlag).
     std::vector<const Configuration*> withOptions;
     for (const Configuration& c : out.configurations)
@@ -656,6 +666,11 @@ namespace projects
       used.systemLibraries = library->systemLibraries;
       used.thisReference = library->thisReference;
       used.platforms = library->platforms;
+      for (const std::string& c : library->cIncludes) // (absolute, a platform's kept before it)
+      {
+        std::string path = entryPath(c);
+        used.cIncludes.push_back(c.substr(0, c.size() - path.size()) + rooted(directory, path).lexically_normal().string());
+      }
       fs::path buildFile = directory / "build.kpp";
       for (const std::string& r : library->roots)
       {
@@ -875,6 +890,7 @@ namespace projects
     p.roots.insert(p.roots.end(), l.testRoots.begin(), l.testRoots.end());
     p.kppLibraries = l.kppLibraries;
     p.systemLibraries = l.systemLibraries; // its own, which its tests link as its users do
+    p.cIncludes = l.cIncludes; // (relative to its directory, the project's)
     p.thisReference = l.thisReference;
     std::vector<std::string> allUsed;
     for (const Found& f : l.used)
