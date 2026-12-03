@@ -64,7 +64,8 @@ lib/clang/19/lib/x86_64-unknown-linux-gnu/ holds ThreadSanitizer's and AddressSa
 (https://github.com/llvm/llvm-project/releases/tag/llvmorg-19.1.7), unchanged: Apache-2.0 WITH
 LLVM-exception, as kpp.
 
-Not yet on Linux: the compile server (each build checks everything again) and the language server.
+Builds and code queries (\`kpp query\`, \`kpp --mcp\`) go through a compile server that keeps the program in memory,
+and \`kpp --lsp\` is the language server, on Linux as on Windows.
 
 kpp and its libraries are licensed under the Apache License 2.0 with LLVM Exceptions: LICENSE.txt.
 Third-party code keeps its own licence, its text beside it.
