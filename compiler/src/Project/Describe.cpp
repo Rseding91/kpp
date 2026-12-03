@@ -528,11 +528,12 @@ namespace projects
   // The libraries uses names (by's build.kpp says use()), each found at its path, or else in the
   // project's libraries/NAME, or else next to by when by is in a directory named libraries (the
   // libraries of one libraries/ directory use each other), or else among kpp's own (defaultLibraries:
-  // the release's libraries/, a checkout's for a build of kpp), then described (the same settings),
-  // checked (its version, its minimum kpp), and then the libraries it uses, depth
-  // first. Each library is added to libraries once, with its roots, absolute, and its scope. A name
-  // found in two directories is an error: a program has one copy of each library.
-  bool resolveUses(const fs::path& project, const fs::path& by, const std::vector<Use>& uses, const Request& request,
+  // the release's libraries/, a checkout's for a build of kpp), or else in the registry (the release
+  // registry chooses, in kpp's cache), then described (the same settings), checked (its version, its
+  // minimum kpp), and then the libraries it uses, depth first. Each library is added to libraries
+  // once, with its roots, absolute, and its scope. A name found in two directories is an error: a
+  // program has one copy of each library.
+  bool resolveUses(const fs::path& project, const fs::path& by, const std::vector<Use>& uses, const Request& request, Registry& registry,
                    std::vector<Found>& found, std::vector<ProjectLibrary>& libraries)
   {
     std::error_code ec;
@@ -540,13 +541,25 @@ namespace projects
     {
       fs::path directory = use.path.empty() ? project / "libraries" / use.name : rooted(by, use.path);
       fs::path looked = directory;
-      if (use.path.empty() && !fs::is_regular_file(directory / "build.kpp", ec) && by.parent_path().filename() == "libraries")
+      std::string user = (by / "build.kpp").string();
+      if (use.path.empty() && fs::is_regular_file(directory / "build.kpp", ec))
+        registry.ownUsed(use.name);
+      bool released = registry.inCache(by); // (by is a registry library's release)
+      if (use.path.empty() && !fs::is_regular_file(directory / "build.kpp", ec) && by.parent_path().filename() == "libraries" && !released)
         directory = by.parent_path() / use.name;
       fs::path official = defaultLibraries(compilerPath()) / use.name;
       if (use.path.empty() && !fs::is_regular_file(directory / "build.kpp", ec) && fs::is_regular_file(official / "build.kpp", ec))
         directory = official;
+      bool fromRegistry = use.path.empty() && !fs::is_regular_file(directory / "build.kpp", ec);
+      if (fromRegistry && !registry.find(use, user, looked, directory))
+        return false;
       directory = fs::absolute(directory, ec).lexically_normal();
-      std::string user = (by / "build.kpp").string();
+      if (!use.path.empty() && released)
+      {
+        fprintf(stderr, "%s: error: the release uses %s by local(\"%s\"): a registry library's release names the libraries it uses by "
+                        "their registry names\n", user.c_str(), use.name.c_str(), use.path.c_str());
+        return false;
+      }
       // A used library's use(NAME, local(PATH)) names a library inside the directory that holds it,
       // its own or a sibling's (minizip's "../zlib"); the project's own build.kpp may name any
       // (docs/design.md, "What a library's build.kpp can do").
@@ -565,12 +578,7 @@ namespace projects
       }
       if (!fs::is_regular_file(directory / "build.kpp", ec))
       {
-        if (use.path.empty())
-          fprintf(stderr, "%s: error: the library %s is neither in %s nor among kpp's own libraries (%s); there is no registry yet\n",
-                  user.c_str(), use.name.c_str(), fs::absolute(looked, ec).lexically_normal().string().c_str(),
-                  defaultLibraries(compilerPath()).string().c_str());
-        else
-          fprintf(stderr, "%s: error: the library %s: %s has no build.kpp\n", user.c_str(), use.name.c_str(), directory.string().c_str());
+        fprintf(stderr, "%s: error: the library %s: %s has no build.kpp\n", user.c_str(), use.name.c_str(), directory.string().c_str());
         return false;
       }
       Request serverless = request; // no compile server left running in a library for its description
@@ -601,6 +609,15 @@ namespace projects
       {
         fprintf(stderr, "%s: error: the library %s has version \"%s\", not major.minor.patch\n",
                 (directory / "build.kpp").string().c_str(), use.name.c_str(), library->version.c_str());
+        return false;
+      }
+      // A release is what its store's index says: its build.kpp's version and revision are the index's.
+      if (const Locked* chosen = fromRegistry ? registry.chosen(use.name) : nullptr;
+          chosen && (library->version != chosen->version || library->revision != (chosen->revision ? std::to_string(chosen->revision) : "")))
+      {
+        fprintf(stderr, "%s: error: the release of %s %s#%ld declares %s#%s: the store's index and the release disagree\n",
+                (directory / "build.kpp").string().c_str(), use.name.c_str(), chosen->version.c_str(), chosen->revision, library->version.c_str(),
+                library->revision.empty() ? "0" : library->revision.c_str());
         return false;
       }
       if (!use.minimum.empty() && (!versionNumbers(use.minimum, need) || have < need))
@@ -651,7 +668,7 @@ namespace projects
             std::find(used.excluded.begin(), used.excluded.end(), buildFile.string()) == used.excluded.end())
           used.excluded.push_back(buildFile.string());
       }
-      if (!resolveUses(project, directory, library->uses, request, found, libraries))
+      if (!resolveUses(project, directory, library->uses, request, registry, found, libraries))
         return false;
     }
     return true;
@@ -779,25 +796,51 @@ namespace projects
   // (libraryProgram).
   bool resolveUses(const fs::path& root, const Request& request, Description& d)
   {
+    // The registry's libraries (Registry.cpp): a use() that needs a later release of a library chosen earlier
+    // starts the resolution again, with that minimum (minimal version selection), until nothing changes.
+    Registry registry(root, request);
+    if (!registry.load())
+      return false;
     std::vector<std::vector<Found>> founds;
     std::vector<std::string> allUsed;
-    for (Program& p : d.programs)
+    for (int pass = 1;; ++pass)
     {
-      std::vector<Found> found;
-      if (!resolveUses(root, root, p.uses, request, found, p.kppLibraries))
+      registry.startPass();
+      founds.clear();
+      allUsed.clear();
+      bool resolved = true;
+      for (Program& p : d.programs)
+      {
+        std::vector<Found> found;
+        p.kppLibraries.clear();
+        if (!(resolved = resolveUses(root, root, p.uses, request, registry, found, p.kppLibraries)))
+          break;
+        for (const Found& f : found)
+          if (std::find(allUsed.begin(), allUsed.end(), f.name) == allUsed.end())
+            allUsed.push_back(f.name);
+        founds.push_back(found);
+      }
+      for (KppLibrary& l : d.libraries)
+      {
+        if (!resolved)
+          break;
+        std::vector<Found> found = {{l.name, fs::absolute(root).lexically_normal(), (root / "build.kpp").string(), l.options}};
+        l.kppLibraries.clear();
+        resolved = resolveUses(root, root, l.uses, request, registry, found, l.kppLibraries);
+        l.used = found;
+      }
+      if (resolved)
+        break;
+      if (!registry.restart)
         return false;
-      for (const Found& f : found)
-        if (std::find(allUsed.begin(), allUsed.end(), f.name) == allUsed.end())
-          allUsed.push_back(f.name);
-      founds.push_back(found);
-    }
-    for (KppLibrary& l : d.libraries)
-    {
-      std::vector<Found> found = {{l.name, fs::absolute(root).lexically_normal(), (root / "build.kpp").string(), l.options}};
-      if (!resolveUses(root, root, l.uses, request, found, l.kppLibraries))
+      if (pass == 1000)
+      {
+        fprintf(stderr, "%s: error: the registry's libraries were chosen 1000 times and did not settle\n", (root / "build.kpp").string().c_str());
         return false;
-      l.used = found;
+      }
     }
+    if (!registry.finish())
+      return false;
     for (size_t i = 0; i < d.programs.size(); ++i)
     {
       std::string error;

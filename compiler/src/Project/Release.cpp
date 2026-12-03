@@ -18,64 +18,11 @@ namespace projects
 #include "Lsp/Json.hpp"
 #include "Lsp/JsonParser.hpp"
 
-    // One file of a release: its path in it ('/' between parts, UTF-8) and where it is.
-    struct ReleaseFile
-    {
-      std::string path;
-      fs::path full;
-      std::string content;
-    };
-
-    std::string utf8(const fs::path& path)
-    {
-      std::u8string text = path.generic_u8string();
-      return std::string(text.begin(), text.end());
-    }
-
     std::string lower(std::string text)
     {
       for (char& c : text)
         c = char(tolower((unsigned char)c));
       return text;
-    }
-
-    bool readBytes(const fs::path& path, std::string& out)
-    {
-      FILE* file = host::openFile(path, "rb");
-      if (!file)
-        return false;
-      char buffer[1 << 16];
-      for (size_t n; (n = fread(buffer, 1, sizeof buffer, file)) > 0;)
-        out.append(buffer, n);
-      bool ok = !ferror(file);
-      fclose(file);
-      return ok;
-    }
-
-    // bytes into path, through path.partial and a rename, so that a reader sees the old file or the new one.
-    bool writeBytes(const fs::path& path, const std::string& bytes, std::string& error)
-    {
-      std::error_code ec;
-      fs::create_directories(path.parent_path(), ec);
-      fs::path partial = path;
-      partial += ".partial";
-      FILE* file = host::openFile(partial, "wb");
-      if (!file)
-      {
-        error = "cannot write " + partial.string() + ": " + strerror(errno);
-        return false;
-      }
-      bool written = fwrite(bytes.data(), 1, bytes.size(), file) == bytes.size();
-      written = fclose(file) == 0 && written;
-      if (written)
-        fs::rename(partial, path, ec);
-      if (!written || ec)
-      {
-        error = "cannot write " + path.string() + (ec ? ": " + ec.message() : std::string());
-        fs::remove(partial, ec);
-        return false;
-      }
-      return true;
     }
 
     // A readme's or a licence's name at a library's top, which every release holds: README, LICENSE, LICENCE,
@@ -110,8 +57,8 @@ namespace projects
     // What a release holds (docs/build.md, "Publishing a library"): build.kpp, the library's roots, the
     // paths release() names, and the readme and licence files at its top. Left out, anywhere under them:
     // a file or directory whose name starts with a dot (.git), and the test roots unless release() names
-    // them; at the top, build/, libraries/ (the libraries it uses, which are releases of their own) and
-    // build.kpp.user. A symbolic link or another file that is not a regular one is an error (tree_hash.py's
+    // them; at the top, build/, libraries/ (the libraries it uses, which are releases of their own),
+    // build.kpp.user and build.lock (the library's own pins: its users choose its libraries' releases). A symbolic link or another file that is not a regular one is an error (tree_hash.py's
     // rule), as are two paths that differ only in letter case (the release must unpack on Windows).
     class ReleaseFiles
     {
@@ -119,9 +66,9 @@ namespace projects
       ReleaseFiles(const fs::path& base, const KppLibrary& library) : base(fs::absolute(base).lexically_normal())
       {
         for (const std::string& t : library.testRoots)
-          this->testRoots.push_back(utf8(host::pathOfUtf8(t).lexically_normal()));
+          this->testRoots.push_back(utf8Path(host::pathOfUtf8(t).lexically_normal()));
         for (const std::string& r : library.releasePaths)
-          this->named.push_back(utf8(host::pathOfUtf8(r).lexically_normal()));
+          this->named.push_back(utf8Path(host::pathOfUtf8(r).lexically_normal()));
       }
 
       bool add(const std::string& relative, const char* what, std::string& error)
@@ -143,17 +90,17 @@ namespace projects
           return file(start, error);
         if (!fs::is_directory(status))
           return special(start, error);
-        if (start != base && left(utf8(start.lexically_relative(base))))
+        if (start != base && left(utf8Path(start.lexically_relative(base))))
         {
           error = std::string(what) + " " + relative + " is left out of every release: a name that starts with a dot, build/, libraries/, "
-                  "build.kpp.user or a test root";
+                  "build.kpp.user, build.lock or a test root";
           return false;
         }
         fs::recursive_directory_iterator it(start, fs::directory_options::none, ec), end;
         for (; !ec && it != end; it.increment(ec))
         {
           const fs::directory_entry& entry = *it;
-          std::string path = utf8(entry.path().lexically_relative(base));
+          std::string path = utf8Path(entry.path().lexically_relative(base));
           fs::file_status s = entry.symlink_status(ec);
           if (ec)
             break;
@@ -219,7 +166,7 @@ namespace projects
           at = slash + 1;
         }
         std::string top = path.substr(0, path.find('/'));
-        if (top == "build" || top == "libraries" || path == "build.kpp.user")
+        if (top == "build" || top == "libraries" || path == "build.kpp.user" || path == "build.lock")
           return true;
         for (const std::string& t : this->testRoots)
           if (under(path, t) && std::none_of(this->named.begin(), this->named.end(), [&](const std::string& n) { return under(path, n); }))
@@ -229,7 +176,7 @@ namespace projects
 
       bool file(const fs::path& full, std::string& error)
       {
-        std::string path = utf8(full.lexically_relative(base));
+        std::string path = utf8Path(full.lexically_relative(base));
         if (prebuilt(path))
         {
           error = path + " is a prebuilt binary, which a release does not hold: it is source (library-registry.md, \"C dependencies\")";
@@ -249,65 +196,6 @@ namespace projects
       std::vector<std::string> testRoots, named;
       std::map<std::string, fs::path> files; // by path: sorted by its bytes
     };
-
-    // The registry's manifest of a release's files (tree_hash.py's): a line per file, `<sha256 of its
-    // content> <size> <path>\n`, the content as stored; the tree hash is the SHA-256 of the manifest.
-    std::string manifestOf(const std::vector<ReleaseFile>& files)
-    {
-      std::string manifest;
-      for (const ReleaseFile& f : files)
-        manifest += Sha256::of(f.content) + " " + std::to_string(f.content.size()) + " " + f.path + "\n";
-      return manifest;
-    }
-
-    uint32_t crc32(std::string_view data)
-    {
-      static uint32_t table[256];
-      static bool made = false;
-      if (!made)
-      {
-        for (uint32_t n = 0; n < 256; ++n)
-        {
-          uint32_t c = n;
-          for (int k = 0; k < 8; ++k)
-            c = c & 1 ? 0xEDB88320u ^ (c >> 1) : c >> 1;
-          table[n] = c;
-        }
-        made = true;
-      }
-      uint32_t c = 0xFFFFFFFFu;
-      for (unsigned char byte : data)
-        c = table[(c ^ byte) & 0xFF] ^ (c >> 8);
-      return c ^ 0xFFFFFFFFu;
-    }
-
-    // A release's archive: a zip of its files in their order, stored (not compressed yet), dated 1980-01-01,
-    // with no extra fields, so that packing the same files gives the same bytes. kpp checks the tree hash of
-    // what it unpacks, never the archive's own bytes.
-    std::string zipOf(const std::vector<ReleaseFile>& files)
-    {
-      std::string out, central;
-      auto u16 = [](std::string& s, uint32_t v) { s += char(v & 0xFF), s += char((v >> 8) & 0xFF); };
-      auto u32 = [&](std::string& s, uint32_t v) { u16(s, v & 0xFFFF), u16(s, v >> 16); };
-      for (const ReleaseFile& f : files)
-      {
-        uint32_t offset = uint32_t(out.size()), crc = crc32(f.content), size = uint32_t(f.content.size());
-        uint32_t flags = std::any_of(f.path.begin(), f.path.end(), [](char c) { return (unsigned char)c >= 0x80; }) ? 0x0800 : 0; // UTF-8 names
-        u32(out, 0x04034b50), u16(out, 20), u16(out, flags), u16(out, 0), u16(out, 0), u16(out, 0x21);
-        u32(out, crc), u32(out, size), u32(out, size), u16(out, uint32_t(f.path.size())), u16(out, 0);
-        out += f.path;
-        out += f.content;
-        u32(central, 0x02014b50), u16(central, 0x0314), u16(central, 20), u16(central, flags), u16(central, 0), u16(central, 0), u16(central, 0x21);
-        u32(central, crc), u32(central, size), u32(central, size), u16(central, uint32_t(f.path.size()));
-        u16(central, 0), u16(central, 0), u16(central, 0), u16(central, 0), u32(central, 0100644u << 16), u32(central, offset);
-        central += f.path;
-      }
-      uint32_t at = uint32_t(out.size());
-      out += central;
-      u32(out, 0x06054b50), u16(out, 0), u16(out, 0), u16(out, uint32_t(files.size())), u16(out, uint32_t(files.size()));
-      u32(out, uint32_t(central.size())), u32(out, at), u16(out, 0);
-      return out;
-    }
 
     // JSON as the store keeps it, members in their order: two spaces per level, or on one line (a log's).
     void writeJson(const Json& j, std::string& out, bool oneLine = false, int depth = 0)
@@ -463,14 +351,6 @@ namespace projects
       return expression(0) && i == tokens.size();
     }
 
-    // A version's order: its numbers, then the revision.
-    struct Ordered
-    {
-      std::vector<unsigned long> numbers;
-      long revision = 0;
-      bool operator<(const Ordered& other) const { return numbers != other.numbers ? numbers < other.numbers : revision < other.revision; }
-    };
-
     std::string utcNow(const char* format)
     {
       std::time_t now = std::time(nullptr);
@@ -537,26 +417,30 @@ namespace projects
     }
   }
 
-  // kpp publish [NAME] --store DIR [--key FILE] [--breaking] [--no-server]: the library this project is (NAME
-  // when it declares several) built, its tests run, then its release packed, signed and written into the store.
-  int publishLibrary(const fs::path& root, int argc, char** argv)
+  // kpp publish [NAME] --store DIR [--key FILE] [--breaking] [--registry DIR] [--locked] [--no-server]: the library
+  // this project is (NAME when it declares several) built, its tests run, then its release packed, signed and
+  // written into the store. --registry and --locked are a build's, for the libraries the library uses.
+  int publishLibrary(const fs::path& root, const fs::path& from, int argc, char** argv)
   {
     std::string storeArgument, keyArgument, named;
     bool breaking = false;
     Request request;
+    request.writeLock = true;
     for (int i = 2; i < argc; ++i)
     {
       std::string arg = argv[i];
-      if ((arg == "--store" || arg == "--key") && i + 1 < argc)
-        (arg == "--store" ? storeArgument : keyArgument) = argv[++i];
+      if ((arg == "--store" || arg == "--key" || arg == "--registry") && i + 1 < argc)
+        (arg == "--store" ? storeArgument : arg == "--key" ? keyArgument : request.registry) = (from / argv[++i]).lexically_normal().string();
       else if (arg == "--breaking")
         breaking = true;
+      else if (arg == "--locked")
+        request.locked = true;
       else if (arg == "--no-server")
         request.server = false;
       else if (arg.empty() || arg[0] == '-' || !named.empty())
       {
-        fprintf(stderr, "error: kpp publish [NAME] --store DIR [--key FILE] [--breaking] [--no-server]: %s is not one of its arguments%s\n", arg.c_str(),
-                arg == "--store" || arg == "--key" ? " (it needs a value)" : "");
+        fprintf(stderr, "error: kpp publish [NAME] --store DIR [--key FILE] [--breaking] [--registry DIR] [--locked] [--no-server]: %s is not one of "
+                        "its arguments%s\n", arg.c_str(), arg == "--store" || arg == "--key" || arg == "--registry" ? " (it needs a value)" : "");
         return 2;
       }
       else
@@ -565,7 +449,7 @@ namespace projects
     if (storeArgument.empty())
       return fail("publishing to kpp.net is not built yet (its service, registry.cgi, comes after phase 0); --store DIR writes the release into a "
                   "store in a directory, which kpp reads with --registry DIR");
-    fs::path store = fs::absolute(storeArgument).lexically_normal();
+    fs::path store = fs::path(storeArgument);
     if (!UserSettings().load(root))
       return 1;
     Description d;
@@ -637,11 +521,11 @@ namespace projects
     }
     else
       index.set("name", l.name).set("releases", Json::array());
-    Ordered ordered{numbers, revision};
+    ReleaseNumber ordered{numbers, revision};
     const Json* previous = nullptr; // the last revision of this version
     for (const Json& r : index["releases"].items)
     {
-      Ordered other;
+      ReleaseNumber other;
       versionNumbers(r["version"].text, other.numbers);
       other.revision = long(r["revision"].integer());
       std::string shown = r["version"].text + "#" + std::to_string(other.revision);
@@ -717,7 +601,7 @@ namespace projects
     bool licence = false;
     for (fs::directory_iterator it(root, ec), last; !ec && it != last; it.increment(ec))
     {
-      std::string name = utf8(it->path().filename());
+      std::string name = utf8Path(it->path().filename());
       if (name[0] != '.' && topDocument(name) && it->symlink_status(ec).type() == fs::file_type::regular)
       {
         licence = licence || licenceText(name);
@@ -742,7 +626,7 @@ namespace projects
       return fail(file + " has no debug configuration to test the library in");
     if (runTests(root, d, *debug, {l.name}, request) != 0)
       return fail("the tests of " + l.name + " failed (above): a library is published with its tests passing");
-    std::string manifest = manifestOf(files), tree = "sha256-tree:" + Sha256::of(manifest);
+    std::string manifest = manifestOf(files), tree = treeHashOf(manifest);
     std::string hex = tree.substr(strlen("sha256-tree:")), zip = zipOf(files);
     files.clear();
 
@@ -831,9 +715,9 @@ namespace projects
     }
     if (upstream)
     {
-      Json from = Json::object();
-      from.set("name", u.name).set("version", u.version).set("url", u.url).set("sha256", u.sha256);
-      entry.set("upstream", from);
+      Json origin = Json::object();
+      origin.set("name", u.name).set("version", u.version).set("url", u.url).set("sha256", u.sha256);
+      entry.set("upstream", origin);
     }
     if (!l.converter.empty())
       entry.set("converter", l.converter);

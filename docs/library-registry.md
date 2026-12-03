@@ -141,7 +141,10 @@ SDKs stay in the game.
 
 **Built so far:** phase 0's first step (2026-12-03), the release fields in build.kpp (`revision`,
 `upstream`, `converter`, `targets`, `summary`, `homepage`, `repository`, `author`, `release`), the tree
-hash in kpp and `kpp publish --store DIR`, signed ([build.md](build.md), "Publishing a library").
+hash in kpp and `kpp publish --store DIR`, signed ([build.md](build.md), "Publishing a library"); its
+second (2026-12-03), builds that take registry libraries from a store in a directory (`--registry
+DIR`), with build.lock, kpp's read-only cache of releases, minimal version selection and `--locked`
+([build.md](build.md), "build.lock and the copies").
 
 ## What exists today
 - `kpp` takes the program's files, compiles the standard library from source with every program

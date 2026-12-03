@@ -33,7 +33,7 @@ function Kpp([string[]]$arguments)
 
 # The sections, each started as `project.ps1 -Section NAME`, its output kept and shown in this order,
 # its exit code its failures; one that stops on an error of its own (not a Fail) is a failure too.
-$sections = 'basic', 'clibs', 'libraries', 'syslibs', 'matrix', 'sanitize', 'outside', 'runfile', 'measure', 'paths', 'readonly', 'linkinputs', 'pch', 'buildinfo', 'commands', 'usersettings', 'publish'
+$sections = 'basic', 'clibs', 'libraries', 'syslibs', 'matrix', 'sanitize', 'outside', 'runfile', 'measure', 'paths', 'readonly', 'linkinputs', 'pch', 'buildinfo', 'commands', 'usersettings', 'publish', 'registry'
 function Run([string]$name) { return $Section -eq $name }
 if (-not $Section)
 {
@@ -1571,6 +1571,203 @@ if (Run 'publish')
     $platform = if ($onWindows) { 'windows' } elseif ($IsMacOS) { 'mac' } else { 'linux' }
     if ($platform -ne 'mac' -and ($code -ne 1 -or $output -notmatch "app \(debug\) is built for $platform, and the library maconly it uses supports mac \(targets\(\) in its build.kpp\)"))
     { Fail "a library for a Mac in a program for $platform`: exit $code`n$output" }
+  }
+  finally { Pop-Location }
+}
+# The registry's libraries in a build (docs/build.md, "build.lock and the copies"): a project using libraries of a
+# store in a directory (--registry DIR; kpp publish --store writes it), build.lock written with each release, the
+# releases taken from kpp's cache (KPP_LIBRARY_CACHE here) with no store after that, minimal version selection,
+# --locked, a copy in libraries/, a store whose archives are deflated (as tree_hash.py packs them), a yanked release,
+# a damaged store and a damaged build.lock. Written to run on Linux too (pwsh project.ps1 -KppExe compiler/build/kpp
+# -Section registry).
+if (Run 'registry')
+{
+  $onWindows = $env:OS -eq 'Windows_NT'
+  $python = if ($onWindows) { 'python' } else { 'python3' }
+  $root = Join-Path $work 'registry'
+  $store = Join-Path $root 'store'
+  $env:KPP_LIBRARY_CACHE = Join-Path $root 'cache'
+  New-Item -ItemType Directory -Force $root | Out-Null
+  $key = Join-Path $root 'key'
+  if ($onWindows)
+  {
+    cmd /c "ssh-keygen -q -t ed25519 -N `"`" -C tester -f `"$key`"" | Out-Null
+    icacls $key /inheritance:r /grant:r "$($env:USERNAME):F" | Out-Null
+  }
+  else { ssh-keygen -q -t ed25519 -N '' -C tester -f $key | Out-Null }
+  # A library's directory, its release published into the store: build.kpp (and more of it), a source file, a test.
+  function PublishLibrary([string]$name, [string]$version, [string]$more, [string]$source, [string[]]$options = @())
+  {
+    $directory = Join-Path $root "lib-$name"
+    New-Item -ItemType Directory -Force (Join-Path $directory 'src'), (Join-Path $directory 'tests') | Out-Null
+    Set-Content (Join-Path $directory 'build.kpp') ("void build(Project& project)`n{`n  Library& l = project.library(`"$name`");`n  l.version = `"$version`";`n" +
+                                                     "  l.license = `"MIT`";`n  l.test(`"tests`");`n$more}")
+    Set-Content (Join-Path $directory (Join-Path 'src' "$name.kpp")) $source
+    Set-Content (Join-Path $directory (Join-Path 'tests' 'runs.kpp')) "test runs`n{`n  check(true);`n}"
+    Set-Content (Join-Path $directory 'LICENSE') 'MIT License, a test library'
+    Push-Location $directory
+    try { $output = (Kpp (@('publish', '--store', $store, '--key', $key, '--no-server') + $options)) -join "`n" }
+    finally { Pop-Location }
+    if ($code -ne 0) { Fail "kpp publish of $name $version`: exit $code`n$output" }
+  }
+  foreach ($version in '1.0.0', '1.1.0', '1.2.0')
+  { PublishLibrary 'greet' $version '' "std::String greeting(std::StringView name) { return std::toString(`"hello `", name, `" ($version)`"); }" }
+  PublishLibrary 'shout' '1.0.0' "  l.use(`"greet`", `"1.1`");`n" 'std::String shouted(std::StringView name) { return std::toString(greet::greeting(name), "!"); }' @('--registry', $store)
+  $python1 = Join-Path $root 'deflate.py'
+  # A copy of a store whose archives are deflated (the files, and so the tree hashes, the same) and whose greet 1.2.0 is yanked.
+  Set-Content $python1 @'
+import hashlib, io, json, os, sys, zipfile
+store = sys.argv[1]
+for name in ('greet', 'shout'):
+    path = os.path.join(store, 'index', name + '.json')
+    with open(path, encoding='utf-8') as f:
+        index = json.load(f)
+    for r in index['releases']:
+        archive = os.path.join(store, *r['archive'].split('/'))
+        with zipfile.ZipFile(archive) as z:
+            files = [(i, z.read(i)) for i in z.infolist()]
+        out = io.BytesIO()
+        with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED, compresslevel=9) as z:
+            for info, data in files:
+                info.compress_type = zipfile.ZIP_DEFLATED
+                z.writestr(info, data)
+        with open(archive, 'wb') as f:
+            f.write(out.getvalue())
+        r['archive_sha256'] = hashlib.sha256(out.getvalue()).hexdigest()
+        r['size'] = len(out.getvalue())
+        if name == 'greet' and r['version'] == '1.2.0':
+            r['yanked'] = 'a bug'
+    with open(path, 'w', encoding='utf-8') as f:
+        json.dump(index, f, indent=2)
+'@
+  function SetApp([string]$app, [string]$uses, [string]$main)
+  {
+    New-Item -ItemType Directory -Force (Join-Path $app 'src') | Out-Null
+    Set-Content (Join-Path $app 'build.kpp') "void build(Project& project)`n{`n  project.executable(`"app`", {`"src`"});`n$uses}"
+    Set-Content (Join-Path $app (Join-Path 'src' 'main.kpp')) "i32 main()`n{`n  std::println($main);`n  return 0;`n}"
+  }
+  function LockOf([string]$app)
+  {
+    $file = Join-Path $app 'build.lock'
+    if (Test-Path $file) { return [IO.File]::ReadAllText($file) }
+    return ''
+  }
+
+  $app = Join-Path $root 'app'
+  $lock = Join-Path $app 'build.lock'
+  SetApp $app "  project.use(`"greet`", `"1.0`");`n  project.use(`"shout`");`n" 'shout::shouted("kpp")'
+  Push-Location $app
+  try
+  {
+    $output = (Kpp @('--no-server', '--registry')) -join "`n"
+    if ($code -ne 2 -or $output -notmatch '--registry needs the directory of a store') { Fail "--registry without a directory: exit $code`n$output" }
+    $output = (Kpp @('--no-server', 'app', '--run')) -join "`n"
+    if ($code -ne 1 -or $output -notmatch 'the library greet is neither in .* nor among kpp''s own libraries .*, and no registry is given: --registry DIR')
+    { Fail "a registry library and no registry: exit $code`n$output" }
+    # The first build: greet 1.1.0, the lowest release at or after the highest minimum (shout's 1.1, the project's 1.0).
+    $output = (Kpp @('--no-server', '--registry', $store, 'app', '--run')) -join "`n"
+    $text = LockOf $app
+    if ($code -ne 0 -or $output -notmatch 'kpp: build\.lock: added greet 1\.1\.0#0 \(sha256-tree:[0-9a-f]{12}' -or $output -notmatch 'kpp: build\.lock: added shout 1\.0\.0#0' -or
+        $output -notmatch 'hello kpp \(1\.1\.0\)!' -or $output -match 'greet 1\.0\.0' -or $output -notmatch 'kpp: unpacked shout 1\.0\.0#0 from ' -or
+        $text -notmatch '(?m)^greet  1\.1\.0#0  sha256-tree:[0-9a-f]{64}  file:///\S*/store/$' -or $text -notmatch '(?m)^shout  1\.0\.0#0  sha256-tree:[0-9a-f]{64}  file:///\S*/store/$')
+    { Fail "the first build with --registry: exit $code`n$output`n$text" }
+    # Then from the cache alone, with no store, and --locked: nothing changes.
+    Rename-Item $store 'store-moved'
+    $output = (Kpp @('--no-server', '--locked', 'app', '--run')) -join "`n"
+    if ($code -ne 0 -or $output -notmatch 'hello kpp \(1\.1\.0\)!' -or $output -match 'build\.lock:|unpacked' -or (LockOf $app) -ne $text) { Fail "a build from kpp's cache: exit $code`n$output" }
+    Rename-Item (Join-Path $root 'store-moved') 'store'
+    # A higher minimum moves the lock, but not under --locked; build.lock names the store.
+    SetApp $app "  project.use(`"greet`", `"1.2`");`n  project.use(`"shout`");`n" 'shout::shouted("kpp")'
+    $output = (Kpp @('--no-server', '--locked')) -join "`n"
+    if ($code -ne 1 -or $output -notmatch "the build's registry libraries are not build\.lock's, and --locked keeps it as it is" -or
+        $output -notmatch 'moved greet from 1\.1\.0#0 to 1\.2\.0#0' -or (LockOf $app) -ne $text) { Fail "a higher minimum under --locked: exit $code`n$output" }
+    $output = (Kpp @('--no-server', 'app', '--run')) -join "`n"
+    if ($code -ne 0 -or $output -notmatch 'kpp: build\.lock: moved greet from 1\.1\.0#0 to 1\.2\.0#0' -or $output -notmatch 'hello kpp \(1\.2\.0\)!')
+    { Fail "a higher minimum: exit $code`n$output" }
+    # A copy in libraries/ that build.lock records is built as it is, changed; gone, the release is used again; without
+    # its line in build.lock, it is the project's own library, and the line goes.
+    $copy = Join-Path $app (Join-Path 'libraries' 'greet')
+    New-Item -ItemType Directory -Force (Join-Path $copy 'src') | Out-Null
+    Copy-Item (Join-Path $root (Join-Path 'lib-greet' 'build.kpp')) $copy
+    Set-Content (Join-Path $copy (Join-Path 'src' 'greet.kpp')) 'std::String greeting(std::StringView name) { return std::toString("hello ", name, " (1.2.0, changed)"); }'
+    [IO.File]::WriteAllText($lock, ((LockOf $app) -replace '(?m)^(greet .*)$', '$1  libraries/greet'))
+    $text = LockOf $app
+    $output = (Kpp @('--no-server', '--locked', 'app', '--run')) -join "`n"
+    if ($code -ne 0 -or $output -notmatch 'hello kpp \(1\.2\.0, changed\)!' -or (LockOf $app) -ne $text) { Fail "the copy in libraries/greet: exit $code`n$output" }
+    Move-Item $copy (Join-Path $root 'greet-moved')
+    $output = (Kpp @('--no-server', 'app', '--run')) -join "`n"
+    if ($code -ne 0 -or $output -notmatch 'kpp: build\.lock: greet 1\.2\.0#0 is taken from the registry again: its copy libraries/greet is gone' -or
+        $output -notmatch 'hello kpp \(1\.2\.0\)!') { Fail "the copy gone: exit $code`n$output" }
+    Move-Item (Join-Path $root 'greet-moved') $copy
+    $output = (Kpp @('--no-server', 'app', '--run')) -join "`n"
+    if ($code -ne 0 -or $output -notmatch "kpp: build\.lock: removed greet 1\.2\.0#0 \(the project's libraries/greet is used\)" -or
+        $output -notmatch 'changed\)!' -or (LockOf $app) -match '(?m)^greet ') { Fail "libraries/greet without its line: exit $code`n$output" }
+    Remove-Item -Recurse -Force (Join-Path $app 'libraries')
+    # A line that is not build.lock's form; a line no build uses goes.
+    $text = LockOf $app
+    [IO.File]::WriteAllText($lock, ($text -replace '1\.0\.0#0', '1.0.0'))
+    $output = (Kpp @('--no-server', '--registry', $store)) -join "`n"
+    if ($code -ne 1 -or $output -notmatch 'build\.lock:3: error: 1\.0\.0 is not a release''s VERSION#REVISION') { Fail "a damaged build.lock: exit $code`n$output" }
+    [IO.File]::WriteAllText($lock, $text)
+    SetApp $app "  project.use(`"greet`", `"1.2`");`n" 'greet::greeting("kpp")'
+    $output = (Kpp @('--no-server', '--registry', $store, 'app', '--run')) -join "`n"
+    if ($code -ne 0 -or $output -notmatch 'kpp: build\.lock: added greet 1\.2\.0#0' -or $output -notmatch 'kpp: build\.lock: removed shout 1\.0\.0#0 \(no longer taken from the registry\)' -or
+        $output -notmatch 'hello kpp \(1\.2\.0\)' -or (LockOf $app) -match '(?m)^shout ') { Fail "a line no build uses: exit $code`n$output" }
+  }
+  finally { Pop-Location }
+
+  # A store whose archives are deflated, its greet 1.2.0 yanked: a use() with no minimum takes the newest release
+  # that is not yanked; build.lock's yanked release is still built, with a word.
+  $deflated = Join-Path $root 'deflated'
+  Copy-Item -Recurse $store $deflated
+  & $python -I $python1 $deflated
+  $env:KPP_LIBRARY_CACHE = Join-Path $root 'cache2'
+  $app2 = Join-Path $root 'app2'
+  SetApp $app2 "  project.use(`"greet`");`n" 'greet::greeting("kpp")'
+  Push-Location $app2
+  try
+  {
+    $output = (Kpp @('--no-server', '--registry', $deflated, 'app', '--run')) -join "`n"
+    if ($code -ne 0 -or $output -notmatch 'kpp: build\.lock: added greet 1\.1\.0#0' -or $output -notmatch 'kpp: unpacked greet 1\.1\.0#0 from ' -or $output -notmatch 'hello kpp \(1\.1\.0\)')
+    { Fail "a deflated store with greet 1.2.0 yanked: exit $code`n$output" }
+    $index = Get-Content (Join-Path $deflated (Join-Path 'index' 'greet.json')) -Raw | ConvertFrom-Json
+    $yanked = @($index.releases | Where-Object { $_.version -eq '1.2.0' })[0].tree
+    [IO.File]::WriteAllText((Join-Path $app2 'build.lock'), ((LockOf $app2) -replace '1\.1\.0#0  sha256-tree:[0-9a-f]{64}', "1.2.0#0  $yanked"))
+    $env:KPP_LIBRARY_CACHE = Join-Path $root 'cache3'
+    $output = (Kpp @('--no-server', '--locked', 'app', '--run')) -join "`n"
+    if ($code -ne 0 -or $output -notmatch 'kpp: greet 1\.2\.0#0, which build\.lock names, is yanked: a bug' -or $output -notmatch 'hello kpp \(1\.2\.0\)')
+    { Fail "build.lock's yanked release: exit $code`n$output" }
+    # The store build.lock names is gone, and the release is not in the cache.
+    Rename-Item $deflated 'deflated-moved'
+    $env:KPP_LIBRARY_CACHE = Join-Path $root 'cache4'
+    $output = (Kpp @('--no-server')) -join "`n"
+    if ($code -ne 1 -or $output -notmatch 'deflated is no store: it has no index/') { Fail "build.lock's store gone: exit $code`n$output" }
+    Rename-Item (Join-Path $root 'deflated-moved') 'deflated'
+  }
+  finally { Pop-Location }
+
+  # A damaged store: an archive replaced by another (its SHA-256 is not the index's), then the index changed to match
+  # it (the files are not the release's tree).
+  $damaged = Join-Path $root 'damaged'
+  Copy-Item -Recurse $store $damaged
+  $index = Join-Path $damaged (Join-Path 'index' 'greet.json')
+  $releases = @((Get-Content $index -Raw | ConvertFrom-Json).releases)
+  Copy-Item -Force (Join-Path $damaged $releases[1].archive) (Join-Path $damaged $releases[0].archive)
+  $env:KPP_LIBRARY_CACHE = Join-Path $root 'cache5'
+  $app3 = Join-Path $root 'app3'
+  SetApp $app3 "  project.use(`"greet`", `"1.0`");`n" 'greet::greeting("kpp")'
+  Push-Location $app3
+  try
+  {
+    $output = (Kpp @('--no-server', '--registry', $damaged)) -join "`n"
+    if ($code -ne 1 -or $output -notmatch 'is not the archive the store''s index names for greet 1\.0\.0#0 \(its SHA-256 differs\): the store is damaged')
+    { Fail "an archive that is not the index's: exit $code`n$output" }
+    $sha = (Get-FileHash -Algorithm SHA256 (Join-Path $damaged $releases[0].archive)).Hash.ToLower()
+    $text = [IO.File]::ReadAllText($index)
+    [IO.File]::WriteAllText($index, ([regex]'"archive_sha256": "[0-9a-f]{64}"').Replace($text, "`"archive_sha256`": `"$sha`"", 1))
+    $output = (Kpp @('--no-server', '--registry', $damaged)) -join "`n"
+    if ($code -ne 1 -or $output -notmatch 'unpacks to the tree sha256-tree:[0-9a-f]{64}, and greet 1\.0\.0#0 is sha256-tree:[0-9a-f]{64}: the store is damaged' -or (Test-Path 'build.lock'))
+    { Fail "an archive that is not the release: exit $code`n$output" }
   }
   finally { Pop-Location }
 }

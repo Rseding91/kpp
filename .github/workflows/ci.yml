@@ -959,6 +959,12 @@ jobs:
       - name: kpp publish
         run: pwsh -NoProfile -File compiler/tests/project.ps1 -KppExe "$GITHUB_WORKSPACE/compiler/build/kpp" -Section publish
 
+      # The registry's libraries on Linux (docs/build.md, "build.lock and the copies"): tests/project.ps1's section registry:
+      # a project built from a store in a directory (--registry DIR), build.lock, kpp's cache, minimal version selection,
+      # --locked, a copy in libraries/, deflated archives, a yanked release, a damaged store and build.lock.
+      - name: the registry's libraries
+        run: pwsh -NoProfile -File compiler/tests/project.ps1 -KppExe "$GITHUB_WORKSPACE/compiler/build/kpp" -Section registry
+
       # The language server on Linux (tests/lsp_smoke.py): an error published at its place, none once
       # the file is fixed, a namespace's function found by workspace/symbol, shutdown and exit.
       - name: the language server

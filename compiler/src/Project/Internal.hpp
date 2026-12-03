@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <atomic>
 #include <map>
+#include <set>
 #include <memory>
 #include <mutex>
 #include <chrono>
@@ -186,6 +187,104 @@ namespace projects
     bool clean = false;   // --clean: the cells' kpp build state gone (their compile servers, objects, executables)
     bool rebuild = false; // --rebuild: the same, then the build from scratch (the C libraries' objects kept)
     std::vector<std::string> runArguments;   // --run's: the program's; --test's: the runner's
+    // The registry's libraries (Registry.cpp): --registry DIR, a store in a directory (absolute; "": the one
+    // build.lock names); --locked, a change to build.lock an error; writeLock, the command writes build.lock (a
+    // build's, kpp options', kpp publish's; the language server's checks only read it).
+    std::string registry;
+    bool locked = false, writeLock = false;
+  };
+
+  // A release's place among its library's (library-registry.md, "The package revision"): its version's numbers,
+  // then its revision (zlib 1.3.2#1 after 1.3.2#0, before 1.3.3#0).
+  struct ReleaseNumber
+  {
+    bool operator<(const ReleaseNumber& other) const { return numbers != other.numbers ? numbers < other.numbers : revision < other.revision; }
+    bool operator==(const ReleaseNumber& other) const { return numbers == other.numbers && revision == other.revision; }
+
+    std::vector<unsigned long> numbers;
+    long revision = 0;
+  };
+
+  // One file of a release (Store.cpp): its path in the release ('/' between parts, UTF-8), where it was read
+  // from (empty when it came from an archive), and its bytes.
+  struct ReleaseFile
+  {
+    std::string path;
+    std::filesystem::path full;
+    std::string content;
+  };
+
+  // A line of build.lock (Registry.cpp; docs/build.md, "build.lock and the copies"): a registry library's release,
+  // its name, version, revision and tree hash; the registry it came from (file:///... for a store in a directory);
+  // and the project's copy of it (libraries/NAME, "" when the project keeps none).
+  struct Locked
+  {
+    std::string name, version, tree, registry, copy;
+    long revision = 0;
+  };
+
+  // A release in a store's index/NAME.json (kppnet/registry/layout.md): what choosing it and unpacking it need.
+  struct StoreRelease
+  {
+    std::string version, tree, archive, archiveSha256, minimumKpp;
+    long revision = 0;
+    std::vector<unsigned long> numbers;
+    std::string yanked, removed; // their reasons; "" when it is neither
+  };
+
+  // The registry's libraries in one resolution of a project's uses (Registry.cpp; docs/build.md, "build.lock and
+  // the copies"): build.lock read, each library found in no directory given the release minimal version
+  // selection chooses, that release found in kpp's read-only cache or unpacked into it from a store in a
+  // directory (--registry DIR, or the store build.lock names) with its tree hash checked, and build.lock written
+  // when the releases changed (with --locked, an error instead).
+  class Registry
+  {
+  public:
+    Registry(const std::filesystem::path& root, const Request& request);
+
+    // build.lock read: false, the error printed, when it is not build.lock's form.
+    bool load();
+    // A new pass of the resolution: resolveUses starts again from the project's uses after a restart.
+    void startPass();
+    // The directory of the release of a library use names, which user (a build.kpp) uses and which is in no
+    // directory (looked: the project's libraries/NAME): true with directory set; false with the error printed,
+    // or with restart set, when the use needs a later release of a library already chosen in this pass.
+    bool find(const Use& use, const std::string& user, const std::filesystem::path& looked, std::filesystem::path& directory);
+    // The release find() chose for name in this pass, or null.
+    const Locked* chosen(const std::string& name) const;
+    // The project's libraries/NAME was used for name: build.lock's line for its copy is kept.
+    void ownUsed(const std::string& name) { this->owned.insert(name); }
+    // Whether directory is a release in kpp's cache (whose build.kpp names its libraries by registry name only).
+    bool inCache(const std::filesystem::path& directory) const;
+    // After the last pass: build.lock compared with the releases chosen, and written when they differ (printing each
+    // change), or with --locked an error naming them. False, the error printed, when it fails.
+    bool finish();
+
+    bool restart = false;
+
+  private:
+    struct Picked
+    {
+      Locked release;
+      ReleaseNumber number;
+      std::filesystem::path directory;
+    };
+
+    bool storeOf(const std::string& name, const std::string& user, const std::filesystem::path& looked, std::filesystem::path& store, std::string& url);
+    bool index(const std::string& name, const std::string& user, const std::filesystem::path& looked, const std::vector<StoreRelease>*& releases,
+               std::filesystem::path& store, std::string& url);
+    int cached(const Locked& release, std::filesystem::path& directory);
+    bool unpack(const Locked& release, const StoreRelease& entry, const std::filesystem::path& store, std::filesystem::path& directory);
+
+    std::filesystem::path root, cache;
+    std::string registry; // --registry's store, "" for none
+    bool locked = false, write = false;
+    std::map<std::string, Locked> lock;     // build.lock's lines, by name
+    std::map<std::string, Picked> picks;    // this pass's releases, by name
+    std::map<std::string, std::vector<unsigned long>> floors; // the highest minimum each library has had, in any pass
+    std::set<std::string> owned;            // this pass's libraries from the project's libraries/
+    std::map<std::string, std::vector<StoreRelease>> indexes; // by store and name, each read once
+    std::vector<std::pair<std::string, std::string>> unpacked; // the releases unpacked into the cache: tree, what to say
   };
 
   // The config declarations of files (findConfigDeclarations), each kept in cache (a file of
@@ -275,7 +374,7 @@ namespace projects
   fs::path rooted(const fs::path& root, const std::string& path);
   bool isInside(const fs::path& directory, const fs::path& path);
   bool versionNumbers(const std::string& text, std::vector<unsigned long>& numbers);
-  bool resolveUses(const fs::path& project, const fs::path& by, const std::vector<Use>& uses, const Request& request,
+  bool resolveUses(const fs::path& project, const fs::path& by, const std::vector<Use>& uses, const Request& request, Registry& registry,
                    std::vector<Found>& found, std::vector<ProjectLibrary>& libraries);
   std::string setBy(const std::string& from, const Program& p);
   bool applyOptions(Program& p, const std::vector<Found>& used, const std::vector<std::string>& allUsed, const Request& request,
@@ -336,8 +435,29 @@ namespace projects
   int generate(const fs::path& root, const Description& d, const Request& request);
   // Measure.cpp
   int measureProject(const fs::path& root, int argc, char** argv);
-  // Release.cpp
-  int publishLibrary(const fs::path& root, int argc, char** argv);
+  // Release.cpp: kpp publish, from the directory kpp was started in (from), which relative paths are relative to.
+  int publishLibrary(const fs::path& root, const fs::path& from, int argc, char** argv);
+  // Registry.cpp
+  fs::path libraryCache();
+  std::string fileUrl(const fs::path& directory);
+  bool readLock(const fs::path& file, std::vector<Locked>& lines, std::string& error);
+  std::string lockText(const std::vector<Locked>& lines);
+  // Store.cpp: a release's files, their manifest (kppnet/registry/tree_hash.py's) and tree hash, its archive.
+  std::string utf8Path(const fs::path& path);
+  bool readBytes(const fs::path& path, std::string& out);
+  // bytes into path, through a temporary file and a rename, so that a reader sees the old file or the new one.
+  bool writeBytes(const fs::path& path, const std::string& bytes, std::string& error);
+  // Every regular file under directory (tree_hash.py's files_of), read and sorted by path; false for a symbolic
+  // link or another special file, or two paths that differ only in letter case.
+  bool filesOf(const fs::path& directory, std::vector<ReleaseFile>& files, std::string& error);
+  std::string manifestOf(const std::vector<ReleaseFile>& files);
+  std::string treeHashOf(const std::string& manifest);
+  uint32_t crc32(std::string_view data);
+  std::string zipOf(const std::vector<ReleaseFile>& files);
+  // The files of a release's archive (stored or deflated entries), sorted by path, each checked against its CRC and
+  // size, their total at most limit bytes; false for a damaged archive, a path that leaves its directory, an
+  // entry that is no regular file, or two paths that differ only in letter case.
+  bool unzip(const std::string& archive, size_t limit, std::vector<ReleaseFile>& files, std::string& error);
   // Menu.cpp
   int newProject(const fs::path& directory);
   std::string ask(const char* prompt);

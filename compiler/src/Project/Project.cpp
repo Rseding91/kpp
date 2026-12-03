@@ -20,7 +20,8 @@ int runProject(int argc, char** argv, CompileFunction compile)
   bool options = argc >= 2 && strcmp(argv[1], "options") == 0; // kpp options [targets] [configurations]
   if (options)
     --argc, ++argv;
-  fs::path root = findProject(fs::current_path());
+  fs::path from = fs::current_path(); // (relative paths on the command line are relative to it)
+  fs::path root = findProject(from);
   if (argc >= 2 && strcmp(argv[1], "measure") == 0 && !options)
   {
     if (root.empty())
@@ -39,7 +40,7 @@ int runProject(int argc, char** argv, CompileFunction compile)
       return 2;
     }
     fs::current_path(root, currentPathError);
-    return publishLibrary(root, argc, argv);
+    return publishLibrary(root, from, argc, argv);
   }
   if (argc == 1 && !options)
   {
@@ -63,6 +64,7 @@ int runProject(int argc, char** argv, CompileFunction compile)
   // outside a project (or says it is not there), and only `kpp app --run hello.kpp` gives it to app.
   Request request;
   request.options = options;
+  request.writeLock = true;
   bool runner = false; // after --test's `--`: the test runner's arguments
   std::string badOption; // the first argument that is no option of kpp's, or lacks its value
   for (int i = 1; i < argc; ++i)
@@ -117,6 +119,17 @@ int runProject(int argc, char** argv, CompileFunction compile)
     }
     else if (arg == "--server")
       request.server = true;
+    else if (arg == "--registry")
+    {
+      if (i + 1 >= argc)
+      {
+        fprintf(stderr, "error: --registry needs the directory of a store (kpp publish --store writes one)\n");
+        return 2;
+      }
+      request.registry = (from / argv[++i]).lexically_normal().string();
+    }
+    else if (arg == "--locked")
+      request.locked = true;
     else if (arg[0] == '-')
     {
       // kpp's options go on to each cell's build with their values; any other is an error, never

@@ -91,6 +91,8 @@ add_executable(kpp
   src/Project/Measure.cpp
   src/Project/Menu.cpp
   src/Project/Release.cpp
+  src/Project/Registry.cpp
+  src/Project/Store.cpp
   src/Project/Steps.cpp
   src/Project/UserSettings.cpp
   src/tests.cpp

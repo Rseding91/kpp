@@ -69,6 +69,7 @@ namespace projects
       return ask("> ") == "1" ? newProject(here) : 0;
     }
     Request request;
+    request.writeLock = true; // (a build's: build.lock written when its releases change)
     Description d;
     if (!describe(root, request, d))
       return 1;
