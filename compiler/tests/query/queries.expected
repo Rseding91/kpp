@@ -549,4 +549,3 @@ class Rack  src/BoxTests.kpp:9-15
 1 test reaches Box::size
 test BoxArea::Volume  src/ShapeTests.kpp:28
 the runner's arguments that run them: --filter BoxArea.Volume
-note: size appears in 31 places where the compiler resolved nothing (references lists them)

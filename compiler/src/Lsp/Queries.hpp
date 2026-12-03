@@ -924,9 +924,12 @@ struct Queries
     if (symbol == UINT32_MAX)
       return out;
     std::string spelling(this->program.symbols->name(symbol));
+    // (the standard library's files only for a declaration of its own: a place there that resolved nothing is never a
+    // use of the program's, and its code for other platforms, which no cell compiles, made the count the platform's)
+    bool library = std::any_of(found.begin(), found.end(), [](const Decl* d) { return d->file && d->file->isLibrary; });
     for (const ParsedFile* f : this->program.files)
     {
-      if (!f->tokens || f->isImported || f->path.empty() || f->path[0] == '<')
+      if (!f->tokens || f->isImported || f->path.empty() || f->path[0] == '<' || (f->isLibrary && !library))
         continue;
       const std::vector<Token>& tokens = *f->tokens;
       const std::vector<Occurrence>& list = this->server.occurrencesOf(f);
