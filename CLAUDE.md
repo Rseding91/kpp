@@ -47,6 +47,11 @@ simple templates, own standard library, C-only interop.
   deletes through it (2026-11-03); `setup-checkout.cmd --unlink DIR` fixes a copy made with junctions.
 - Several threads may work in this same clone (C:\kpp): commit small, push promptly, pull before
   committing.
+- Code queries (kovarex, 2026-12-03): a session's first `kpp query` of a program, and its first after an idle hour
+  (the compile server exits), starts the server, which checks the whole program, so it goes through the heavy
+  queue and stays on this machine, where the next queries ask that server: in the project's folder,
+  `C:\kpp-sandbox\heavy.cmd --name "factorio-query" --estimate 30s --local kpp query check` (the project's word
+  first). The next queries, and `kpp --mcp`'s calls, stay outside the queue.
 
 ## Rules
 Decided by kovarex; every thread follows them.
