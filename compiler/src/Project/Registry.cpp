@@ -18,9 +18,6 @@ namespace projects
 #include "Lsp/Json.hpp"
 #include "Lsp/JsonParser.hpp"
 
-    // A release as people read it: zlib 1.3.2#1.
-    std::string shown(const Locked& l) { return l.name + " " + l.version + "#" + std::to_string(l.revision); }
-
     std::vector<unsigned long> numbersOf(const std::string& version)
     {
       std::vector<unsigned long> numbers;
@@ -294,7 +291,7 @@ namespace projects
     std::error_code ec;
     if (l != this->lock.end())
       fprintf(stderr, "%s: error: build.lock takes %s from %s, and downloading from a registry is not built yet: --registry DIR names a store in a "
-                      "directory that has it\n", user.c_str(), shown(l->second).c_str(), l->second.registry.c_str());
+                      "directory that has it\n", user.c_str(), l->second.shown().c_str(), l->second.registry.c_str());
     else
       fprintf(stderr, "%s: error: the library %s is neither in %s nor among kpp's own libraries (%s), and no registry is given: --registry DIR "
                       "names a store in a directory (kpp publish --store writes one; kpp.net is not built yet)\n", user.c_str(), name.c_str(),
@@ -407,7 +404,7 @@ namespace projects
     if (tree.empty() && filesOf(directory, files, error) && treeHashOf(manifestOf(files)) == release.tree && writeBytes(treeFile, release.tree + "\n", error))
       return 1; // (its .tree was deleted: the files are the release's)
     fprintf(stderr, "error: kpp's cache of releases has %s, which is not %s (%s): delete it, and kpp unpacks the release again\n",
-            directory.string().c_str(), shown(release).c_str(), release.tree.c_str());
+            directory.string().c_str(), release.shown().c_str(), release.tree.c_str());
     return -1;
   }
 
@@ -417,7 +414,7 @@ namespace projects
   bool Registry::unpack(const Locked& release, const StoreRelease& entry, const fs::path& store, fs::path& directory)
   {
     fs::path archive = store / host::pathOfUtf8(entry.archive);
-    std::string bytes, error, what = shown(release);
+    std::string bytes, error, what = release.shown();
     if (!readBytes(archive, bytes))
     {
       fprintf(stderr, "error: cannot read %s, the archive of %s in the store %s\n", archive.string().c_str(), what.c_str(), store.string().c_str());
@@ -447,21 +444,11 @@ namespace projects
     directory = this->cache / base;
     removeTree(partial);
     std::error_code ec;
-    for (const ReleaseFile& f : files)
+    if (!writeFiles(partial, files, true, error))
     {
-      fs::path to = partial / host::pathOfUtf8(f.path);
-      fs::create_directories(to.parent_path(), ec);
-      FILE* out = host::openFile(to, "wb");
-      bool written = out && fwrite(f.content.data(), 1, f.content.size(), out) == f.content.size();
-      if (out)
-        written = fclose(out) == 0 && written;
-      if (!written)
-      {
-        fprintf(stderr, "error: cannot write %s into kpp's cache of releases (%s)\n", to.string().c_str(), this->cache.string().c_str());
-        removeTree(partial);
-        return false;
-      }
-      fs::permissions(to, fs::perms::owner_write | fs::perms::group_write | fs::perms::others_write, fs::perm_options::remove, ec);
+      fprintf(stderr, "error: %s into kpp's cache of releases (%s)\n", error.c_str(), this->cache.string().c_str());
+      removeTree(partial);
+      return false;
     }
     if (!writeBytes(this->cache / (base + ".tree"), release.tree + "\n", error))
     {
@@ -575,43 +562,48 @@ namespace projects
       choice = Locked{name, best->version, best->tree, url, "", best->revision};
     }
     fs::path at;
-    int there = cached(choice, at);
-    if (there < 0)
+    if (!obtain(choice, user, looked, at))
       return false;
-    if (there == 0)
-    {
-      if (!releases && !index(name, user, looked, releases, store, url))
-        return false;
-      const StoreRelease* entry = nullptr;
-      for (const StoreRelease& r : *releases)
-        if (r.version == choice.version && r.revision == choice.revision)
-          entry = &r;
-      if (!entry)
-      {
-        fprintf(stderr, "%s: error: build.lock's %s is neither in kpp's cache of releases (%s) nor in the store %s\n", user.c_str(),
-                shown(choice).c_str(), this->cache.string().c_str(), store.string().c_str());
-        return false;
-      }
-      if (entry->tree != choice.tree)
-      {
-        fprintf(stderr, "%s: error: the store %s has %s with the tree %s, and build.lock has %s: a release never changes, so the store or build.lock "
-                        "is wrong\n", user.c_str(), store.string().c_str(), shown(choice).c_str(), entry->tree.c_str(), choice.tree.c_str());
-        return false;
-      }
-      if (!entry->removed.empty())
-      {
-        fprintf(stderr, "%s: error: %s was removed from the store %s: %s\n", user.c_str(), shown(choice).c_str(), store.string().c_str(),
-                entry->removed.c_str());
-        return false;
-      }
-      if (!entry->yanked.empty())
-        printf("kpp: %s, which build.lock names, is yanked: %s\n", shown(choice).c_str(), entry->yanked.c_str());
-      if (!unpack(choice, *entry, store, at))
-        return false;
-    }
     this->picks[name] = Picked{choice, ReleaseNumber{numbersOf(choice.version), choice.revision}, at};
     directory = at;
     return true;
+  }
+
+  bool Registry::obtain(const Locked& release, const std::string& user, const fs::path& looked, fs::path& directory)
+  {
+    int there = cached(release, directory);
+    if (there != 0)
+      return there > 0;
+    fs::path store;
+    std::string url;
+    const std::vector<StoreRelease>* releases = nullptr;
+    if (!index(release.name, user, looked, releases, store, url))
+      return false;
+    const StoreRelease* entry = nullptr;
+    for (const StoreRelease& r : *releases)
+      if (r.version == release.version && r.revision == release.revision)
+        entry = &r;
+    if (!entry)
+    {
+      fprintf(stderr, "%s: error: build.lock's %s is neither in kpp's cache of releases (%s) nor in the store %s\n", user.c_str(),
+              release.shown().c_str(), this->cache.string().c_str(), store.string().c_str());
+      return false;
+    }
+    if (entry->tree != release.tree)
+    {
+      fprintf(stderr, "%s: error: the store %s has %s with the tree %s, and build.lock has %s: a release never changes, so the store or build.lock "
+                      "is wrong\n", user.c_str(), store.string().c_str(), release.shown().c_str(), entry->tree.c_str(), release.tree.c_str());
+      return false;
+    }
+    if (!entry->removed.empty())
+    {
+      fprintf(stderr, "%s: error: %s was removed from the store %s: %s\n", user.c_str(), release.shown().c_str(), store.string().c_str(),
+              entry->removed.c_str());
+      return false;
+    }
+    if (!entry->yanked.empty())
+      printf("kpp: %s, which build.lock names, is yanked: %s\n", release.shown().c_str(), entry->yanked.c_str());
+    return unpack(release, *entry, store, directory);
   }
 
   bool Registry::finish()
@@ -629,16 +621,16 @@ namespace projects
     {
       auto before = this->lock.find(name);
       if (before == this->lock.end())
-        changes.push_back("added " + shown(l) + treeOf(l));
+        changes.push_back("added " + l.shown() + treeOf(l));
       else if (before->second.version != l.version || before->second.revision != l.revision || before->second.tree != l.tree)
         changes.push_back("moved " + name + " from " + before->second.version + "#" + std::to_string(before->second.revision) + " to " + l.version +
                           "#" + std::to_string(l.revision) + treeOf(l));
       else if (before->second.copy != l.copy)
-        changes.push_back(shown(l) + " is taken from the registry again: its copy " + before->second.copy + " is gone");
+        changes.push_back(l.shown() + " is taken from the registry again: its copy " + before->second.copy + " is gone");
     }
     for (const auto& [name, l] : this->lock)
       if (!now.count(name))
-        changes.push_back("removed " + shown(l) + (this->owned.count(name) ? " (the project's libraries/" + name + " is used)" : " (no longer taken from the registry)"));
+        changes.push_back("removed " + l.shown() + (this->owned.count(name) ? " (the project's libraries/" + name + " is used)" : " (no longer taken from the registry)"));
     for (const auto& [tree, line] : this->unpacked)
       if (std::any_of(now.begin(), now.end(), [&](const auto& l) { return l.second.tree == tree; }))
         printf("kpp: unpacked %s\n", line.c_str());

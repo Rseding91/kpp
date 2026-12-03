@@ -51,7 +51,7 @@ namespace projects
     return true;
   }
 
-  bool filesOf(const fs::path& directory, std::vector<ReleaseFile>& files, std::string& error)
+  bool filesOf(const fs::path& directory, std::vector<ReleaseFile>& files, std::string& error, bool (*left)(const std::string& path))
   {
     std::error_code ec;
     std::map<std::string, fs::path> found; // by path: sorted by its bytes
@@ -62,6 +62,12 @@ namespace projects
       fs::file_status s = it->symlink_status(ec);
       if (ec)
         break;
+      if (left && left(utf8Path(it->path().lexically_relative(base))))
+      {
+        if (fs::is_directory(s))
+          it.disable_recursion_pending();
+        continue;
+      }
       if (fs::is_directory(s))
         continue;
       if (!fs::is_regular_file(s))
@@ -99,6 +105,40 @@ namespace projects
 
   // The registry's manifest of a release's files (tree_hash.py's): a line per file, `<sha256 of its content> <size>
   // <path>\n`, the content as stored; the tree hash is the SHA-256 of the manifest.
+  bool copyLeaves(const std::string& path)
+  {
+    for (size_t at = 0; at < path.size();)
+    {
+      if (path[at] == '.')
+        return true;
+      at = std::min(path.find('/', at), path.size()) + 1;
+    }
+    std::string top = path.substr(0, path.find('/'));
+    return top == "build" || top == "libraries" || path == "build.kpp.user" || path == "build.lock";
+  }
+
+  bool writeFiles(const fs::path& directory, const std::vector<ReleaseFile>& files, bool readOnly, std::string& error)
+  {
+    std::error_code ec;
+    for (const ReleaseFile& f : files)
+    {
+      fs::path to = directory / host::pathOfUtf8(f.path);
+      fs::create_directories(to.parent_path(), ec);
+      FILE* out = host::openFile(to, "wb");
+      bool written = out && fwrite(f.content.data(), 1, f.content.size(), out) == f.content.size();
+      if (out)
+        written = fclose(out) == 0 && written;
+      if (!written)
+      {
+        error = "cannot write " + to.string();
+        return false;
+      }
+      if (readOnly)
+        fs::permissions(to, fs::perms::owner_write | fs::perms::group_write | fs::perms::others_write, fs::perm_options::remove, ec);
+    }
+    return true;
+  }
+
   std::string manifestOf(const std::vector<ReleaseFile>& files)
   {
     std::string manifest;

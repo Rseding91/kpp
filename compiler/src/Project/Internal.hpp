@@ -22,6 +22,7 @@
 #include <cstring>
 #include <filesystem>
 #include <string>
+#include <string_view>
 #include <vector>
 #include "host.hpp"
 
@@ -219,6 +220,9 @@ namespace projects
   // and the project's copy of it (libraries/NAME, "" when the project keeps none).
   struct Locked
   {
+    // The release as people read it: zlib 1.3.2#1.
+    std::string shown() const { return this->name + " " + this->version + "#" + std::to_string(this->revision); }
+
     std::string name, version, tree, registry, copy;
     long revision = 0;
   };
@@ -256,6 +260,9 @@ namespace projects
     void ownUsed(const std::string& name) { this->owned.insert(name); }
     // Whether directory is a release in kpp's cache (whose build.kpp names its libraries by registry name only).
     bool inCache(const std::filesystem::path& directory) const;
+    // The directory of a release in kpp's cache, unpacked into it from its store when it is not there (--registry's, else
+    // the one build.lock names); false with the error printed (user: who needs it; looked: the copy it is not).
+    bool obtain(const Locked& release, const std::string& user, const std::filesystem::path& looked, std::filesystem::path& directory);
     // After the last pass: build.lock compared with the releases chosen, and written when they differ (printing each
     // change), or with --locked an error naming them. False, the error printed, when it fails.
     bool finish();
@@ -437,6 +444,9 @@ namespace projects
   int measureProject(const fs::path& root, int argc, char** argv);
   // Release.cpp: kpp publish, from the directory kpp was started in (from), which relative paths are relative to.
   int publishLibrary(const fs::path& root, const fs::path& from, int argc, char** argv);
+  // Copies.cpp: kpp vendor [NAMES] and kpp diff NAME, from the directory kpp was started in (from).
+  int vendorLibraries(const fs::path& root, const fs::path& from, int argc, char** argv);
+  int diffLibraries(const fs::path& root, const fs::path& from, int argc, char** argv);
   // Registry.cpp
   fs::path libraryCache();
   std::string fileUrl(const fs::path& directory);
@@ -447,9 +457,15 @@ namespace projects
   bool readBytes(const fs::path& path, std::string& out);
   // bytes into path, through a temporary file and a rename, so that a reader sees the old file or the new one.
   bool writeBytes(const fs::path& path, const std::string& bytes, std::string& error);
-  // Every regular file under directory (tree_hash.py's files_of), read and sorted by path; false for a symbolic
-  // link or another special file, or two paths that differ only in letter case.
-  bool filesOf(const fs::path& directory, std::vector<ReleaseFile>& files, std::string& error);
+  // Every regular file under directory (tree_hash.py's files_of), read and sorted by path, but those left (by their
+  // path under directory; a directory left is not entered); false for a symbolic link or another special file, or two
+  // paths that differ only in letter case.
+  bool filesOf(const fs::path& directory, std::vector<ReleaseFile>& files, std::string& error, bool (*left)(const std::string& path) = nullptr);
+  // What a project's copy of a release (libraries/NAME) holds that is no part of the library, as a release leaves it out:
+  // a name starting with a dot, and at its top build/, libraries/, build.kpp.user and build.lock.
+  bool copyLeaves(const std::string& path);
+  // The files written under directory, read-only when asked (kpp's cache of releases).
+  bool writeFiles(const fs::path& directory, const std::vector<ReleaseFile>& files, bool readOnly, std::string& error);
   std::string manifestOf(const std::vector<ReleaseFile>& files);
   std::string treeHashOf(const std::string& manifest);
   uint32_t crc32(std::string_view data);
@@ -458,6 +474,20 @@ namespace projects
   // size, their total at most limit bytes; false for a damaged archive, a path that leaves its directory, an
   // entry that is no regular file, or two paths that differ only in letter case.
   bool unzip(const std::string& archive, size_t limit, std::vector<ReleaseFile>& files, std::string& error);
+  // TextDiff.cpp: line diffs of a project's copy of a release and the release (kpp diff).
+  struct LineChange
+  {
+    size_t a = 0, aCount = 0, b = 0, bCount = 0; // the lines a.. of the old text replaced by the lines b.. of the new
+  };
+  // The text's lines, each with its line end (the last may have none).
+  std::vector<std::string_view> splitLines(std::string_view text);
+  // The changes from before to after, the fewest lines changed (Myers' difference), lines compared without a CR before
+  // their LF.
+  std::vector<LineChange> diffLines(const std::vector<std::string_view>& before, const std::vector<std::string_view>& after);
+  // A file's changes from before to after (null: the file is new, or gone) as a unified diff with git's headers (a/PATH,
+  // b/PATH), three lines of context; "" when the texts differ only in CRs before LFs. A binary file (a NUL in its first
+  // 8000 bytes) is git's "Binary files ... differ".
+  std::string unifiedDiff(const std::string& path, const std::string* before, const std::string* after);
   // Menu.cpp
   int newProject(const fs::path& directory);
   std::string ask(const char* prompt);

@@ -144,7 +144,8 @@ SDKs stay in the game.
 hash in kpp and `kpp publish --store DIR`, signed ([build.md](build.md), "Publishing a library"); its
 second (2026-12-03), builds that take registry libraries from a store in a directory (`--registry
 DIR`), with build.lock, kpp's read-only cache of releases, minimal version selection and `--locked`
-([build.md](build.md), "build.lock and the copies").
+([build.md](build.md), "build.lock and the copies"); its third (2026-12-03), a project's copies of releases:
+`kpp vendor` and `kpp diff` (the same section).
 
 ## What exists today
 - `kpp` takes the program's files, compiles the standard library from source with every program

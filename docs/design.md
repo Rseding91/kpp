@@ -4512,8 +4512,9 @@ compiler, but an ecosystem". His answers to the proposal, and its recommendation
   imports and its users'; C libraries in a used library stay an error (section 12's audit).
 - **The order:** phase 0 in kpp with a store in a directory, the zlib and minizip pilot, kpp.net's service (a thread
   of its own), the first release on kpp.net with kovarex's OK, then the rest of the game's libraries. Built so far
-  (2026-12-03): `kpp publish --store DIR`, and builds reading such a store (`--registry DIR`) with build.lock, kpp's
-  cache of releases and `--locked`; build.md has their forms.
+  (2026-12-03): `kpp publish --store DIR`, builds reading such a store (`--registry DIR`) with build.lock, kpp's
+  cache of releases and `--locked`, and a project's copies of releases (`kpp vendor`, `kpp diff`); build.md has their
+  forms.
 
 Details, and the rules it changed: [library-registry.md](library-registry.md), "The libraries the game uses, on
 kpp.net"; [build.md](build.md), "build.lock and the copies"; [kppnet/registry/layout.md](../kppnet/registry/layout.md).

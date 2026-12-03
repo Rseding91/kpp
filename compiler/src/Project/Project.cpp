@@ -42,6 +42,16 @@ int runProject(int argc, char** argv, CompileFunction compile)
     fs::current_path(root, currentPathError);
     return publishLibrary(root, from, argc, argv);
   }
+  if (argc >= 2 && (strcmp(argv[1], "vendor") == 0 || strcmp(argv[1], "diff") == 0) && !options)
+  {
+    if (root.empty())
+    {
+      fprintf(stderr, "error: kpp %s works on a project's copies of registry libraries, and there is no build.kpp here or above\n", argv[1]);
+      return 2;
+    }
+    fs::current_path(root, currentPathError);
+    return strcmp(argv[1], "vendor") == 0 ? vendorLibraries(root, from, argc, argv) : diffLibraries(root, from, argc, argv);
+  }
   if (argc == 1 && !options)
   {
     bool asking = interactiveInput();

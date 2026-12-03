@@ -1048,11 +1048,11 @@ last `use` call. kpp parses kpp code, so it knows where that is.
   - `kpp --locked`, for continuous integration, refuses any change to build.lock.
 - **Offline.** A library missing from the cache is an error that names it.
 
-### build.lock and the copies (decided 2026-12-03; built 2026-12-03 apart from vendor, diff and update)
+### build.lock and the copies (decided 2026-12-03; built 2026-12-03 apart from kpp update)
 kovarex, 2026-12-03: "people might want to change the libraries when they need to, and it shouldn't be
 a problem, and shouldn't require an upstream fork or anything." So a project keeps copies of releases
-that it owns, and kpp keeps track of where each came from. Tested by tests/project.ps1, section
-registry (run on Linux by ci.yml's linux_host job too).
+that it owns, and kpp keeps track of where each came from. Tested by tests/project.ps1, sections
+registry and copies (run on Linux by ci.yml's linux_host job too).
 
 **build.lock**, committed beside build.kpp, has one line per registry library: its name, version and
 revision, tree hash, the registry it came from and, when the project keeps one, its copy. kpp writes
@@ -1110,8 +1110,8 @@ part of its releases.
 
 | Command | What it does |
 |---|---|
-| `kpp vendor [NAMES]` | copies locked releases into `libraries/NAME` and records the copies in build.lock (not built yet) |
-| `kpp diff NAME` | the copy's changes against the release it came from, to review them or send them to the library's maintainers (not built yet) |
+| `kpp vendor [NAMES]` | copies locked releases into `libraries/NAME` and records the copies in build.lock; with no names, every library build.lock takes from the registry (built 2026-12-03: "The copies' commands" below) |
+| `kpp diff NAME` | the copy's changes against the release it came from, as a patch, to review them or send them to the library's maintainers (built 2026-12-03: below) |
 | `kpp update [NAMES]` | moves each library to its newest release within its major that this kpp can build (minimumKpp), skipping yanked ones. A copy's changes are carried over by a three-way merge with the old release as the base; a conflict is marked in the file as git marks one, and the command ends with exit code 1; `--overwrite` drops the changes. It prints every change: version, revision, licence, options and exported names. `--check` only reports, with exit code 1 when something is newer (not built yet) |
 | `kpp publish` | in a library's directory: builds and tests it, packs the release, signs it with the maintainer's SSH key and sends it to kpp.net; `--store DIR` writes it into a store in a directory (built 2026-12-03: "Publishing a library" above) |
 | `kpp owner`, `kpp yank` | add, remove and list a library's maintainers; yank a release with a reason; signed as `kpp publish` is |
@@ -1122,6 +1122,30 @@ part of its releases.
 CRLF; a release's tree hash is of its files as stored. The game keeps a copy of every library it uses,
 so a fresh clone builds without kpp.net, and moves them with `kpp update`: one pull request, build.lock
 and the copies' diff, its own changes carried over.
+
+**The copies' commands** (built 2026-12-03; src/Project/Copies.cpp, TextDiff.cpp):
+- `kpp vendor [NAMES] [--registry DIR]` first brings build.lock up to date as a build does (the same
+  releases, the same messages), then copies each release named, or with no names each one build.lock
+  takes from the registry, from kpp's cache (unpacked into it from the store when it is not there, its
+  files checked against the tree hash) into `libraries/NAME`: the release's files as they are, writable,
+  written beside it and moved there whole. build.lock records each copy as it is made: `kpp: copied zlib
+  1.3.2#1 into libraries/zlib (41 files), and build.lock records the copy`. A copy kept already is said and
+  left; a name build.lock has no line for is an error (the project's own `libraries/NAME`, or no registry
+  library), and so is a `libraries/NAME` in the way that is not an empty directory.
+- `kpp diff NAME [--registry DIR]` writes the copy's changes against build.lock's release of it as a
+  unified diff with git's headers (`diff --git a/src/zlib.kpp b/src/zlib.kpp`, `new file mode 100644`,
+  `deleted file mode 100644`, three lines of context), its paths the library's own, so that `git apply`
+  (or `patch -p1`) in the library's repository makes the changes; `kpp diff zlib > zlib.patch` is the
+  patch alone, byte for byte (its notes go to stderr). A line differs only in its text: a CR before LF is
+  no change; an added line takes the release file's line end (CRLF when each of its lines ends so, else
+  LF), a new file's LF. A binary file (a NUL in its first 8000 bytes) is git's `Binary files ... differ`.
+  What a copy holds that is no part of the library is not compared, in the copy or the release: a name
+  that starts with a dot (.git), and at its top build/, libraries/, build.kpp.user and build.lock. The
+  release comes from kpp's cache, or is unpacked from the store build.lock names (or `--registry DIR`'s).
+  A copy that is the release: `kpp: libraries/zlib is zlib 1.3.2#1 as released`, and no output. The
+  lines are compared by Myers' difference (the fewest lines changed), in linear space; past 4096 steps of
+  edits in one part it splits at the furthest point reached, as GNU diff does (two unrelated files of
+  50,000 lines: 0.4 s).
 
 ### The layout
 

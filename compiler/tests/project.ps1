@@ -33,7 +33,7 @@ function Kpp([string[]]$arguments)
 
 # The sections, each started as `project.ps1 -Section NAME`, its output kept and shown in this order,
 # its exit code its failures; one that stops on an error of its own (not a Fail) is a failure too.
-$sections = 'basic', 'clibs', 'libraries', 'syslibs', 'matrix', 'sanitize', 'outside', 'runfile', 'measure', 'paths', 'readonly', 'linkinputs', 'pch', 'buildinfo', 'commands', 'usersettings', 'publish', 'registry'
+$sections = 'basic', 'clibs', 'libraries', 'syslibs', 'matrix', 'sanitize', 'outside', 'runfile', 'measure', 'paths', 'readonly', 'linkinputs', 'pch', 'buildinfo', 'commands', 'usersettings', 'publish', 'registry', 'copies'
 function Run([string]$name) { return $Section -eq $name }
 if (-not $Section)
 {
@@ -1574,6 +1574,48 @@ if (Run 'publish')
   }
   finally { Pop-Location }
 }
+# For the registry's and the copies' sections: a maintainer's key (NewTestKey), libraries' releases published into a
+# store (PublishLibrary: a library's directory $root/lib-NAME with its build.kpp and more of it, a source file, a test
+# and a licence, its release published into $store, signed with $key), a project using them (SetApp), its build.lock
+# (LockOf).
+function NewTestKey([string]$root)
+{
+  $key = Join-Path $root 'key'
+  if ($env:OS -eq 'Windows_NT')
+  {
+    cmd /c "ssh-keygen -q -t ed25519 -N `"`" -C tester -f `"$key`"" | Out-Null
+    icacls $key /inheritance:r /grant:r "$($env:USERNAME):F" | Out-Null
+  }
+  else { ssh-keygen -q -t ed25519 -N '' -C tester -f $key | Out-Null }
+  return $key
+}
+function PublishLibrary([string]$name, [string]$version, [string]$more, [string]$source, [string[]]$options = @())
+{
+  $directory = Join-Path $root "lib-$name"
+  New-Item -ItemType Directory -Force (Join-Path $directory 'src'), (Join-Path $directory 'tests') | Out-Null
+  Set-Content (Join-Path $directory 'build.kpp') ("void build(Project& project)`n{`n  Library& l = project.library(`"$name`");`n  l.version = `"$version`";`n" +
+                                                   "  l.license = `"MIT`";`n  l.test(`"tests`");`n$more}")
+  Set-Content (Join-Path $directory (Join-Path 'src' "$name.kpp")) $source
+  Set-Content (Join-Path $directory (Join-Path 'tests' 'runs.kpp')) "test runs`n{`n  check(true);`n}"
+  Set-Content (Join-Path $directory 'LICENSE') 'MIT License, a test library'
+  Push-Location $directory
+  try { $output = (Kpp (@('publish', '--store', $store, '--key', $key, '--no-server') + $options)) -join "`n" }
+  finally { Pop-Location }
+  if ($code -ne 0) { Fail "kpp publish of $name $version`: exit $code`n$output" }
+}
+function SetApp([string]$app, [string]$uses, [string]$main)
+{
+  New-Item -ItemType Directory -Force (Join-Path $app 'src') | Out-Null
+  Set-Content (Join-Path $app 'build.kpp') "void build(Project& project)`n{`n  project.executable(`"app`", {`"src`"});`n$uses}"
+  Set-Content (Join-Path $app (Join-Path 'src' 'main.kpp')) "i32 main()`n{`n  std::println($main);`n  return 0;`n}"
+}
+function LockOf([string]$app)
+{
+  $file = Join-Path $app 'build.lock'
+  if (Test-Path $file) { return [IO.File]::ReadAllText($file) }
+  return ''
+}
+
 # The registry's libraries in a build (docs/build.md, "build.lock and the copies"): a project using libraries of a
 # store in a directory (--registry DIR; kpp publish --store writes it), build.lock written with each release, the
 # releases taken from kpp's cache (KPP_LIBRARY_CACHE here) with no store after that, minimal version selection,
@@ -1588,28 +1630,7 @@ if (Run 'registry')
   $store = Join-Path $root 'store'
   $env:KPP_LIBRARY_CACHE = Join-Path $root 'cache'
   New-Item -ItemType Directory -Force $root | Out-Null
-  $key = Join-Path $root 'key'
-  if ($onWindows)
-  {
-    cmd /c "ssh-keygen -q -t ed25519 -N `"`" -C tester -f `"$key`"" | Out-Null
-    icacls $key /inheritance:r /grant:r "$($env:USERNAME):F" | Out-Null
-  }
-  else { ssh-keygen -q -t ed25519 -N '' -C tester -f $key | Out-Null }
-  # A library's directory, its release published into the store: build.kpp (and more of it), a source file, a test.
-  function PublishLibrary([string]$name, [string]$version, [string]$more, [string]$source, [string[]]$options = @())
-  {
-    $directory = Join-Path $root "lib-$name"
-    New-Item -ItemType Directory -Force (Join-Path $directory 'src'), (Join-Path $directory 'tests') | Out-Null
-    Set-Content (Join-Path $directory 'build.kpp') ("void build(Project& project)`n{`n  Library& l = project.library(`"$name`");`n  l.version = `"$version`";`n" +
-                                                     "  l.license = `"MIT`";`n  l.test(`"tests`");`n$more}")
-    Set-Content (Join-Path $directory (Join-Path 'src' "$name.kpp")) $source
-    Set-Content (Join-Path $directory (Join-Path 'tests' 'runs.kpp')) "test runs`n{`n  check(true);`n}"
-    Set-Content (Join-Path $directory 'LICENSE') 'MIT License, a test library'
-    Push-Location $directory
-    try { $output = (Kpp (@('publish', '--store', $store, '--key', $key, '--no-server') + $options)) -join "`n" }
-    finally { Pop-Location }
-    if ($code -ne 0) { Fail "kpp publish of $name $version`: exit $code`n$output" }
-  }
+  $key = NewTestKey $root
   foreach ($version in '1.0.0', '1.1.0', '1.2.0')
   { PublishLibrary 'greet' $version '' "std::String greeting(std::StringView name) { return std::toString(`"hello `", name, `" ($version)`"); }" }
   PublishLibrary 'shout' '1.0.0' "  l.use(`"greet`", `"1.1`");`n" 'std::String shouted(std::StringView name) { return std::toString(greet::greeting(name), "!"); }' @('--registry', $store)
@@ -1640,19 +1661,6 @@ for name in ('greet', 'shout'):
     with open(path, 'w', encoding='utf-8') as f:
         json.dump(index, f, indent=2)
 '@
-  function SetApp([string]$app, [string]$uses, [string]$main)
-  {
-    New-Item -ItemType Directory -Force (Join-Path $app 'src') | Out-Null
-    Set-Content (Join-Path $app 'build.kpp') "void build(Project& project)`n{`n  project.executable(`"app`", {`"src`"});`n$uses}"
-    Set-Content (Join-Path $app (Join-Path 'src' 'main.kpp')) "i32 main()`n{`n  std::println($main);`n  return 0;`n}"
-  }
-  function LockOf([string]$app)
-  {
-    $file = Join-Path $app 'build.lock'
-    if (Test-Path $file) { return [IO.File]::ReadAllText($file) }
-    return ''
-  }
-
   $app = Join-Path $root 'app'
   $lock = Join-Path $app 'build.lock'
   SetApp $app "  project.use(`"greet`", `"1.0`");`n  project.use(`"shout`");`n" 'shout::shouted("kpp")'
@@ -1768,6 +1776,129 @@ for name in ('greet', 'shout'):
     $output = (Kpp @('--no-server', '--registry', $damaged)) -join "`n"
     if ($code -ne 1 -or $output -notmatch 'unpacks to the tree sha256-tree:[0-9a-f]{64}, and greet 1\.0\.0#0 is sha256-tree:[0-9a-f]{64}: the store is damaged' -or (Test-Path 'build.lock'))
     { Fail "an archive that is not the release: exit $code`n$output" }
+  }
+  finally { Pop-Location }
+}
+# kpp vendor and kpp diff (docs/build.md, "build.lock and the copies"): a release copied into the project's
+# libraries/NAME and recorded in build.lock, then built as the project changes it; the changes as a patch that git
+# apply applies to the release (a CR before LF, build/ and a dot name are no change of the library's); a binary file;
+# a copy's release unpacked again for kpp diff; and what each refuses. Written to run on Linux too (pwsh project.ps1
+# -KppExe compiler/build/kpp -Section copies).
+if (Run 'copies')
+{
+  $onWindows = $env:OS -eq 'Windows_NT'
+  $root = Join-Path $work 'copies'
+  $store = Join-Path $root 'store'
+  $env:KPP_LIBRARY_CACHE = Join-Path $root 'cache'
+  New-Item -ItemType Directory -Force $root | Out-Null
+  $key = NewTestKey $root
+  PublishLibrary 'greet' '1.0.0' '' "std::String greeting(std::StringView name)`n{`n  return std::toString(`"hello `", name);`n}"
+  PublishLibrary 'shout' '1.0.0' "  l.use(`"greet`");`n" 'std::String shouted(std::StringView name) { return std::toString(greet::greeting(name), "!"); }' @('--registry', $store)
+  $app = Join-Path $root 'app'
+  SetApp $app "  project.use(`"shout`");`n" 'shout::shouted("kpp")'
+  $copy = Join-Path $app (Join-Path 'libraries' 'greet')
+  function Normalized([string]$file) { return [IO.File]::ReadAllText($file).Replace("`r`n", "`n") }
+  Push-Location $app
+  try
+  {
+    # kpp vendor brings build.lock up to date as a build does, then copies the release and records the copy.
+    $output = (Kpp @('vendor', 'greet', '--registry', $store)) -join "`n"
+    $text = LockOf $app
+    if ($code -ne 0 -or $output -notmatch 'kpp: build\.lock: added greet 1\.0\.0#0' -or
+        $output -notmatch 'kpp: copied greet 1\.0\.0#0 into libraries/greet \(3 files\), and build\.lock records the copy' -or
+        $text -notmatch '(?m)^greet  1\.0\.0#0  sha256-tree:[0-9a-f]{64}  file:///\S*/store/  libraries/greet$' -or
+        $text -notmatch '(?m)^shout  1\.0\.0#0  sha256-tree:[0-9a-f]{64}  file:///\S*/store/$')
+    { Fail "kpp vendor greet: exit $code`n$output`n$text" }
+    foreach ($file in 'build.kpp', 'LICENSE', (Join-Path 'src' 'greet.kpp'))
+    {
+      if ([IO.File]::ReadAllText((Join-Path $copy $file)) -ne [IO.File]::ReadAllText((Join-Path $root (Join-Path 'lib-greet' $file))))
+      { Fail "the copy's $file is not the release's" }
+    }
+    if (Test-Path (Join-Path $copy 'tests')) { Fail "the copy has the library's tests, which its release leaves out" }
+    $output = (Kpp @('vendor', 'greet')) -join "`n"
+    if ($code -ne 0 -or $output -notmatch 'kpp: the project keeps greet 1\.0\.0#0 in libraries/greet already') { Fail "kpp vendor greet again: exit $code`n$output" }
+    $output = (Kpp @('diff', 'greet')) -join "`n"
+    if ($code -ne 0 -or $output -ne 'kpp: libraries/greet is greet 1.0.0#0 as released') { Fail "kpp diff of a copy as released: exit $code`n$output" }
+    $output = (Kpp @('diff', 'shout')) -join "`n"
+    if ($code -ne 1 -or $output -notmatch 'the project takes shout 1\.0\.0#0 from the registry as it is, and keeps no copy of it \(kpp vendor shout makes one\)')
+    { Fail "kpp diff of a library without a copy: exit $code`n$output" }
+    # The project changes its copy: a line, a new file, a file gone; build/ and .git/ are no part of the library, and
+    # build.kpp with the other line ends is no change. The build takes the copy as it is.
+    $source = Join-Path $copy (Join-Path 'src' 'greet.kpp')
+    [IO.File]::WriteAllText($source, ([IO.File]::ReadAllText($source) -replace '"hello "', '"hi "'))
+    Set-Content (Join-Path $copy (Join-Path 'src' 'extra.kpp')) 'i32 extra() { return 1; }'
+    Remove-Item (Join-Path $copy 'LICENSE')
+    New-Item -ItemType Directory -Force (Join-Path $copy 'build'), (Join-Path $copy '.git') | Out-Null
+    Set-Content (Join-Path $copy (Join-Path 'build' 'out.txt')) 'built'
+    Set-Content (Join-Path $copy (Join-Path '.git' 'HEAD')) 'ref'
+    $buildFile = Join-Path $copy 'build.kpp'
+    $original = [IO.File]::ReadAllText($buildFile)
+    if ($original.Contains("`r`n")) { [IO.File]::WriteAllText($buildFile, $original.Replace("`r`n", "`n")) }
+    else { [IO.File]::WriteAllText($buildFile, $original.Replace("`n", "`r`n")) }
+    $output = (Kpp @('--no-server', '--locked', 'app', '--run')) -join "`n"
+    if ($code -ne 0 -or $output -notmatch 'hi kpp!' -or (LockOf $app) -ne $text) { Fail "a build with the changed copy: exit $code`n$output" }
+    # Its patch, as a file (kpp writes it byte for byte), names those changes alone, and applies to the release.
+    $patch = Join-Path $root 'greet.patch'
+    if ($onWindows) { cmd /c "`"$KppExe`" diff greet > `"$patch`"" } else { sh -c "'$KppExe' diff greet > '$patch'" }
+    $diff = [IO.File]::ReadAllText($patch)
+    if ($LASTEXITCODE -ne 0 -or $diff -notmatch '(?m)^diff --git a/src/greet\.kpp b/src/greet\.kpp' -or $diff -notmatch '(?m)^-  return std::toString\("hello ", name\);' -or
+        $diff -notmatch '(?m)^\+  return std::toString\("hi ", name\);' -or $diff -notmatch '(?m)^diff --git a/src/extra\.kpp b/src/extra\.kpp\r?\nnew file mode 100644' -or
+        $diff -notmatch '(?m)^diff --git a/LICENSE b/LICENSE\r?\ndeleted file mode 100644' -or $diff -match 'build\.kpp|out\.txt|HEAD')
+    { Fail "kpp diff greet: exit $LASTEXITCODE`n$diff" }
+    $applied = Join-Path $root 'applied'
+    New-Item -ItemType Directory -Force (Join-Path $applied 'src') | Out-Null
+    foreach ($file in 'build.kpp', 'LICENSE', (Join-Path 'src' 'greet.kpp'))
+    { Copy-Item (Join-Path $root (Join-Path 'lib-greet' $file)) (Join-Path $applied $file) }
+    Push-Location $applied
+    try
+    {
+      # (a repository of its own, its files as they are: git apply in the kpp checkout's would take the paths from its top)
+      $ErrorActionPreference = 'Continue'
+      $output = (& { git init -q; git config core.autocrlf false; git apply $patch } 2>&1 | ForEach-Object { "$_" }) -join "`n"
+      $applyCode = $LASTEXITCODE
+      $ErrorActionPreference = 'Stop'
+    }
+    finally { Pop-Location }
+    if ($applyCode -ne 0) { Fail "git apply of kpp diff's patch to the release: exit $applyCode`n$output`n$diff" }
+    foreach ($file in 'build.kpp', (Join-Path 'src' 'greet.kpp'), (Join-Path 'src' 'extra.kpp'))
+    {
+      if (-not (Test-Path (Join-Path $applied $file)) -or (Normalized (Join-Path $applied $file)) -ne (Normalized (Join-Path $copy $file)))
+      { Fail "kpp diff's patch applied to the release does not give the copy's $file" }
+    }
+    if (Test-Path (Join-Path $applied 'LICENSE')) { Fail "kpp diff's patch applied to the release keeps LICENSE, which the copy has not" }
+    # kpp vendor with no names copies every registry library build.lock takes from the registry; then there is none.
+    $output = (Kpp @('vendor')) -join "`n"
+    if ($code -ne 0 -or $output -notmatch 'kpp: copied shout 1\.0\.0#0 into libraries/shout \(3 files\)' -or $output -match 'greet' -or
+        (LockOf $app) -notmatch '(?m)^shout  1\.0\.0#0  sha256-tree:[0-9a-f]{64}  file:///\S*/store/  libraries/shout$')
+    { Fail "kpp vendor: exit $code`n$output" }
+    $output = (Kpp @('vendor')) -join "`n"
+    if ($code -ne 0 -or $output -notmatch 'kpp: the project keeps a copy of every registry library it uses already') { Fail "kpp vendor with every library copied: exit $code`n$output" }
+    $output = (Kpp @('--no-server', '--locked', 'app', '--run')) -join "`n"
+    if ($code -ne 0 -or $output -notmatch 'hi kpp!') { Fail "a build from the copies: exit $code`n$output" }
+    # A release missing from kpp's cache is unpacked again from the store build.lock names; a binary file.
+    $env:KPP_LIBRARY_CACHE = Join-Path $root 'cache2'
+    $output = (Kpp @('diff', 'shout')) -join "`n"
+    if ($code -ne 0 -or $output -ne 'kpp: libraries/shout is shout 1.0.0#0 as released' -or -not (Test-Path (Join-Path $root 'cache2')))
+    { Fail "kpp diff with the release unpacked again: exit $code`n$output" }
+    [IO.File]::WriteAllBytes((Join-Path $app (Join-Path 'libraries' (Join-Path 'shout' 'data.bin'))), [byte[]](0, 1, 2))
+    $output = (Kpp @('diff', 'shout')) -join "`n"
+    if ($code -ne 0 -or $output -notmatch 'Binary files /dev/null and b/data\.bin differ') { Fail "kpp diff of a binary file: exit $code`n$output" }
+    # What they refuse.
+    $output = (Kpp @('diff')) -join "`n"
+    if ($code -ne 2 -or $output -notmatch 'kpp diff NAME shows the changes of the project''s copy libraries/NAME') { Fail "kpp diff without a name: exit $code`n$output" }
+    $output = (Kpp @('diff', 'greet', '--context')) -join "`n"
+    if ($code -ne 2 -or $output -notmatch 'kpp diff takes the names of registry libraries and --registry DIR, not --context') { Fail "kpp diff --context: exit $code`n$output" }
+    $output = (Kpp @('vendor', 'nothing')) -join "`n"
+    if ($code -ne 1 -or $output -notmatch 'the project uses no registry library nothing \(build\.lock has no line for it\)') { Fail "kpp vendor of no library: exit $code`n$output" }
+    $output = (Kpp @('diff', 'nothing')) -join "`n"
+    if ($code -ne 1 -or $output -notmatch 'build\.lock has no line for nothing') { Fail "kpp diff of no library: exit $code`n$output" }
+    New-Item -ItemType Directory -Force (Join-Path $app (Join-Path 'libraries' 'own')) | Out-Null
+    Set-Content (Join-Path $app (Join-Path 'libraries' (Join-Path 'own' 'build.kpp'))) "void build(Project& project)`n{`n  project.library(`"own`");`n}"
+    $output = (Kpp @('vendor', 'own')) -join "`n"
+    if ($code -ne 1 -or $output -notmatch "libraries/own is the project's own library, not a copy of a release") { Fail "kpp vendor of the project's own library: exit $code`n$output" }
+    Move-Item (Join-Path $app (Join-Path 'libraries' 'shout')) (Join-Path $root 'shout-moved')
+    $output = (Kpp @('diff', 'shout')) -join "`n"
+    if ($code -ne 1 -or $output -notmatch 'shout, the copy of shout 1\.0\.0#0 that build\.lock records, is not there') { Fail "kpp diff of a copy that is gone: exit $code`n$output" }
   }
   finally { Pop-Location }
 }
