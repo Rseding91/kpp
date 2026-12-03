@@ -1048,11 +1048,11 @@ last `use` call. kpp parses kpp code, so it knows where that is.
   - `kpp --locked`, for continuous integration, refuses any change to build.lock.
 - **Offline.** A library missing from the cache is an error that names it.
 
-### build.lock and the copies (decided 2026-12-03; built 2026-12-03 apart from kpp update)
+### build.lock and the copies (decided 2026-12-03; built 2026-12-03)
 kovarex, 2026-12-03: "people might want to change the libraries when they need to, and it shouldn't be
 a problem, and shouldn't require an upstream fork or anything." So a project keeps copies of releases
 that it owns, and kpp keeps track of where each came from. Tested by tests/project.ps1, sections
-registry and copies (run on Linux by ci.yml's linux_host job too).
+registry, copies and update (run on Linux by ci.yml's linux_host job too).
 
 **build.lock**, committed beside build.kpp, has one line per registry library: its name, version and
 revision, tree hash, the registry it came from and, when the project keeps one, its copy. kpp writes
@@ -1112,7 +1112,7 @@ part of its releases.
 |---|---|
 | `kpp vendor [NAMES]` | copies locked releases into `libraries/NAME` and records the copies in build.lock; with no names, every library build.lock takes from the registry (built 2026-12-03: "The copies' commands" below) |
 | `kpp diff NAME` | the copy's changes against the release it came from, as a patch, to review them or send them to the library's maintainers (built 2026-12-03: below) |
-| `kpp update [NAMES]` | moves each library to its newest release within its major that this kpp can build (minimumKpp), skipping yanked ones. A copy's changes are carried over by a three-way merge with the old release as the base; a conflict is marked in the file as git marks one, and the command ends with exit code 1; `--overwrite` drops the changes. It prints every change: version, revision, licence, options and exported names. `--check` only reports, with exit code 1 when something is newer (not built yet) |
+| `kpp update [NAMES]` | moves each library to its newest release within its major that this kpp can build (minimumKpp), skipping yanked ones. A copy's changes are carried over by a three-way merge with the old release as the base; a conflict is marked in the file as git marks one, and the command ends with exit code 1; `--overwrite` drops the changes. It prints every change: version, revision, licence and options (exported names once `kpp --exports` is built). `--check` only reports, with exit code 1 when something is newer (built 2026-12-03: below) |
 | `kpp publish` | in a library's directory: builds and tests it, packs the release, signs it with the maintainer's SSH key and sends it to kpp.net; `--store DIR` writes it into a store in a directory (built 2026-12-03: "Publishing a library" above) |
 | `kpp owner`, `kpp yank` | add, remove and list a library's maintainers; yank a release with a reason; signed as `kpp publish` is |
 | `--registry DIR` | registry libraries from the store in the directory DIR, a release missing from kpp's cache unpacked from it (built 2026-12-03) |
@@ -1146,6 +1146,41 @@ and the copies' diff, its own changes carried over.
   lines are compared by Myers' difference (the fewest lines changed), in linear space; past 4096 steps of
   edits in one part it splits at the furthest point reached, as GNU diff does (two unrelated files of
   50,000 lines: 0.4 s).
+- `kpp update [NAMES] [--check] [--overwrite] [--registry DIR]` first brings build.lock up to date as a
+  build does. When the build's libraries do not resolve (say a `use()` that needs a later release than a
+  copy is, which is what kpp update is for), it says so and moves build.lock's releases as they are. Each
+  library named, or with no names each one build.lock has, moves to its newest release within its major
+  version (the first number) that this kpp can build (minimumKpp), never a yanked or removed one: `kpp:
+  build.lock: moved zlib from 1.3.1#0 to 1.3.2#1 (sha256-tree:3f9c...)`. A later major version is said and
+  not taken: `kpp: zlib 2.0.0 is out, a new major version: use("zlib", "2.0.0") in build.kpp moves to it`.
+  Each move prints what the new release changes for the project: its licence (`its licence is MIT OR
+  Apache-2.0, not MIT`) and its options (`the option loud is new (bool, default false)`, `is ..., not
+  ...`, `is gone`); its exported names once `kpp --exports` is built. `--check` writes nothing, build.lock
+  included: it lists each release newer than build.lock's (`kpp: zlib 1.3.2#1 is out, and build.lock has
+  1.3.1#0`) and ends with exit code 1 when there is one.
+  - Nothing is written until every release is fetched (kpp's cache, or the store), described and each
+    copy merged. A new release whose `use()` needs a later release of a library than the project's copy
+    of it will be is refused, and nothing changes: `shout 1.1.0#0 uses greet 1.2 or later, and the
+    project's copy libraries/greet is greet 1.1.0#0: kpp update shout greet moves both`. Then each
+    library's copy is written and its build.lock line moved, one library at a time, so that build.lock
+    names the release each copy is; last, the resolution of a build moves a library taken from the
+    registry as it is when a new release needs a later one.
+  - A copy is merged file by file, with the release it came from as the base: a file only one side
+    changed takes that side's (a file the project added stays, one the release adds comes), and a file
+    both changed is merged line by line as git merges, in git's diff3 style. Changes that overlap or
+    touch (on lines next to each other) are a conflict, marked in the file: `<<<<<<< libraries/zlib`, the
+    copy's lines, `||||||| zlib 1.3.1#0` and the old release's, `=======` and the new release's, `>>>>>>>
+    zlib 1.3.2#1`. The copy's lines keep their line ends, and the releases' lines take the copy file's
+    (CRLF when each of its lines ends so), so a copy that Git for Windows checked out stays CRLF; a CR
+    before LF is no change. A file the project removed and the new release changed is a conflict, the new
+    release's written; one the new release removes and the project changed is a conflict, the project's
+    kept; so is a binary file both changed. Each conflict is listed (`kpp: libraries/zlib/src/inflate.kpp:
+    1 conflict, marked in the file as git marks one`), build.lock is moved, and the command ends with exit
+    code 1: resolve the files, then build. A merge with no conflict: `kpp: libraries/zlib is zlib 1.3.2#1
+    now, with the project's changes to 3 files`.
+  - `--overwrite` makes each copy the new release, the project's changes dropped, the files it added
+    included (`the project's changes to 3 files dropped (--overwrite)`); `kpp diff` of it then says it is as
+    released.
 
 ### The layout
 

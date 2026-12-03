@@ -970,6 +970,11 @@ jobs:
       - name: the registry's copies
         run: pwsh -NoProfile -File compiler/tests/project.ps1 -KppExe "$GITHUB_WORKSPACE/compiler/build/kpp" -Section copies
 
+      # kpp update (tests/project.ps1, section update): --check, a copy's changes merged onto a newer release, a move a
+      # copy cannot follow refused, a conflict marked as git marks one, a new major said, --overwrite.
+      - name: the registry's updates
+        run: pwsh -NoProfile -File compiler/tests/project.ps1 -KppExe "$GITHUB_WORKSPACE/compiler/build/kpp" -Section update
+
       # The language server on Linux (tests/lsp_smoke.py): an error published at its place, none once
       # the file is fixed, a namespace's function found by workspace/symbol, shutdown and exit.
       - name: the language server

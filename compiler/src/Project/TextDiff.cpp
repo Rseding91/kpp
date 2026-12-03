@@ -213,6 +213,99 @@ namespace projects
     return changes;
   }
 
+  MergedText mergeLines(std::string_view base, std::string_view ours, std::string_view theirs, const MergeNames& names)
+  {
+    std::vector<std::string_view> a = splitLines(base), o = splitLines(ours), t = splitLines(theirs);
+    std::vector<LineChange> mine = diffLines(a, o), theirChanges = diffLines(a, t);
+    // The lines that are not the copy's own are written with its line ends: CRLF when each of its lines that ends ends
+    // so, else LF (a copy that Git for Windows checked out stays CRLF).
+    bool crlf = std::any_of(o.begin(), o.end(), [](std::string_view l) { return !unended(l); }) &&
+                std::all_of(o.begin(), o.end(), [](std::string_view l) { return unended(l) || (l.size() >= 2 && l[l.size() - 2] == '\r'); });
+    const char* end = crlf ? "\r\n" : "\n";
+    MergedText merged;
+    bool open = false; // the last line written has no line end: one is added before anything more
+    auto write = [&](std::string_view line, bool own)
+    {
+      if (open)
+        merged.text += end;
+      open = unended(line);
+      if (own || open)
+        merged.text += line;
+      else
+      {
+        merged.text += key(line);
+        merged.text += end;
+      }
+    };
+    auto marker = [&](const std::string& text)
+    {
+      if (open)
+        merged.text += end;
+      open = false;
+      merged.text += text;
+      merged.text += end;
+    };
+    auto same = [&](size_t j, size_t ourLength, size_t k, size_t theirLength)
+    {
+      for (size_t x = 0; x < ourLength && ourLength == theirLength; ++x)
+        if (key(o[j + x]) != key(t[k + x]) || unended(o[j + x]) != unended(t[k + x]))
+          return false;
+      return ourLength == theirLength;
+    };
+    // i, j and k: the next line of the base, of the copy and of the new release; m and n: the next change of each.
+    size_t i = 0, j = 0, k = 0, m = 0, n = 0;
+    while (m < mine.size() || n < theirChanges.size())
+    {
+      // A region of the base: the next change, and every change of either side that overlaps or touches it (changes
+      // next to each other are a conflict, as git's are).
+      size_t m1 = m, n1 = n, start = 0, stop = 0;
+      if (n == theirChanges.size() || (m < mine.size() && mine[m].a <= theirChanges[n].a))
+        start = mine[m].a, stop = start + mine[m].aCount, m1 = m + 1;
+      else
+        start = theirChanges[n].a, stop = start + theirChanges[n].aCount, n1 = n + 1;
+      for (bool grew = true; grew;)
+      {
+        grew = false;
+        for (; m1 < mine.size() && mine[m1].a <= stop; ++m1, grew = true)
+          stop = std::max(stop, mine[m1].a + mine[m1].aCount);
+        for (; n1 < theirChanges.size() && theirChanges[n1].a <= stop; ++n1, grew = true)
+          stop = std::max(stop, theirChanges[n1].a + theirChanges[n1].aCount);
+      }
+      for (; i < start; ++i, ++j, ++k)
+        write(o[j], true);
+      // Each side's lines for the region: the base's, with that side's changes in it.
+      size_t ourLength = stop - start, theirLength = stop - start;
+      for (size_t c = m; c < m1; ++c)
+        ourLength = ourLength + mine[c].bCount - mine[c].aCount;
+      for (size_t c = n; c < n1; ++c)
+        theirLength = theirLength + theirChanges[c].bCount - theirChanges[c].aCount;
+      if (n1 == n || same(j, ourLength, k, theirLength)) // the copy's change alone, or both the same: the copy's lines
+        for (size_t x = 0; x < ourLength; ++x)
+          write(o[j + x], true);
+      else if (m1 == m) // the new release's change alone
+        for (size_t x = 0; x < theirLength; ++x)
+          write(t[k + x], false);
+      else
+      {
+        ++merged.conflicts;
+        marker("<<<<<<< " + names.ours);
+        for (size_t x = 0; x < ourLength; ++x)
+          write(o[j + x], true);
+        marker("||||||| " + names.base);
+        for (size_t x = start; x < stop; ++x)
+          write(a[x], false);
+        marker("=======");
+        for (size_t x = 0; x < theirLength; ++x)
+          write(t[k + x], false);
+        marker(">>>>>>> " + names.theirs);
+      }
+      i = stop, j += ourLength, k += theirLength, m = m1, n = n1;
+    }
+    for (; i < a.size(); ++i, ++j)
+      write(o[j], true);
+    return merged;
+  }
+
   std::string unifiedDiff(const std::string& path, const std::string* before, const std::string* after)
   {
     static constexpr size_t CONTEXT = 3;

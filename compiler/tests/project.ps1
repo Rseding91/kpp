@@ -33,7 +33,7 @@ function Kpp([string[]]$arguments)
 
 # The sections, each started as `project.ps1 -Section NAME`, its output kept and shown in this order,
 # its exit code its failures; one that stops on an error of its own (not a Fail) is a failure too.
-$sections = 'basic', 'clibs', 'libraries', 'syslibs', 'matrix', 'sanitize', 'outside', 'runfile', 'measure', 'paths', 'readonly', 'linkinputs', 'pch', 'buildinfo', 'commands', 'usersettings', 'publish', 'registry', 'copies'
+$sections = 'basic', 'clibs', 'libraries', 'syslibs', 'matrix', 'sanitize', 'outside', 'runfile', 'measure', 'paths', 'readonly', 'linkinputs', 'pch', 'buildinfo', 'commands', 'usersettings', 'publish', 'registry', 'copies', 'update'
 function Run([string]$name) { return $Section -eq $name }
 if (-not $Section)
 {
@@ -1899,6 +1899,93 @@ if (Run 'copies')
     Move-Item (Join-Path $app (Join-Path 'libraries' 'shout')) (Join-Path $root 'shout-moved')
     $output = (Kpp @('diff', 'shout')) -join "`n"
     if ($code -ne 1 -or $output -notmatch 'shout, the copy of shout 1\.0\.0#0 that build\.lock records, is not there') { Fail "kpp diff of a copy that is gone: exit $code`n$output" }
+  }
+  finally { Pop-Location }
+}
+# kpp update (docs/build.md, "build.lock and the copies"): --check; a copy's changes carried over to a newer release by
+# a three-way merge, with the release's licence and options changes said; a move a copy cannot follow refused, nothing
+# changed; two libraries moved at once, a conflict marked in the copy as git marks one; a new major said and not taken;
+# --overwrite. Written to run on Linux too (pwsh project.ps1 -KppExe compiler/build/kpp -Section update).
+if (Run 'update')
+{
+  $root = Join-Path $work 'update'
+  $store = Join-Path $root 'store'
+  $env:KPP_LIBRARY_CACHE = Join-Path $root 'cache'
+  New-Item -ItemType Directory -Force $root | Out-Null
+  $key = NewTestKey $root
+  $greet = "std::String greeting(std::StringView name)`n{`n  std::String text = `"hello `";`n  text << name;`n  return text;`n}"
+  $more = "  l.license = `"MIT OR Apache-2.0`";`n  l.option(`"loud`", false, `"louder greetings`");`n"
+  PublishLibrary 'greet' '1.0.0' '' $greet
+  PublishLibrary 'shout' '1.0.0' "  l.use(`"greet`");`n" 'std::String shouted(std::StringView name) { return std::toString(greet::greeting(name), "!"); }' @('--registry', $store)
+  $app = Join-Path $root 'app'
+  SetApp $app "  project.use(`"shout`");`n" 'shout::shouted("kpp")'
+  $copy = Join-Path $app (Join-Path 'libraries' 'greet')
+  $source = Join-Path $copy (Join-Path 'src' 'greet.kpp')
+  Push-Location $app
+  try
+  {
+    $output = (Kpp @('vendor', 'greet', '--registry', $store)) -join "`n"
+    if ($code -ne 0) { Fail "kpp vendor greet: exit $code`n$output" }
+    [IO.File]::WriteAllText($source, ([IO.File]::ReadAllText($source) -replace '"hello "', '"hi "'))
+    $output = (Kpp @('update', '--check')) -join "`n"
+    if ($code -ne 0 -or $output -notmatch 'every registry library the project uses is at its newest release within its major version')
+    { Fail "kpp update --check with nothing newer: exit $code`n$output" }
+    # greet 1.1.0: a line far from the project's change, a licence and an option.
+    PublishLibrary 'greet' '1.1.0' $more ("// greetings`n" + $greet)
+    $text = LockOf $app
+    $output = (Kpp @('update', '--check')) -join "`n"
+    if ($code -ne 1 -or $output -notmatch 'kpp: greet 1\.1\.0#0 is out, and build\.lock has 1\.0\.0#0' -or (LockOf $app) -ne $text) { Fail "kpp update --check: exit $code`n$output" }
+    $output = (Kpp @('update')) -join "`n"
+    if ($code -ne 0 -or $output -notmatch 'kpp: build\.lock: moved greet from 1\.0\.0#0 to 1\.1\.0#0' -or
+        $output -notmatch 'kpp: libraries/greet is greet 1\.1\.0#0 now, with the project''s changes to 1 file' -or
+        $output -notmatch 'kpp: greet 1\.1\.0#0: its licence is MIT OR Apache-2\.0, not MIT' -or
+        $output -notmatch 'kpp: greet 1\.1\.0#0: the option loud is new \(bool, default false\)' -or
+        (LockOf $app) -notmatch '(?m)^greet  1\.1\.0#0  sha256-tree:[0-9a-f]{64}  file:///\S*/store/  libraries/greet$')
+    { Fail "kpp update: exit $code`n$output" }
+    $merged = [IO.File]::ReadAllText($source)
+    if ($merged -notmatch '^// greetings' -or $merged -notmatch '"hi "' -or [IO.File]::ReadAllText((Join-Path $copy 'build.kpp')) -notmatch 'l\.version = "1\.1\.0"')
+    { Fail "kpp update's merge: $merged" }
+    $output = (Kpp @('--no-server', '--locked', 'app', '--run')) -join "`n"
+    if ($code -ne 0 -or $output -notmatch 'hi kpp!') { Fail "a build after kpp update: exit $code`n$output" }
+    # greet 1.2.0 changes the line after the project's (a conflict: changes next to each other, as git's are), and shout
+    # 1.1.0 needs it: kpp update shout alone is refused, nothing changed; both move, the conflict marked; resolved, it builds.
+    PublishLibrary 'greet' '1.2.0' $more ("// greetings`n" + $greet.Replace('text << name;', 'text << name << " (1.2)";'))
+    PublishLibrary 'shout' '1.1.0' "  l.use(`"greet`", `"1.2`");`n" 'std::String shouted(std::StringView name) { return std::toString(greet::greeting(name), "!!"); }' @('--registry', $store)
+    $text = LockOf $app
+    $output = (Kpp @('update', 'shout')) -join "`n"
+    if ($code -ne 1 -or $output -notmatch 'shout 1\.1\.0#0 uses greet 1\.2 or later, and the project''s copy libraries/greet is greet 1\.1\.0#0: kpp update shout greet moves both, and nothing was changed' -or
+        (LockOf $app) -ne $text -or [IO.File]::ReadAllText($source) -ne $merged)
+    { Fail "kpp update of a library a copy cannot follow: exit $code`n$output" }
+    $output = (Kpp @('update', 'shout', 'greet')) -join "`n"
+    $merged = [IO.File]::ReadAllText($source)
+    if ($code -ne 1 -or $output -notmatch 'kpp: build\.lock: moved shout from 1\.0\.0#0 to 1\.1\.0#0' -or $output -notmatch 'kpp: build\.lock: moved greet from 1\.1\.0#0 to 1\.2\.0#0' -or
+        $output -notmatch 'kpp: libraries/greet/src/greet\.kpp: 1 conflict, marked in the file as git marks one' -or
+        $merged -notmatch '(?s)<<<<<<< libraries/greet\r?\n  std::String text = "hi ";\r?\n  text << name;\r?\n\|\|\|\|\|\|\| greet 1\.1\.0#0\r?\n.*=======\r?\n  std::String text = "hello ";\r?\n  text << name << " \(1\.2\)";\r?\n>>>>>>> greet 1\.2\.0#0')
+    { Fail "kpp update with a conflict: exit $code`n$output`n$merged" }
+    [IO.File]::WriteAllText($source, "// greetings`nstd::String greeting(std::StringView name)`n{`n  std::String text = `"hi `";`n  text << name << `" (1.2)`";`n  return text;`n}`n")
+    $output = (Kpp @('--no-server', '--locked', 'app', '--run')) -join "`n"
+    if ($code -ne 0 -or $output -notmatch 'hi kpp \(1\.2\)!!') { Fail "a build after the conflict is resolved: exit $code`n$output" }
+    # A new major is said and not taken; --overwrite drops a copy's changes.
+    PublishLibrary 'greet' '2.0.0' '' 'std::String greeting(std::StringView name) { return std::toString("hello ", name); }'
+    $output = (Kpp @('update', '--check')) -join "`n"
+    if ($code -ne 0 -or $output -notmatch 'kpp: greet 2\.0\.0 is out, a new major version: use\("greet", "2\.0\.0"\) in build\.kpp moves to it')
+    { Fail "kpp update --check with a new major: exit $code`n$output" }
+    $output = (Kpp @('vendor', 'shout')) -join "`n"
+    if ($code -ne 0) { Fail "kpp vendor shout: exit $code`n$output" }
+    Add-Content (Join-Path $app (Join-Path 'libraries' (Join-Path 'shout' (Join-Path 'src' 'shout.kpp')))) '// a change'
+    PublishLibrary 'shout' '1.2.0' "  l.use(`"greet`", `"1.2`");`n" 'std::String shouted(std::StringView name) { return std::toString(greet::greeting(name), "!!!"); }' @('--registry', $store)
+    $output = (Kpp @('update', 'shout', '--overwrite')) -join "`n"
+    if ($code -ne 0 -or $output -notmatch 'kpp: libraries/shout is shout 1\.2\.0#0 now, the project''s changes to 1 file dropped \(--overwrite\)')
+    { Fail "kpp update --overwrite: exit $code`n$output" }
+    $output = (Kpp @('diff', 'shout')) -join "`n"
+    if ($code -ne 0 -or $output -ne 'kpp: libraries/shout is shout 1.2.0#0 as released') { Fail "kpp diff after kpp update --overwrite: exit $code`n$output" }
+    $output = (Kpp @('--no-server', '--locked', 'app', '--run')) -join "`n"
+    if ($code -ne 0 -or $output -notmatch 'hi kpp \(1\.2\)!!!') { Fail "a build after kpp update --overwrite: exit $code`n$output" }
+    # What it refuses.
+    $output = (Kpp @('update', '--check', '--overwrite')) -join "`n"
+    if ($code -ne 2 -or $output -notmatch 'kpp update --check reports and writes nothing') { Fail "kpp update --check --overwrite: exit $code`n$output" }
+    $output = (Kpp @('update', 'nothing')) -join "`n"
+    if ($code -ne 1 -or $output -notmatch 'the project uses no registry library nothing') { Fail "kpp update of no library: exit $code`n$output" }
   }
   finally { Pop-Location }
 }

@@ -569,6 +569,35 @@ namespace projects
     return true;
   }
 
+  bool Registry::newest(const Locked& line, const std::string& user, Locked& release, std::string& later)
+  {
+    fs::path store;
+    std::string url;
+    const std::vector<StoreRelease>* releases = nullptr;
+    if (!index(line.name, user, this->root / "libraries" / line.name, releases, store, url))
+      return false;
+    std::vector<unsigned long> now = numbersOf(line.version), beyond;
+    ReleaseNumber best{now, line.revision};
+    release = line;
+    later.clear();
+    for (const StoreRelease& r : *releases)
+    {
+      if (!r.yanked.empty() || !r.removed.empty() || !buildable(r))
+        continue;
+      if (r.numbers[0] > now[0] && beyond < r.numbers)
+      {
+        beyond = r.numbers;
+        later = r.version;
+      }
+      if (r.numbers[0] == now[0] && best < ReleaseNumber{r.numbers, r.revision})
+      {
+        best = ReleaseNumber{r.numbers, r.revision};
+        release = Locked{line.name, r.version, r.tree, url, line.copy, r.revision};
+      }
+    }
+    return true;
+  }
+
   bool Registry::obtain(const Locked& release, const std::string& user, const fs::path& looked, fs::path& directory)
   {
     int there = cached(release, directory);

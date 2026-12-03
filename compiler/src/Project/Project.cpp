@@ -42,7 +42,7 @@ int runProject(int argc, char** argv, CompileFunction compile)
     fs::current_path(root, currentPathError);
     return publishLibrary(root, from, argc, argv);
   }
-  if (argc >= 2 && (strcmp(argv[1], "vendor") == 0 || strcmp(argv[1], "diff") == 0) && !options)
+  if (argc >= 2 && (strcmp(argv[1], "vendor") == 0 || strcmp(argv[1], "diff") == 0 || strcmp(argv[1], "update") == 0) && !options)
   {
     if (root.empty())
     {
@@ -50,6 +50,8 @@ int runProject(int argc, char** argv, CompileFunction compile)
       return 2;
     }
     fs::current_path(root, currentPathError);
+    if (strcmp(argv[1], "update") == 0)
+      return updateLibraries(root, from, argc, argv);
     return strcmp(argv[1], "vendor") == 0 ? vendorLibraries(root, from, argc, argv) : diffLibraries(root, from, argc, argv);
   }
   if (argc == 1 && !options)

@@ -263,6 +263,10 @@ namespace projects
     // The directory of a release in kpp's cache, unpacked into it from its store when it is not there (--registry's, else
     // the one build.lock names); false with the error printed (user: who needs it; looked: the copy it is not).
     bool obtain(const Locked& release, const std::string& user, const std::filesystem::path& looked, std::filesystem::path& directory);
+    // kpp update's release of line's library: its store's newest within line's major (the version's first number) that
+    // this kpp can build, not yanked or removed (line itself when none is newer), and the newest version of a later
+    // major in later ("" for none). False with the error printed.
+    bool newest(const Locked& line, const std::string& user, Locked& release, std::string& later);
     // After the last pass: build.lock compared with the releases chosen, and written when they differ (printing each
     // change), or with --locked an error naming them. False, the error printed, when it fails.
     bool finish();
@@ -444,9 +448,10 @@ namespace projects
   int measureProject(const fs::path& root, int argc, char** argv);
   // Release.cpp: kpp publish, from the directory kpp was started in (from), which relative paths are relative to.
   int publishLibrary(const fs::path& root, const fs::path& from, int argc, char** argv);
-  // Copies.cpp: kpp vendor [NAMES] and kpp diff NAME, from the directory kpp was started in (from).
+  // Copies.cpp: kpp vendor [NAMES], kpp diff NAME and kpp update [NAMES], from the directory kpp was started in (from).
   int vendorLibraries(const fs::path& root, const fs::path& from, int argc, char** argv);
   int diffLibraries(const fs::path& root, const fs::path& from, int argc, char** argv);
+  int updateLibraries(const fs::path& root, const fs::path& from, int argc, char** argv);
   // Registry.cpp
   fs::path libraryCache();
   std::string fileUrl(const fs::path& directory);
@@ -488,6 +493,21 @@ namespace projects
   // b/PATH), three lines of context; "" when the texts differ only in CRs before LFs. A binary file (a NUL in its first
   // 8000 bytes) is git's "Binary files ... differ".
   std::string unifiedDiff(const std::string& path, const std::string* before, const std::string* after);
+  // A three-way merge of a file (kpp update): the copy's changes (ours) against the release it came from (base) and the
+  // new release's (theirs). A change of one side alone is taken, a change both made the same once, and the rest are
+  // conflicts, marked as git marks one with the base between (merge.conflictStyle diff3): <<<<<<< ours, ||||||| base,
+  // =======, >>>>>>> theirs. Changes next to each other are a conflict too. The lines that are not the copy's own take
+  // its line ends.
+  struct MergeNames
+  {
+    std::string ours, base, theirs;
+  };
+  struct MergedText
+  {
+    std::string text;
+    size_t conflicts = 0;
+  };
+  MergedText mergeLines(std::string_view base, std::string_view ours, std::string_view theirs, const MergeNames& names);
   // Menu.cpp
   int newProject(const fs::path& directory);
   std::string ask(const char* prompt);
