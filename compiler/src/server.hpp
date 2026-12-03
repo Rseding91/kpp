@@ -45,9 +45,10 @@ bool servingBuild();
 // lsp.hpp): kept for the next, which is incremental from it where it can be, and what it printed
 // captured into out and err instead of reaching this process's streams (they point at NUL after
 // it); notes: what a server would log about it (why it was not incremental). One at a time.
-// replayed: whether it was the previous build's output sent again (replayBuild), the kept program left as it was.
+// programKept: whether the kept program was left as it was: the previous build's output sent again (replayBuild), or an
+// incremental build that found no file changed (asked from another environment, which a replay's fingerprint counts).
 int buildInThisProcess(CompileFunction compile, std::vector<std::string> args, std::string& out, std::string& err,
-                       std::vector<std::string>* notes = nullptr, bool* replayed = nullptr);
+                       std::vector<std::string>* notes = nullptr, bool* programKept = nullptr);
 
 // A code query (`kpp query`, `kpp --mcp`; docs/ide.md, "Code queries"), answered by the compile server of the cell's
 // arguments (args: the cell's options, cwd: the project's folder), started first if none runs: it checks the program as
@@ -91,4 +92,5 @@ std::string environmentBlock();
 void logBuildNote(const std::string& note);
 
 // The build running is the kept one with changed bodies checked again (step 3b): --verify-incremental checks it.
-void noteIncrementalBuild();
+// unchanged: it found no file changed (a request from another environment), the kept program left as it was.
+void noteIncrementalBuild(bool unchanged);

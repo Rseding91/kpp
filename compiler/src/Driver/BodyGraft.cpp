@@ -1810,7 +1810,7 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
     kept.editedFiles.push_back(kept.parsed[c.index]->path);
   if (!kept.rebuildCodegen)
     logBuildNote(std::string("codegen in full: ") + (!kept.codegen ? "no kept session" : !codegenCanFollow ? codegenInFullBecause + (codegenInFullOthers ? " (and " + std::to_string(codegenInFullOthers) + " more)" : std::string()) : "no executable"));
-  noteIncrementalBuild();
+  noteIncrementalBuild(changed.empty() && functionEdits.empty());
   reportResolve(kept);
   kept.retiredCodegen.reset(); // (the client has its answer: reportResolve ends with buildDone)
   return true;

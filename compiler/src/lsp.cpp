@@ -1628,11 +1628,14 @@ namespace
       auto start = Clock::now();
       std::string out, err;
       std::vector<std::string> notes;
-      bool replayed = false;
-      int code = buildInThisProcess(compile, checkArguments, out, err, &notes, &replayed);
-      // What the cache points into changes with the program, which a build changes in place; a replayed one (no input
-      // changed: replayBuild) left it as it was.
-      if (!replayed)
+      bool programKept = false;
+      int code = buildInThisProcess(compile, checkArguments, out, err, &notes, &programKept);
+      // What the cache points into changes with the program, which a build changes in place. One that left it as it was
+      // keeps it: a replay (no input changed: replayBuild), or an incremental check that found no file changed, as a
+      // query from another environment gets (a replay's fingerprint counts each variable: `kpp query` in a shell beside
+      // `kpp --mcp`, two sessions in one folder). Until 2026-12-03 each such check dropped the uses of every file, which
+      // the next references or callers indexed again: 2 to 3 s on the game with 4 cores, each time the client changed.
+      if (!programKept)
         cache = Cache();
       double seconds = std::chrono::duration<double>(Clock::now() - start).count();
       ++checks;

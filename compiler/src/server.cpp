@@ -900,6 +900,7 @@ namespace
     bool verifying = false;      // that build is running: its end does not answer the client
     bool replayed = false;       // this request was answered from the kept build
     bool incremental = false;    // built from the kept build, its changed bodies checked again (step 3b)
+    bool unchanged = false;      // that build found no file changed: the kept program left as it was
     bool verifyRequested = false; // --verify-incremental: the build's end does not answer, the check does
     bool drained = false;        // its output is all captured (the forwarders have ended)
     bool keep = false;           // this build's result is kept (replayBuild found nothing to replay)
@@ -1585,7 +1586,7 @@ namespace
 bool servingBuild() { return session != nullptr; }
 
 int buildInThisProcess(CompileFunction compile, std::vector<std::string> args, std::string& out, std::string& err, std::vector<std::string>* notes,
-                       bool* replayed)
+                       bool* programKept)
 {
   Session s;
   s.local = true;
@@ -1607,8 +1608,8 @@ int buildInThisProcess(CompileFunction compile, std::vector<std::string> args, s
     std::lock_guard lock(s.writeLock);
     *notes = s.notes;
   }
-  if (replayed)
-    *replayed = s.replayed;
+  if (programKept)
+    *programKept = s.replayed || s.unchanged;
   return result;
 }
 
@@ -1616,10 +1617,12 @@ void logServerLine(const std::string& line) { logLine("%s", line.c_str()); }
 
 bool replayDisabled() { return replayOff; }
 
-void noteIncrementalBuild()
+void noteIncrementalBuild(bool unchanged)
 {
-  if (session)
-    session->incremental = true;
+  if (!session)
+    return;
+  session->incremental = true;
+  session->unchanged = unchanged;
 }
 
 void logBuildNote(const std::string& note)

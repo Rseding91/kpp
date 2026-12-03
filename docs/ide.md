@@ -788,7 +788,12 @@ runs. The server checks the program as the language server does (buildInThisProc
 queries): when no input changed since the last query the check replays and the kept program and its
 indexes are used as they are, else it is checked again incrementally. So every answer is of the files as
 they are now, with no editor and no saving to wait for, and the next answer costs the query alone. The
-server exits after an idle hour as a build's does (`kpp --stop-all-servers` ends it at once). With
+client's environment is an input, each variable of it, as for a build: a query from another one (`kpp query`
+in a shell beside `kpp --mcp`, two sessions in one folder) is checked again, and when that check finds no file
+changed, the program and its indexes are kept as they are too. Until 2026-12-03 they were dropped: the next
+`references` or `callers` indexed the uses of every file again, 2 to 3 s on the game with the cloud's 4 cores
+each time the client changed (two benchmark sessions in one checkout spent 18 and 24 s of their 71 and 76 s
+so). The server exits after an idle hour as a build's does (`kpp --stop-all-servers` ends it at once). With
 `--no-server`, or when no server can be reached (the client says why), the query checks the program in its
 own process.
 
@@ -834,10 +839,11 @@ add --scope project kpp -- kpp --mcp` writes it):
 listed and called as the SDK expects; the first call 0.33 s (the server started and the program checked),
 the next ones 1 to 16 ms (with `--no-server` 0.19 s, then 0 to 13 ms).
 
-**Tests:** compiler/tests/query: `queries.txt` is a session of 100 queries on `project/` (every tool, names of
+**Tests:** compiler/tests/query: `queries.txt` is a session of 104 queries on `project/` (every tool, names of
 each kind, a test, a fixture's test, two overloads, code the debug configuration does not compile, a template
-no instance uses, an edit that adds an error and one that fixes it, another directory, the release
-configuration, several names in one query, a class of more than 60 lines and its overview (Ledger.kpp), a
+no instance uses, an edit that adds an error and one that fixes it, another directory, another client's
+environment and an edit made then, the release configuration, several names in one query, a class of more
+than 60 lines and its overview (Ledger.kpp), a
 friend class, the requests the command line refuses), each answer as `queries.expected` has it; `run_query.py`
 runs it through the compile servers and again with `--no-server` (each query in a copy of its own), and both
 must answer alike (run_tests' `query`; Linux CI's "code queries" step). `mcp.jsonl` is a session of 28

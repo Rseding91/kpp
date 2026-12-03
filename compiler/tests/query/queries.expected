@@ -644,6 +644,29 @@ checked every target, debug, with its tests: no errors
 > references Box::weight
 0 uses of Box::weight in 0 files
 
+env KPP_QUERY_CLIENT=another
+
+> references Box::weight
+0 uses of Box::weight in 0 files
+
+edit src/Box.kpp: this.height * this.depth; } => this.height * this.depth * (this.weight > 0 ? 1 : 0); }
+
+> references Box::weight
+1 use of Box::weight in 1 file (0 writes)
+src/Box.kpp
+  11 read Box::volume: i32 volume() const { return this.width * this.height * this.depth * (this.weight > 0 ? 1 : 0); }
+
+env KPP_QUERY_CLIENT=
+
+> callers Box::weight
+1 function uses Box::weight
+Box::volume  src/Box.kpp:11
+
+edit src/Box.kpp: this.height * this.depth * (this.weight > 0 ? 1 : 0); } => this.height * this.depth; }
+
+> references Box::weight
+0 uses of Box::weight in 0 files
+
 > --configuration release check
 checked every target, release, with its tests: no errors
 

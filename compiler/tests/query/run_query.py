@@ -13,6 +13,8 @@ version as <version>). It runs through the compile servers and with --no-server 
 A line of queries.txt is the arguments after `kpp query`, or:
   edit FILE: OLD => NEW   replaces the one OLD in the copy's FILE (\\n in NEW is a line break)
   cd DIR                  the next queries run in the copy's DIR (`cd .` its folder again)
+  env NAME=VALUE          the next queries run with that variable too (`env NAME=` without it again): another client's
+                          environment, which a compile server's check counts
   # ...                   a comment
 A rename query writes the copy's files: with --no-server each later query's copy has the renames before it made again
 (after the session's edits, so a rename comes after the last edit), in the copy's folder.
@@ -66,20 +68,30 @@ def run_session(kpp, lines, work, env, no_server, std):
     """The transcript of the session. Through the compile servers the queries run one after another in one copy of
     project/, edited as the session goes; with --no-server each runs in a copy of its own, all at once."""
     std_pattern = re.compile(re.escape(std.replace("\\", "/")) + "/", re.IGNORECASE if os.name == "nt" else 0)
-    steps, edits, directory, renames, renamed = [], [], ".", [], {}
+    steps, edits, directory, renames, renamed, extra = [], [], ".", [], {}, {}
     for line in lines:
         if line.startswith("edit "):
             if renames:
                 sys.exit("run_query: an edit after a rename: the renames are made again after the edits")
             path, change = line[5:].split(": ", 1)
             edits.append((path,) + tuple(change.split(" => ", 1)))
-            steps.append((line, None, None))
+            steps.append((line, None, None, None))
         elif line.startswith("cd "):
             directory = line[3:]
-            steps.append((line, None, None))
+            steps.append((line, None, None, None))
+        elif line.startswith("env "):
+            name, value = line[4:].split("=", 1)
+            extra[name] = value
+            steps.append((line, None, None, None))
         else:
             renamed[len(steps)] = list(renames)
-            steps.append((line, list(edits), directory))
+            environment = dict(env)
+            for name, value in extra.items():
+                if value:
+                    environment[name] = value
+                else:
+                    environment.pop(name, None)
+            steps.append((line, list(edits), directory, environment))
             if line.startswith("rename "):
                 renames.append(line)
     answers = {}
@@ -87,27 +99,27 @@ def run_session(kpp, lines, work, env, no_server, std):
         project = os.path.join(work, "served")
         copy_project(project, [])
         made = 0
-        for i, (line, done_edits, directory) in enumerate(steps):
+        for i, (line, done_edits, directory, environment) in enumerate(steps):
             if done_edits is None:
                 continue
             # (the session's edits made in the copy the servers check, as they come)
             make_edits(project, done_edits[made:])
             made = len(done_edits)
-            answers[i] = ask(kpp, line, os.path.normpath(os.path.join(project, directory)), env, False, std_pattern)
+            answers[i] = ask(kpp, line, os.path.normpath(os.path.join(project, directory)), environment, False, std_pattern)
     else:
         def one(i):
-            line, done_edits, directory = steps[i]
+            line, done_edits, directory, environment = steps[i]
             project = os.path.join(work, "alone", str(i))
             copy_project(project, done_edits)
             for rename in renamed[i]:
                 subprocess.run([kpp, "query", "--no-server"] + shlex.split(rename), cwd=project, env=env, stdout=subprocess.DEVNULL,
                                stderr=subprocess.DEVNULL, timeout=600)
-            return i, ask(kpp, line, os.path.normpath(os.path.join(project, directory)), env, True, std_pattern)
+            return i, ask(kpp, line, os.path.normpath(os.path.join(project, directory)), environment, True, std_pattern)
         with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, min(16, os.cpu_count() or 1))) as pool:
             for i, answer in pool.map(one, [i for i, step in enumerate(steps) if step[1] is not None]):
                 answers[i] = answer
     out = []
-    for i, (line, done_edits, directory) in enumerate(steps):
+    for i, (line, done_edits, directory, environment) in enumerate(steps):
         out.extend(answers[i] if i in answers else [line])
         out.append("")
     return "\n".join(out).rstrip("\n")
@@ -259,7 +271,7 @@ def main():
         return 1
     with open(os.path.join(HERE, "mcp.jsonl"), encoding="utf-8") as f:
         messages = sum(1 for l in f if l.strip())
-    print(f"code queries: {sum(1 for l in lines if not l.startswith(('edit ', 'cd ')))} queries answered alike through the compile servers "
+    print(f"code queries: {sum(1 for l in lines if not l.startswith(('edit ', 'cd ', 'env ')))} queries answered alike through the compile servers "
           f"({served_seconds:.1f} s) and in their own processes ({alone_seconds:.1f} s), and {messages} messages to kpp --mcp, with and "
           f"without them, as queries.expected and mcp.expected have them: ALL PASSED")
     return 0

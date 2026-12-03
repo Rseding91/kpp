@@ -104,6 +104,17 @@ members Box --what fields
 edit src/Box.kpp: i32 weight = nope; => i32 weight = 5;
 check
 references Box::weight
+# A query from another environment, which a compile server's check counts (`kpp query` in a shell beside `kpp --mcp`, two
+# sessions in one folder): checked again, the program as it was when no file changed (its index of uses kept), and an
+# edit made meanwhile seen from either environment.
+env KPP_QUERY_CLIENT=another
+references Box::weight
+edit src/Box.kpp: this.height * this.depth; } => this.height * this.depth * (this.weight > 0 ? 1 : 0); }
+references Box::weight
+env KPP_QUERY_CLIENT=
+callers Box::weight
+edit src/Box.kpp: this.height * this.depth * (this.weight > 0 ? 1 : 0); } => this.height * this.depth; }
+references Box::weight
 # Another cell: the release configuration compiles the use under `if constexpr (!config::debug)`.
 --configuration release check
 --configuration release references Box::grow --line 15
