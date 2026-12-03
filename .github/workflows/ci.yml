@@ -980,6 +980,10 @@ jobs:
       - name: a library's C include directories
         run: pwsh -NoProfile -File compiler/tests/project.ps1 -KppExe "$GITHUB_WORKSPACE/compiler/build/kpp" -Section cinclude
 
+      # licenses.txt (tests/project.ps1, section licenses): the licence texts beside a configuration's programs.
+      - name: licenses.txt
+        run: pwsh -NoProfile -File compiler/tests/project.ps1 -KppExe "$GITHUB_WORKSPACE/compiler/build/kpp" -Section licenses
+
       # The language server on Linux (tests/lsp_smoke.py): an error published at its place, none once
       # the file is fixed, a namespace's function found by workspace/symbol, shutdown and exit.
       - name: the language server

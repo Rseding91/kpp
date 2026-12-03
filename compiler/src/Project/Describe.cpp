@@ -666,6 +666,9 @@ namespace projects
       used.systemLibraries = library->systemLibraries;
       used.thisReference = library->thisReference;
       used.platforms = library->platforms;
+      used.directory = directory.string();
+      used.version = library->version + (library->revision.empty() || library->revision == "0" ? "" : "#" + library->revision);
+      used.license = library->license;
       for (const std::string& c : library->cIncludes) // (absolute, a platform's kept before it)
       {
         std::string path = entryPath(c);

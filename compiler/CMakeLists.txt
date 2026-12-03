@@ -94,6 +94,7 @@ add_executable(kpp
   src/Project/Registry.cpp
   src/Project/Store.cpp
   src/Project/Copies.cpp
+  src/Project/Licenses.cpp
   src/Project/TextDiff.cpp
   src/Project/Steps.cpp
   src/Project/UserSettings.cpp

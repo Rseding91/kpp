@@ -147,8 +147,9 @@ DIR`), with build.lock, kpp's read-only cache of releases, minimal version selec
 ([build.md](build.md), "build.lock and the copies"); its third (2026-12-03), a project's copies of releases:
 `kpp vendor` and `kpp diff` (the same section); its fourth (2026-12-03), `kpp update`: each library to its newest
 release within its major, a copy's changes carried over by a three-way merge, its conflicts marked as git marks
-them, `--check` and `--overwrite` (the same section); and a library's own C include directories, `cInclude`
-([build.md](build.md), "kpp libraries").
+them, `--check` and `--overwrite` (the same section); a library's own C include directories, `cInclude`
+([build.md](build.md), "kpp libraries"); and `build/CONFIGURATION/licenses.txt`, the licence texts a program
+carries ([build.md](build.md), "licenses.txt").
 
 ## What exists today
 - `kpp` takes the program's files, compiles the standard library from source with every program
@@ -886,7 +887,8 @@ also be protected from someone denying me from continuing providing the service.
   and the release names the upstream version and URL. Their notices, unlike the standard
   library's, must ship with programs that use them (zlib's does not have to, MIT's and BSD's do).
   So every build writes `build/<configuration>/licenses.txt`: the license texts of every library
-  in the program with a notice requirement. That is a phase 0 task.
+  in the program with a notice requirement. That is a phase 0 task (built 2026-12-03:
+  [build.md](build.md), "licenses.txt").
 - **Their conversion recipes** (decided 2026-12-03): the recipes in `programs/factorio/c-libraries/`
   (header lists, defines and macro lists of third-party code, no game code) move to the ports'
   repositories, and the scripts every port shares to `tools/ports/`, under Apache-2.0 WITH

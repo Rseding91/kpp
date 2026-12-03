@@ -1185,6 +1185,28 @@ and the copies' diff, its own changes carried over.
     included (`the project's changes to 3 files dropped (--overwrite)`); `kpp diff` of it then says it is as
     released.
 
+### licenses.txt (built 2026-12-03)
+A program built from a library carries the notices its licence asks for (library-registry.md, "Licensing": "every
+build writes `build/<configuration>/licenses.txt`: the license texts of every library in the program with a notice
+requirement"). So each build that succeeds writes `build/CONFIGURATION/licenses.txt`, beside the configuration's
+programs, from the kpp libraries that the configuration's programs use (src/Project/Licenses.cpp; tests/project.ps1,
+section licenses):
+- **Each library whose licence asks for its notices**, sorted by name, under a heading of its name, version and SPDX
+  `license` (`curl 8.10.1#1 (curl)`): the text of each licence file in its directory, the files at its top whose
+  names start with LICENSE, LICENCE, COPYING or NOTICE (in any letter case) and those of a LICENSES directory there
+  (REUSE's), each under its path. A library without a licence file says so, and so does one whose build.kpp declares
+  no `license`: its licence is unknown, so it is listed.
+- **Those that ask nothing of a program built from them** are named at the end, without their texts: an SPDX
+  expression of Zlib, libpng-2.0, Libpng, BSL-1.0 (it exempts machine-executable object code), Unlicense, CC0-1.0,
+  0BSD, MIT-0 and Apache-2.0 WITH LLVM-exception (kpp's own, whose exception waives sections 4(a), 4(b) and 4(d) for
+  compiled code), where an OR asks nothing when one of its sides asks nothing and an AND when both do (`MIT OR
+  Unlicense`, `Zlib AND Apache-2.0 WITH LLVM-exception`). Every other licence, and an expression kpp does not read,
+  asks for the notices.
+- The standard library and kpp's own libraries are Apache-2.0 WITH LLVM-exception, so a program that uses neither
+  a registry library nor a library of its own has nothing to carry: with no kpp library the file is not written,
+  and one an earlier build wrote is deleted. A build that changes nothing leaves the file as it is. The C and C++
+  libraries a project builds (`cLibrary`) declare no licence, so their notices stay the project's to ship.
+
 ### The layout
 
 ```

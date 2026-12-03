@@ -4516,7 +4516,7 @@ compiler, but an ecosystem". His answers to the proposal, and its recommendation
   of its own), the first release on kpp.net with kovarex's OK, then the rest of the game's libraries. Built so far
   (2026-12-03): `kpp publish --store DIR`, builds reading such a store (`--registry DIR`) with build.lock, kpp's
   cache of releases and `--locked`, a project's copies of releases (`kpp vendor`, `kpp diff`, `kpp update` with
-  its three-way merge) and a library's `cInclude`; build.md has their forms.
+  its three-way merge), a library's `cInclude` and licenses.txt; build.md has their forms.
 
 Details, and the rules it changed: [library-registry.md](library-registry.md), "The libraries the game uses, on
 kpp.net"; [build.md](build.md), "build.lock and the copies"; [kppnet/registry/layout.md](../kppnet/registry/layout.md).

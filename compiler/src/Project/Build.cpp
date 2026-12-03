@@ -516,6 +516,9 @@ namespace projects
               p.configuration.c_str(), exe.string().c_str());
       code = 1;
     }
+    // Beside it, licenses.txt: the licence texts of the kpp libraries its configuration's programs use (Licenses.cpp).
+    if (code == 0 && !writeLicenses(root, d, p, request))
+      code = 1;
     double seconds = since(start);
     bool keepGoing = std::find(p.arguments.begin(), p.arguments.end(), "--keep-going") != p.arguments.end();
     char split[256];

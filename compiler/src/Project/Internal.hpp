@@ -432,6 +432,9 @@ namespace projects
   fs::path buildInfoFile(const fs::path& root, const Program& p);
   bool writeBuildInfo(const fs::path& root, const Program& p, std::string& error);
   bool runSteps(const fs::path& root, const Program& p, const fs::path& exe);
+  // Licenses.cpp
+  bool asksNoNotice(const std::string& expression); // an SPDX expression whose code asks nothing of a program built from it
+  bool writeLicenses(const fs::path& root, const Description& d, const Program& built, const Request& request);
   // A cell's command steps in the order they run, each with whether it runs after the link (it names {exe},
   // or comes after one that does); false, with error set, for a step that is wrong (planCommands).
   struct CommandPlan

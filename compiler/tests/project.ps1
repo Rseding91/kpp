@@ -33,7 +33,7 @@ function Kpp([string[]]$arguments)
 
 # The sections, each started as `project.ps1 -Section NAME`, its output kept and shown in this order,
 # its exit code its failures; one that stops on an error of its own (not a Fail) is a failure too.
-$sections = 'basic', 'clibs', 'libraries', 'syslibs', 'matrix', 'sanitize', 'outside', 'runfile', 'measure', 'paths', 'readonly', 'linkinputs', 'pch', 'buildinfo', 'commands', 'usersettings', 'publish', 'registry', 'copies', 'update', 'cinclude'
+$sections = 'basic', 'clibs', 'libraries', 'syslibs', 'matrix', 'sanitize', 'outside', 'runfile', 'measure', 'paths', 'readonly', 'linkinputs', 'pch', 'buildinfo', 'commands', 'usersettings', 'publish', 'registry', 'copies', 'update', 'cinclude', 'licenses'
 function Run([string]$name) { return $Section -eq $name }
 if (-not $Section)
 {
@@ -2043,5 +2043,56 @@ if (Run 'cinclude')
   finally { Pop-Location }
   if ($code -eq 0 -or $output -notmatch "the library outside's C include directory \.\./lib-stars/include is outside its directory")
   { Fail "a library's C include directory outside its directory: exit $code`n$output" }
+}
+# licenses.txt (docs/build.md, "licenses.txt"): beside a configuration's programs, the licence files of the kpp
+# libraries they use whose licences ask a program built from them to carry their notices (LICENSE, NOTICE, REUSE's
+# LICENSES directory), a library without a licence or its file said, those that ask nothing named, the file left as it
+# is by a build that changes nothing and gone when no library is used. Written to run on Linux too (pwsh project.ps1
+# -KppExe compiler/build/kpp -Section licenses).
+if (Run 'licenses')
+{
+  $app = Join-Path $work 'licenses'
+  if (Test-Path $app) { Remove-Item -Recurse -Force $app }
+  $libraries = @{ tools = 'MIT'; deflate = 'Zlib'; pd = 'MIT OR Unlicense'; mine = ''; reuse = 'BSD-3-Clause' }
+  foreach ($name in $libraries.Keys)
+  {
+    $directory = Join-Path (Join-Path $app 'libraries') $name
+    New-Item -ItemType Directory -Force (Join-Path $directory 'src') | Out-Null
+    $license = if ($libraries[$name]) { "  l.license = `"$($libraries[$name])`";`n" } else { '' }
+    Set-Content (Join-Path $directory 'build.kpp') "void build(Project& project)`n{`n  Library& l = project.library(`"$name`");`n  l.version = `"1.0.0`";`n$license}"
+    Set-Content (Join-Path $directory (Join-Path 'src' "$name.kpp")) "i32 answer() { return 1; }"
+  }
+  $tools = Join-Path (Join-Path $app 'libraries') 'tools'
+  Set-Content (Join-Path $tools 'LICENSE') 'the licence of tools'
+  Set-Content (Join-Path $tools 'NOTICE') 'the notice of tools'
+  Set-Content (Join-Path (Join-Path (Join-Path $app 'libraries') 'deflate') 'LICENSE') 'the licence of deflate'
+  $reuse = Join-Path (Join-Path (Join-Path $app 'libraries') 'reuse') 'LICENSES'
+  New-Item -ItemType Directory -Force $reuse | Out-Null
+  Set-Content (Join-Path $reuse 'BSD-3-Clause.txt') 'the licence of reuse'
+  $uses = ''
+  foreach ($name in 'tools', 'deflate', 'pd', 'mine', 'reuse') { $uses += "  project.use(`"$name`");`n" }
+  SetApp $app $uses '"sum ", tools::answer() + deflate::answer() + pd::answer() + mine::answer() + reuse::answer()'
+  $file = Join-Path $app (Join-Path 'build' (Join-Path 'debug' 'licenses.txt'))
+  Push-Location $app
+  try
+  {
+    $output = (Kpp @('--no-server', 'app')) -join "`n"
+    $text = if (Test-Path $file) { [IO.File]::ReadAllText($file) } else { '' }
+    if ($code -ne 0 -or $text -notmatch '^The licence texts the programs in build/debug carry:' -or
+        $text -notmatch '(?s)\nmine 1\.0\.0 \(its build\.kpp declares no licence\)\n=+\n\nNo licence file in its directory' -or
+        $text -notmatch '(?s)\nreuse 1\.0\.0 \(BSD-3-Clause\)\n=+\n\nLICENSES/BSD-3-Clause\.txt:\n\nthe licence of reuse\r?\n' -or
+        $text -notmatch '(?s)\ntools 1\.0\.0 \(MIT\)\n=+\n\nLICENSE:\n\nthe licence of tools\r?\n\nNOTICE:\n\nthe notice of tools\r?\n' -or
+        $text -notmatch 'These ask nothing of a program built from them, so their texts are not here: deflate 1\.0\.0 \(Zlib\), pd 1\.0\.0 \(MIT OR Unlicense\)\.' -or
+        $text -match 'the licence of deflate')
+    { Fail "licenses.txt: exit $code`n$output`n$text" }
+    $written = (Get-Item $file).LastWriteTimeUtc
+    Start-Sleep -Milliseconds 50
+    $output = (Kpp @('--no-server', 'app')) -join "`n"
+    if ($code -ne 0 -or (Get-Item $file).LastWriteTimeUtc -ne $written) { Fail "licenses.txt rewritten by a build that changes nothing: exit $code`n$output" }
+    SetApp $app '' '"none"'
+    $output = (Kpp @('--no-server', 'app')) -join "`n"
+    if ($code -ne 0 -or (Test-Path $file)) { Fail "licenses.txt kept when no library is used: exit $code`n$output" }
+  }
+  finally { Pop-Location }
 }
 exit $failed
