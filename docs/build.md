@@ -625,6 +625,14 @@ void build(Project& project)
   library that needs a newer one. A kpp built outside a git checkout has no version: a library with a
   `minimumKpp` is then an error, not a guess. (Until 2026-11-03 the version compared was a constant,
   0.1.0, so every library needing 0.2 was refused.)
+- **Fields decided on 2026-12-03, not built yet** (library-registry.md, "The libraries the game uses,
+  on kpp.net"): `revision`, the package revision (0 when not given; a port's version is upstream's,
+  `zlib 1.3.2#1`); `upstream(NAME, VERSION, URL, SHA256)`, where a port's code comes from;
+  `converter`, the kpp version whose converter wrote a port's sources; `targets(...)`, the platforms
+  a release supports (a build for another is an error naming the library); `cInclude(DIR)`, a C
+  include directory inside the library's own directory, for its imports and its users' (one outside
+  it is an error, as for roots); `summary`, `homepage`, `repository` (optional) and `authors`, for
+  the library's page. A library's name is an identifier: lowercase letters, digits and `_`.
 - **Using one:** `project.use("json")` for every executable, `game.use("json")` for one, and
   `json.use("base64")` in a library. `use("json", "0.2")` also states the lowest version that will
   do; a lower one is an error. `use("json", local("../json"))` gives the library's directory,
@@ -640,7 +648,8 @@ void build(Project& project)
      with no checkout; kovarex, 2026-11-04), or a checkout's for a build of kpp. `kpp --version`
      names the directory and its libraries (`libraries: C:\Program Files\kpp\libraries (base64,
      bcrypt, ...)`). The project's own copy, by 1 or by `local(...)`, comes first;
-  4. later, the registry; now a missing library is an error naming where it looked.
+  4. later, the registry (first a store in a directory, `--registry DIR`: 2026-12-03); now a
+     missing library is an error naming where it looked.
 - **What kpp does with it:** it describes the library's build.kpp (the same configuration and
   `--set` settings; the description is kept in the using project's `build\kpp\uses\NAME`, never in
   the library's directory, which may be read-only: an installed kpp's libraries, under
@@ -962,11 +971,13 @@ last `use` call. kpp parses kpp code, so it knows where that is.
   `use("lua", local("../lua"))`.
 - **Which project gets it.** The build.kpp you write it in. A library's own `use` calls come with
   it. One version of each library per program (the global scope).
-- **Forks.** A library's name resolves to `libraries/<name>` before the registry, so a fork changes
-  no `use` line.
-  - `kpp fork json` copies the locked version there and records where it came from. From that
-    record, kpp can show the fork's diff and say when upstream has a newer release.
-  - Deleting the directory goes back to the registry's version.
+- **Copies** (decided 2026-12-03; "build.lock and the copies" below). A library's name resolves to
+  `libraries/<name>` before the registry, so a project's copy changes no `use` line.
+  - `kpp vendor json` copies the locked release there and records in build.lock which release it
+    came from (it replaces `kpp fork`). The project changes its copy freely: kpp does not compare it
+    with the release when it builds. `kpp diff json` shows the changes, and `kpp update json` carries
+    them over to a newer release.
+  - Deleting the directory, and its copy in build.lock, goes back to the registry's version.
 - **Safety.**
   - Downloading on a build runs nothing: a library's build.kpp is interpreted and declares no
     steps, and its code runs only when the program does.
@@ -974,6 +985,39 @@ last `use` call. kpp parses kpp code, so it knows where that is.
     printed line and the lock's diff show in review.
   - `kpp --locked`, for continuous integration, refuses any change to build.lock.
 - **Offline.** A library missing from the cache is an error that names it.
+
+### build.lock and the copies (decided 2026-12-03, not built yet)
+kovarex, 2026-12-03: "people might want to change the libraries when they need to, and it shouldn't be
+a problem, and shouldn't require an upstream fork or anything." So a project keeps copies of releases
+that it owns, and kpp keeps track of where each came from.
+
+**build.lock**, committed beside build.kpp, has one line per registry library: its name, version and
+revision, tree hash, the registry it came from and, when the project keeps one, its copy (the exact
+form is fixed when phase 0 builds it):
+
+```
+zlib     1.3.2#1  sha256-tree:...  https://kpp.net/registry/  libraries/zlib
+minizip  1.2.0#1  sha256-tree:...  https://kpp.net/registry/  libraries/minizip
+```
+
+A library the project owns (the game's CommonUtil and kpp-native) has no line. A library with a copy
+is built from `libraries/NAME` as it is, the project's changes included: kpp does not compare it with
+the release. Otherwise the release comes from the read-only cache, downloaded into it the first time
+with its tree hash checked; offline, a release missing from the cache is an error naming it.
+
+| Command | What it does |
+|---|---|
+| `kpp vendor [NAMES]` | copies locked releases into `libraries/NAME` and records the copies in build.lock |
+| `kpp diff NAME` | the copy's changes against the release it came from, to review them or send them to the library's maintainers |
+| `kpp update [NAMES]` | moves each library to its newest release within its major that this kpp can build (minimumKpp), skipping yanked ones. A copy's changes are carried over by a three-way merge with the old release as the base; a conflict is marked in the file as git marks one, and the command ends with exit code 1; `--overwrite` drops the changes. It prints every change: version, revision, licence, options and exported names. `--check` only reports, with exit code 1 when something is newer |
+| `kpp publish` | in a library's directory: builds and tests it, packs the release, signs it with the maintainer's SSH key and sends it to kpp.net; `--store DIR` writes it into a store in a directory |
+| `kpp owner`, `kpp yank` | add, remove and list a library's maintainers; yank a release with a reason; signed as `kpp publish` is |
+| `--locked` | for buildbot and CI: any change to build.lock is an error |
+
+`kpp diff` and `kpp update` ignore a CR before LF, since Git for Windows may check a copy out with
+CRLF; a release's tree hash is of its files as stored. The game keeps a copy of every library it uses,
+so a fresh clone builds without kpp.net, and moves them with `kpp update`: one pull request, build.lock
+and the copies' diff, its own changes carried over.
 
 ### The layout
 
@@ -984,18 +1028,19 @@ factorio/
   build.kpp.user     your own settings (maxConfigurationsInMemory), written by kpp; never committed
   src/               the project's code
   tests/             more source roots, as build.kpp names them
-  libraries/         libraries kept in this repository: your own, and forks; committed
+  libraries/         libraries kept in this repository: your own, and copies of releases; committed
     factorio-native/
       build.kpp      a library: project.library(...) instead of executable
       src/
   build/             outputs, never committed: build/<configuration>/<target>.exe
 ```
 
-- **Registry libraries are not in the tree.** They sit in a read-only shared cache
-  (`%LOCALAPPDATA%\kpp\libraries\<name>-<version>-<hash>\`), pinned in build.lock, so they are 1:1
-  with what the registry serves.
-- **The IDE's package tree** shows *Program*, *Libraries* (own, and forks marked as such),
-  *Registry* (read-only) and *Standard Library*.
+- **A registry library without a copy is not in the tree.** It sits in a read-only shared cache
+  (`%LOCALAPPDATA%\kpp\libraries\<name>-<version>-<hash>\`), pinned in build.lock, so it is 1:1
+  with what the registry serves. Keeping a copy in `libraries/` instead is the project's choice,
+  library by library; the game keeps one of each (2026-12-03).
+- **The IDE's package tree** shows *Program*, *Libraries* (own, and copies marked with the release
+  they came from), *Registry* (read-only) and *Standard Library*.
 - **One-file programs** stay one command: `kpp --run hello.kpp` needs no directory, and means the
   same in a project's directory.
 

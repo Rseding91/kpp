@@ -2028,10 +2028,11 @@ to every lane, implicitly too).
 ### 12. The build description: build.kpp (decided 2026-10-31)
 A project's builds are described in `build.kpp` at its root: kpp, run by the compile-time
 interpreter, so it can compute but only describes (no I/O, no processes, no C). The project's code
-is in `src/`, its own libraries and forks in `libraries/`; registry libraries stay in a shared
-cache, pinned in `build.lock`. One project may build several executables from shared sources, a
-target leaving files out (Factorio's `Main`) rather than having its `main` replaced. With no
-build.kpp, `src/` is one executable with debug and release. Writing `project.use("json")` adds a
+is in `src/`, its own libraries and its copies of registry releases in `libraries/` (copies it may
+change, decided 2026-12-03: section 35); registry libraries it keeps no copy of stay in a shared
+cache, and `build.lock` pins every registry library. One project may build several executables
+from shared sources, a target leaving files out (Factorio's `Main`) rather than having its `main`
+replaced. With no build.kpp, `src/` is one executable with debug and release. Writing `project.use("json")` adds a
 library: the next build finds it (`libraries/`, cache, registry) and records it in build.lock. Until
 the registry exists, a release brings the official libraries in its `libraries\`, found after the
 project's own copy (kovarex, 2026-11-04: the installed kpp alone is enough; build.md, "Where
@@ -2169,7 +2170,9 @@ helpers and write any text. Of a used library's description kpp takes only its l
 version, licence, minimum kpp, roots, use(), system libraries, options, unscoped, thisReference): its
 executables, configurations, before- and after-build commands, debug commands, compiler and linker
 arguments, C include directories and `kpp measure` commands are the project's own build.kpp's alone,
-and a used library that declares C libraries is an error. What it could still point kpp at is checked
+and a used library that declares C libraries is an error. (Decided 2026-12-03, not built yet: a used library
+may give C include directories inside its own directory, `cInclude`, for its imports and its users',
+checked as its roots are; section 35.) What it could still point kpp at is checked
 (Project/Describe.cpp; tests/project.ps1, section libraries):
 - A library's roots and test roots are inside its directory, after links and junctions are followed;
   one outside is an error before any file of it is read (it would put any directory's .kpp files into
@@ -4476,6 +4479,42 @@ writer serves them all and the Windows specification suite runs through it.
 
 Still to do for a Nintendo build (the study's phase P): the Switch as a target and a platform of the game, whose
 code the conversion dropped, and the SDK's C++ API behind C functions.
+
+### 35. The libraries the game uses, on kpp.net (decided 2026-12-03)
+
+kovarex, 2026-12-02: "I want to move into a direction of having the libraries we use to be eventually split, and
+published on kpp.net, then, factorio will point to the libraries on kpp.net. I guess that we still want to have
+local copies, but aligned with kpp, and with easy way to update them automatically if we need. The main point is to
+start to be open to other projects using kpp infrastructure and libraries, basically, we are building not just
+compiler, but an ecosystem". His answers to the proposal, and its recommendations he took (2026-12-03):
+
+- **Releases, not repositories:** kpp.net takes released versioned packages; a library may have a repository or
+  none ("it shouldn't be a requirement"). The game's converted libraries (ports) start as public repositories of
+  kovarex's, one per library (`kovarex/kpp-zlib`); kpp's own stay in `libraries/`.
+- **A port's input** is upstream's published release, its archive's SHA-256 pinned, not Factorio's copy; a Wube
+  change stays in the game's copy.
+- **Versions and names:** upstream's number as three numbers plus a package revision counting conversions of it,
+  `zlib 1.3.2#1`. Registry names are identifiers (lowercase letters, digits and `_`), since a name is the
+  library's scope qualifier (section 16).
+- **A project's copies:** the game keeps a copy of each library in `libraries/` and changes it freely ("people might
+  want to change the libraries when they need to, and it shouldn't be a problem"): no check at build time, no fork.
+  build.lock records the release a copy came from; `kpp diff` shows the changes, and `kpp update` carries them over
+  by a three-way merge.
+- **Maintainers publish:** "In the future, libraries will have other maintainers than me, and these will be able to
+  push new versions of the libraries into kpp.net". Each name has maintainers, some of them owners; they prove who
+  they are with their SSH keys, and kpp.net keeps no passwords and has no sign-in with GitHub (the 2026-10-31
+  hosting decision: nothing depends on GitHub). kpp.net is the service built from this design ("kpp.net isn't built
+  yet, we are just designing how it should work, and build it based on that"): `registry.cgi`, a kpp CGI program,
+  takes signed releases, and the store stays static files.
+- **The recipes** that convert the libraries leave the unlicensed `programs/factorio/` for the ports' repositories
+  and kpp's `tools/ports/`, under Apache-2.0 WITH LLVM-exception: they hold no game code.
+- **A used library's build.kpp may give C include directories** inside its own directory (`cInclude`), for its
+  imports and its users'; C libraries in a used library stay an error (section 12's audit).
+- **The order:** phase 0 in kpp with a store in a directory, the zlib and minizip pilot, kpp.net's service (a thread
+  of its own), the first release on kpp.net with kovarex's OK, then the rest of the game's libraries.
+
+Details, and the rules it changed: [library-registry.md](library-registry.md), "The libraries the game uses, on
+kpp.net"; [build.md](build.md), "build.lock and the copies"; [kppnet/registry/layout.md](../kppnet/registry/layout.md).
 
 ## Code packages (proposed 2026-10-27, decided 2026-11-04)
 

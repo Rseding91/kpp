@@ -1,11 +1,14 @@
-# A library registry for kpp (proposed 2026-10-30; hosting decided 2026-10-31)
+# A library registry for kpp (proposed 2026-10-30; hosting decided 2026-10-31; the game's libraries on kpp.net decided 2026-12-03)
 
 **The ask** (kovarex): a package installer for kpp libraries, like Factorio's mods: a service
 written in kpp where libraries are registered, from which a library is added to a project in one
 step. This document is research and a proposal. Decided so far: where it lives ([Hosting on
-kpp.net](#hosting-on-kppnet-decided-2026-10-31-revised-the-same-day), kovarex 2026-10-31) and, in
+kpp.net](#hosting-on-kppnet-decided-2026-10-31-revised-the-same-day), kovarex 2026-10-31); in
 [build.md](build.md), how a project adds a library (`project.use("json")` in build.kpp, versions
-pinned in build.lock). The open decisions are listed at the end
+pinned in build.lock); and how the libraries the game uses are published on kpp.net and kept by the
+game, with kpp.net designed as the service that takes their releases from their maintainers ([The
+libraries the game uses, on kpp.net](#the-libraries-the-game-uses-on-kppnet-decided-2026-12-03),
+kovarex 2026-12-03), which settled most of the open decisions listed at the end
 ([Decisions for kovarex](#decisions-for-kovarex)).
 
 **The proposal in one paragraph.** A library is a directory of kpp source (a top-level code
@@ -30,6 +33,8 @@ kpp (accounts, web pages, publishing API) comes
 after, as a dogfooding target, when the standard library has networking.
 
 ## Contents
+- [The libraries the game uses, on kpp.net](#the-libraries-the-game-uses-on-kppnet-decided-2026-12-03)
+  (decided 2026-12-03)
 - [What exists today](#what-exists-today)
 - [Research](#research): [Factorio mods](#factorio-the-mod-portal-and-the-in-game-mod-manager),
   [cargo and crates.io](#cargo-and-cratesio), [Go modules](#go-modules),
@@ -45,6 +50,94 @@ after, as a dogfooding target, when the standard library has networking.
   [licensing](#licensing-decided-2026-11-01)
 - [Phases and effort](#phases-and-effort), [Risks](#risks),
   [Decisions for kovarex](#decisions-for-kovarex), [Sources](#sources)
+
+## The libraries the game uses, on kpp.net (decided 2026-12-03)
+**The ask** (kovarex, 2026-12-02): "I want to move into a direction of having the libraries we use to
+be eventually split, and published on kpp.net, then, factorio will point to the libraries on kpp.net. I
+guess that we still want to have local copies, but aligned with kpp, and with easy way to update them
+automatically if we need. The main point is to start to be open to other projects using kpp
+infrastructure and libraries, basically, we are building not just compiler, but an ecosystem".
+
+**His answers to the proposal that followed** (2026-12-03): the libraries' repositories "can be my own
+repos for now (but public, why private?), one repo per library, but it shouldn't be a requirement. We
+don't really care if there is or isn't a repository for a library, the kpp.net will just handle the
+released versioned packages of the libraries." No check of the copies when building: "people might want
+to change the libraries when they need to, and it shouldn't be a problem, and shouldn't require an
+upstream fork or anything." "In the future, libraries will have other maintainers than me, and these
+will be able to push new versions of the libraries into kpp.net." "kpp.net isn't built yet, we are just
+designing how it should work, and build it based on that." The proposal's other eight recommendations he
+took as they were.
+
+**The decisions:**
+1. **Where a library lives:** anywhere, or nowhere. kpp.net takes released packages and asks for no
+   repository. The game's converted libraries (ports) start as public repositories of kovarex's, one per
+   library (`kovarex/kpp-zlib`); kpp's own libraries stay in this repository's `libraries/`.
+2. **A port's input** is upstream's published release, its archive's SHA-256 pinned, not Factorio's
+   copy. Where Factorio's copy differs from it (a Wube change), the difference is listed for kovarex and
+   stays in the game's copy, as the game's own change.
+3. **Versions:** upstream's release number as three numbers (opus 1.4 is 1.4.0; a dated one such as re2
+   is YYYY.M.D; one without releases takes the date of the commit converted), plus a package revision
+   `#N` counting the conversions of that release: `zlib 1.3.2#1`, then `#2`
+   ([Versions](#versions-resolution-and-the-lockfile)).
+4. **The game's copies:** the game keeps a copy of each library in `libraries/` and changes it freely: no
+   check at build time, no fork. build.lock records the release each copy came from; `kpp diff` shows
+   the game's changes, and `kpp update` carries them over to a newer release by a three-way merge
+   ([build.md](build.md), "build.lock and the copies").
+5. **The first versions published** are the ones the game uses (zlib 1.3.2, zstd 1.4.0, vorbis 1.3.3,
+   opus 1.4, stb_image 2.22, imgui 1.53); newer ones follow, and the game moves with `kpp update`.
+6. **The conversion recipes** (`programs/factorio/c-libraries/`: header lists, defines and macro lists
+   of third-party code, no game code) move to the ports' repositories, and the scripts every port
+   shares to kpp's `tools/ports/`, under Apache-2.0 WITH LLVM-exception; inputs their harnesses took
+   from the game's data are replaced by public ones ([Licensing](#licensing-decided-2026-11-01)).
+7. **Names** are identifiers, lowercase letters, digits and `_`, since a name is the library's scope
+   qualifier (`stb_image::`, `sdl3_mixer::`; [What a library is](#what-a-library-is)).
+8. **kpp.net's first release** comes once its service runs, the pilot (zlib and minizip) has worked end
+   to end from a store in a directory, and kovarex has looked at both.
+9. **Who builds it:** the library thread builds phase 0 in kpp and the pilot; kpp.net's service gets a
+   thread of its own once phase 0 has fixed the release format.
+10. **Maintainers prove who they are with their own SSH keys:** a maintainer is a name, an email kpp.net
+    keeps private, and Ed25519 public keys (hardware keys too). `kpp publish` signs each release in
+    OpenSSH's signature format, and kpp.net checks the signature against the library's maintainers and
+    keeps it beside the release, so anyone can check who published it. kpp.net keeps no passwords and
+    has no sign-in with GitHub, which would make it depend on GitHub against the 2026-10-31 hosting
+    decision.
+
+**How it fits together:**
+- **A port's repository** (`kovarex/kpp-zlib`) holds build.kpp, README.md, upstream's licence files,
+  `src/` (the converted kpp) and `include/` (upstream's public C headers, for C code that calls it),
+  which make the release, and `upstream/` (upstream's release files, and `upstream.json`: URL, version,
+  archive SHA-256), `convert/` (the recipe; a hand fix is a patch applied after the conversion and
+  listed in README.md) and `tests/` (the harness driver, public inputs, the planted bugs), which stay in
+  the repository. Its CI builds and tests it with kpp's Latest on Windows, Linux and FreeBSD, on every
+  push and each kpp release, converts upstream's files again and shows any difference from `src/`; a
+  library that no longer compiles, or whose conversion changed, gets its next revision.
+- **kpp.net** serves the store of [kppnet/registry/layout.md](../kppnet/registry/layout.md) as static
+  files, which a mirror or a directory serves as well, and takes new releases through `registry.cgi`, a
+  kpp CGI program ([stage 2](#the-website-and-the-library-provider-in-kpp)). Each name has maintainers,
+  some of them its owners: a maintainer publishes and yanks, an owner also adds and removes maintainers
+  (`kpp owner add zlib alice`), and whoever first publishes a new name owns it. kovarex owns the ports
+  and kpp's own libraries and is the admin, who can give a name to someone else and remove a release.
+  `registry.cgi` checks what needs no compiler: the signature, a version and revision above the last,
+  the archive's tree hash, a licence file and an SPDX `license`, no prebuilt binary unless the library is
+  marked binary, a size limit, and that no exported name or option of the previous revision is gone.
+  Every publish, yank, owner change and removal is a line of a public, append-only log.
+- **kpp's CI** builds each new release on kpp.net with kpp's Latest on Windows, Linux and FreeBSD (a
+  scheduled job reading the index), its tests and its exported names and options again, and the
+  release's page shows the result. With each commit it builds the latest release of every library on
+  kpp.net (the crater-style check of [Risks](#risks)): a language change that breaks a port shows in its
+  own pull request, and its author publishes the ports' new revisions.
+- **A project** names its libraries with `use` in build.kpp, build.lock pins each release, and the
+  project keeps a copy in `libraries/NAME`, as the game does, or takes the release from kpp's cache.
+
+**The order:** these decisions into this file, build.md, design.md (section 35) and layout.md; phase 0
+in kpp (the tree hash, build.lock, the new library fields, releases from a store in a directory with
+`--registry DIR`, `kpp vendor` and `kpp diff`, `kpp update` with its merge, `kpp publish --store DIR`,
+licenses.txt, downloads last); the pilot (`kovarex/kpp-zlib` and `kovarex/kpp-minizip` from upstream's
+archives, published into a local store, and the game switched to them); kpp.net's service; the first
+releases on kpp.net, with kovarex's OK; then the rest of the game's libraries: the ports the game already
+builds as kpp, the conversions checked on Linux (png, curl, SDL3, sdl3_mixer, libbacktrace), and the C++
+ones (imgui, re2, open_vcdiff, crc32fast). CommonUtil, Agui, Wube's Lua, kpp-native, glad and the binary
+SDKs stay in the game.
 
 ## What exists today
 - `kpp` takes the program's files, compiles the standard library from source with every program
@@ -195,13 +288,18 @@ The two C++ package managers, both built around compiling native code for many c
   name, version, authors, SPDX license, summary, homepage/source URL, minimum kpp version,
   dependencies, C parts, supported targets, and the list of files that belong to the release
   (Zig's `paths`: tests and examples may be excluded). A library is a project, so it builds and
-  tests on its own with the same tools.
+  tests on its own with the same tools. 2026-12-03 adds the package revision, a port's upstream
+  (name, version, URL, archive SHA-256) and converter version, C include directories inside the
+  library's directory (`cInclude`), and an optional repository URL ([build.md](build.md), "kpp
+  libraries").
 - **A release** is an archive of those files; its identity is `name`, `version` and the SHA-256
-  of the file tree (paths and contents, normalized line endings undecided: see decisions). The
+  of the file tree (paths and contents, the files hashed as stored: decided 2026-12-03). The
   registry stores and serves archives; the archive format does not matter to the hash.
-- **The registry name** is the top-level directory name in the cache and in the tree: lowercase
-  letters, digits and `-`, 2 to 48 characters, `-` and `_` treated as equal for uniqueness
-  (crates.io's rule), unique for ever (never reused after a removal).
+- **The registry name** is the top-level directory name in the cache and in the tree, and the
+  library's scope qualifier (`zlib::`), so it is an identifier (decided 2026-12-03): lowercase
+  letters, digits and `_`, starting with a letter, 2 to 48 characters (`stb_image`, `sdl3_mixer`),
+  unique for ever (never reused after a removal). It was letters, digits and `-`, with `-` and `_`
+  equal (crates.io's rule), which a qualifier cannot spell.
 - **Tests**: a library's tests (thread G's `kpp --test`) are part of its source but outside the
   release's `paths` by default, so they cost the user nothing. The registry can run them at
   publish time.
@@ -251,7 +349,7 @@ declarations, renaming at the point of use) are in this file's git history befor
 date.
 
 ### C dependencies
-C is the only interop, so many useful libraries are a kpp face over C code. Three kinds:
+C is the only interop, so many useful libraries are a kpp face over C code. Four kinds:
 1. **System libraries** (`kernel32`, `user32`, `ws2_32`): named in the manifest, no files.
 2. **C or C++ source compiled by kpp** (proposed default): the release includes the C/C++ files
    and headers (zlib, Lua, imgui with its C interface, re2 with its C interface: today's
@@ -264,16 +362,29 @@ C is the only interop, so many useful libraries are a kpp face over C code. Thre
    allowed per target (`windows-x64` only today), each file hashed, `.dll` copied next to the
    exe. The release and every program using it are marked **binary** in the UI and the lockfile;
    first publication of a binary goes through human review.
+4. **Ports** (2026-12-03): a C or C++ library converted to kpp by kpp's converter (`kpp --convert`),
+   released as kpp source with upstream's public C headers (`include/`) for C code that calls it. The
+   game's libraries are published this way ([The libraries the game uses, on
+   kpp.net](#the-libraries-the-game-uses-on-kppnet-decided-2026-12-03)).
 
 **C names are global too**: two libraries each bundling zlib would clash (or worse, link one copy
 over the other). Rule: a C library is a registry library of its own (`zlib`, `lua`), and the kpp
-faces depend on it, so a program has one zlib. Its version is the upstream version with a
-packaging suffix if needed (decision 6).
+faces depend on it, so a program has one zlib. Its version is the upstream version, with the
+package revision `#N` counting conversions of it (decided 2026-12-03).
 
 ### Versions, resolution and the lockfile
 - **Versions**: `major.minor.patch`, as Factorio and semver. A new major is a new set of names in
   practice (the global scope), so it is published as a new version of the same library and the
   program moves to it as a whole.
+- **The package revision** (decided 2026-12-03): a port's version is upstream's release number as
+  three numbers (opus 1.4 is 1.4.0; a dated one such as re2 is YYYY.M.D; one without releases takes
+  the date of the commit converted), and `#N` counts the conversions of that release (`zlib
+  1.3.2#1`, then `#2`: a converter change, a recipe fix, a licence file added). Releases order by
+  version, then revision; a requirement names upstream's version (`use("zlib", "1.3")`), and
+  build.lock pins the revision. A revision adds and does not break: publishing compares its exported
+  names and options with the previous revision's and refuses a removal or a change, unless a kpp
+  language change forces one (`kpp publish --breaking`, which `kpp update` reports with the names
+  it changed). kpp's own libraries keep revision 0.
 - **Requirements**: a dependency states a minimum (`json >= 1.4`), implicitly `< 2.0` (cargo's
   caret); Factorio's `!` (incompatible with) is kept, for clashes and known breakage; `?`
   optional is a later phase, since the program needs a way to know at compile time whether the
@@ -288,7 +399,9 @@ packaging suffix if needed (decision 6).
 - **The lockfile**, `build.lock` (build.md), committed to source control: each library
   with exact version, tree hash and the registry it came from. With MVS it is not needed to pick
   versions; it is needed to detect a changed archive and to pin a yanked version. kpp refuses to
-  build when a file in the cache does not match the lockfile.
+  build when a file in the cache does not match the lockfile. A project's own copy of a release, in
+  `libraries/NAME`, is not compared: the project may change it, and build.lock records which release
+  it came from (decided 2026-12-03; build.md, "build.lock and the copies").
 - **The built program remembers**: kpp embeds the lockfile's content (names, versions, hashes) in
   the exe as a read-only section, and `kpp sync --from program.exe` restores the exact libraries
   a binary was built with: Factorio's *Sync mods with save*, for reproducing a crash report.
@@ -307,6 +420,15 @@ All of this is a part of kpp (one tool; the persistent server already holds the 
   major, show what changed, re-check clashes), `kpp sync` (make the cache match the lockfile;
   what a fresh clone runs, and what the build runs implicitly), `kpp vendor` (copy the libraries
   into the project tree), `kpp publish` (phase 2), `kpp search`.
+- **Decided 2026-12-03** ([The libraries the game uses, on
+  kpp.net](#the-libraries-the-game-uses-on-kppnet-decided-2026-12-03); build.md, "build.lock and the
+  copies"): `kpp vendor [NAMES]` copies locked releases into `libraries/NAME` and records the copies
+  in build.lock (build.md's `kpp fork` becomes this); `kpp diff NAME` shows a copy's changes against
+  the release it came from; `kpp update` carries a copy's changes over to the new release by a
+  three-way merge, a conflict marked in the file and exit code 1, `--overwrite` dropping them;
+  `kpp publish` packs, signs and sends a release to kpp.net from the first release (`--store DIR`
+  writes it into a store in a directory); `kpp owner` and `kpp yank` manage a library's maintainers
+  and yanked releases, signed the same way.
 - **Cache**: `%LOCALAPPDATA%\kpp\libraries\<name>-<version>-<hash8>\`, read-only, shared by all
   projects; the persistent compiler keeps parsed libraries keyed by the hash, so switching
   projects that use the same version does not re-parse it.
@@ -315,8 +437,9 @@ All of this is a part of kpp (one tool; the persistent server already holds the 
 [build.md](build.md) settled the form: `project.use("json")` in build.kpp adds a library (the
 next build resolves, checks clashes and writes build.lock); `use("json", "1.4")` states a minimum;
 `git(...)` and `local(...)` are the other sources; `libraries/<name>` in the project overrides the
-registry (forks); a library is a project whose build.kpp says `project.library(...)` and may not
-declare build steps. So `kpp add` above is `kpp add`, which only inserts the `use` line.
+registry (the project's copies, which it may change: 2026-12-03); a library is a project whose
+build.kpp says `project.library(...)` and may not declare build steps. So `kpp add` above is
+`kpp add`, which only inserts the `use` line.
 `project.library(...)` with its version, license, minimum kpp, source and test roots, `use`
 from `libraries/` and local paths, and `kpp --test` work since 2026-10-31 (build.md, "kpp
 libraries"). What the registry still needs from E's format: the rest of the manifest fields listed
@@ -348,6 +471,12 @@ what config values should be provided to the library, with defaults". So the reg
   outside a new major (the same check that compares exported names).
 
 ### The service
+**Decided 2026-12-03:** there is no index repository and no publishing by pull request. Library
+maintainers publish to kpp.net's service themselves from the first release: `registry.cgi`, the stage
+2 CGI program of [The website and the library provider in
+kpp](#the-website-and-the-library-provider-in-kpp), written in kpp (decision 7), takes releases signed
+with a maintainer's SSH key, checks them and writes layout.md's store, and kpp reads only the store's
+static files, as below. Phase 1 as proposed stays here for the record.
 - **Phase 1 needs no server program**: the index is a git repository (`registry-index.git` on
   kpp.net, mirrored to GitHub; one file per library listing its releases: version, tree hash,
   archive path, dependencies, exported names, options, yanked), as crates.io's index was a git repository
@@ -367,9 +496,12 @@ what config values should be provided to the library, with defaults". So the reg
   exercises threads, I/O, strings and containers under real load, which the game does not
   (the game exercises everything else). The index stays a set of static files the service
   writes, so kpp's client code does not change and a CDN serves the reads.
-- **Hosting and accounts**: decided, next section. Ownership per library: owners and co-owners
-  (the forge's repository permissions in phase 1), transferable; scoped API tokens; 2FA required
-  to publish.
+- **Hosting and accounts**: decided, next section. Ownership per library (2026-12-03): each name
+  has maintainers, some of them its owners, and the admin can give it to someone else; whoever first
+  publishes a new name owns it; maintainers prove who they are with their SSH keys (Ed25519, hardware
+  keys too) instead of passwords or API tokens, and every publish, yank, owner change and removal is
+  a line of a public, append-only log ([The libraries the game uses, on
+  kpp.net](#the-libraries-the-game-uses-on-kppnet-decided-2026-12-03)).
 
 ### Hosting on kpp.net (decided 2026-10-31, revised the same day)
 **The decisions** (kovarex, 2026-10-31):
@@ -446,7 +578,12 @@ downloads of a 50 KB library.
      gets maintainers of its own. The registry does not care where a release was cut, since it
      records the tree hash and the commit. Third-party libraries are always their own
      repositories, wherever their authors host them.
-  3. `registry-index.git`: the index's history, once the first library is published.
+
+     Decided 2026-12-03 (kovarex): a library needs no repository at all, since kpp.net takes
+     released packages. The game's converted libraries start as public repositories of kovarex's,
+     one per library (`kovarex/kpp-zlib`).
+  3. `registry-index.git`: dropped on 2026-12-03, with phase 1; the store's public log keeps the
+     index's history.
   4. The website's sources: `kppsite` and its pages, in `kpp.git` (under `kppnet/site/`) until
      they need a repository of their own.
 
@@ -568,7 +705,9 @@ zip with deflate, and file system walking.
 on a new target. The program reads the environment and stdin, writes the response to stdout,
 and exits: no sockets and no threads. Apache in front handles TLS, HTTP and process limits.
 - `registry.cgi` takes publishes over HTTPS from GitHub Actions or `kpp publish`, so uploads stop
-  going over SSH and its automation limit. It also handles yanking and API tokens.
+  going over SSH and its automation limit. It also handles yanking, a library's maintainers and the
+  public log. A request is signed with a maintainer's SSH key (decided 2026-12-03), so it keeps no
+  passwords or API tokens.
 - `site.cgi` serves whatever cannot be precomputed: search on the server, download counts,
   per-version pages built on demand.
 
@@ -601,7 +740,8 @@ hosted. Each is scoped by its name (`json::`, `html::`), as design.md section 16
 
 TLS is not needed: NFS terminates it. An outbound HTTPS client, for example to sign in with
 GitHub, would need TLS from C (BearSSL or mbedTLS) and NFS allowing outbound connections, so
-accounts use API tokens until then.
+accounts use API tokens until then. Decided 2026-12-03: no sign-in with GitHub at all; maintainers
+sign with their SSH keys.
 
 **What the FreeBSD target must provide for this** (sent to thread B through the coordinator):
 - **Stage 1:** nothing; it runs on Windows.
@@ -638,21 +778,25 @@ accounts use API tokens until then.
 - **What remains**: a malicious library's code runs when the program runs; a prebuilt binary is
   opaque. Mitigations: source-only by default; the "binary" mark everywhere; `kpp update` shows
   the diff of a library between the locked and the new version (it is all source, so the diff is
-  readable, unlike npm's minified bundles); releases are built from a tagged commit by the
-  registry's CI or trusted publishing, so the archive equals the repository (xz).
+  readable, unlike npm's minified bundles); a release cut from a repository can be built from a
+  tagged commit by its CI, so the archive equals the repository, and a port's CI converts
+  upstream's archive again and shows any difference (xz; a library needs no repository, 2026-12-03).
 - **Names**: first publication of a name close to an existing one (edit distance 1 to 2 after
-  normalizing `-`/`_`, digits for letters) waits for review; reserved names (stdlib package names,
+  dropping `_`, digits for letters) waits for review; reserved names (stdlib package names,
   `kpp`, `std`, `factorio`, `wube`); no squatting (a name with no release for a year can be
   reclaimed on request).
 - **Integrity**: SHA-256 in the index and the lockfile from phase 1 (trust on first use plus
   HTTPS); phase 3: a transparency log over the index as sum.golang.org, or signed index files
   (TUF-style roles) so a compromised mirror or CDN cannot serve other bytes.
-- **Publishing**: by a maintainer's `kpp publish` in phase 1; from stage 2 on, through the
-  registry's CGI endpoint with tokens scoped to one library and one action, later short-lived
-  per-job tokens as crates.io's trusted publishing; 2FA for maintainers. A security advisory list and `kpp audit` (phase 3).
+- **Publishing** (decided 2026-12-03): through the registry's CGI endpoint from the first release,
+  each request signed with a maintainer's SSH key in OpenSSH's signature format, which kpp.net checks
+  against the library's maintainers and keeps beside the release, so anyone can check who published
+  it. A hardware key (ed25519-sk) is the second factor where a maintainer wants one, and CI gets a
+  key of its own, a maintainer of that one library. Later, short-lived per-job keys as crates.io's
+  trusted publishing. A security advisory list and `kpp audit` (phase 3).
 - **Moderation**: reports from users and automated checks; admins remove malware and ban
-  accounts, publicly logged. Phase 1's pull-request review is moderation by construction, which
-  is fine while the registry is small.
+  accounts, publicly logged. Without phase 1's pull-request review (dropped on 2026-12-03), a new
+  name close to an existing one and a first binary wait for the admin's review.
 
 ### Mirrors, offline and private registries
 - Content addressing makes any copy trustworthy: the cache, a mirror, a vendored directory, a
@@ -732,6 +876,12 @@ also be protected from someone denying me from continuing providing the service.
   library's, must ship with programs that use them (zlib's does not have to, MIT's and BSD's do).
   So every build writes `build/<configuration>/licenses.txt`: the license texts of every library
   in the program with a notice requirement. That is a phase 0 task.
+- **Their conversion recipes** (decided 2026-12-03): the recipes in `programs/factorio/c-libraries/`
+  (header lists, defines and macro lists of third-party code, no game code) move to the ports'
+  repositories, and the scripts every port shares to `tools/ports/`, under Apache-2.0 WITH
+  LLVM-exception; inputs their harnesses took from the game's data are replaced by public ones. A
+  port's expression names upstream's license and ours, which covers its build.kpp and README.md
+  (`Zlib AND Apache-2.0 WITH LLVM-exception`).
 
 **What the license protects, and what it does not ("denying me from continuing").**
 - **It does:**
@@ -778,6 +928,16 @@ also be protected from someone denying me from continuing providing the service.
    line, which is allowed; the license applies either way.
 
 ## Phases and effort
+**The order decided on 2026-12-03** ([The libraries the game uses, on
+kpp.net](#the-libraries-the-game-uses-on-kppnet-decided-2026-12-03)): phase 0 now, in kpp, with a
+store in a directory instead of kpp.net (`--registry DIR`, `kpp publish --store DIR`); the pilot (zlib
+and minizip from upstream's archives, published into that store, and the game switched to them); then
+the service in kpp (`registry.cgi`: publishing, yanking, maintainers, the log; the check job in kpp's
+CI; the library pages), in a thread of its own; then the first releases on kpp.net, with kovarex's OK.
+Phase 1 (the index repository and publishing by pull request) is dropped. The estimates below are from
+2026-10-30; since then kpp has its networking, HTTP, JSON and database libraries (`libraries/`), which
+phase 2 counted at 3 to 5 weeks.
+
 Estimates are in weeks of one thread, assuming thread E's project description exists.
 
 | Phase | Contents | Effort |
@@ -812,7 +972,8 @@ C source parts, MVS with one version) before any server code is written.
   exist yet; doing it before the game runs fully competes with the headline. Phase 1 does not
   depend on it.
 - **Moderation load** grows with users; phase 1's pull-request model does not scale past a few
-  hundred libraries, which is when phase 2 is needed anyway.
+  hundred libraries, which is when phase 2 is needed anyway. (Phase 1 was dropped on 2026-12-03:
+  the service comes first.)
 - **Language not stable yet**: libraries published now will break with language changes (struct
   and class and code packages are decided, 2026-11-01 and 2026-11-04, but more will come). The minimum-kpp-version field and a kpp
   version in the lockfile make the breakage visible; the registry can rebuild all releases with a
@@ -821,31 +982,38 @@ C source parts, MVS with one version) before any server code is written.
 ## Decisions for kovarex
 1. **Is a registry wanted now**, or after the language settles? Proposed: phase 0 now (it also
    tidies `programs/factorio/native`), phase 1 when there are three or more libraries worth
-   sharing.
+   sharing. **Decided 2026-12-03:** now, starting with the libraries the game uses, phase 0 first;
+   phase 1 dropped for the service.
 2. **Source only, with C source compiled by kpp and prebuilt binaries allowed but flagged?**
-   Proposed: yes.
+   Proposed: yes. **Decided 2026-12-03:** yes.
 3. **Name clashes**: decided 2026-11-01, kovarex ([design.md](design.md) section 16): a library's
    names are qualified by its name by default; `unscoped` is the library's choice (the stdlib is),
    and an unscoped library's clash is a build error. See
    [Names](#names-library-scopes-decided-2026-11-01).
-4. **Resolution**: minimal version selection (proposed) or newest-compatible as cargo?
+4. **Resolution**: minimal version selection (proposed) or newest-compatible as cargo? **Decided
+   2026-12-03:** minimal version selection.
 5. **No code runs at build or install time, as a permanent rule** (no build scripts, compile-time
-   evaluation without I/O)? Proposed: yes.
+   evaluation without I/O)? Proposed: yes. **Decided 2026-12-03:** yes.
 6. **C libraries as their own registry entries** (one zlib per program), versioned with upstream's
-   number? Proposed: yes.
+   number? Proposed: yes. **Decided 2026-12-03:** yes, with the package revision `#N`.
 7. **The service written in kpp** (dogfooding, needs stdlib networking) or a conventional stack
-   with kpp only in the client? Proposed: kpp, from phase 2; phase 1 needs no service.
+   with kpp only in the client? Proposed: kpp, from phase 2; phase 1 needs no service. **Decided
+   2026-12-03:** kpp (`registry.cgi`), before any release on kpp.net.
 8. **Hosting**: decided 2026-10-31 ([Hosting on kpp.net](#hosting-on-kppnet-decided-2026-10-31-revised-the-same-day)): kpp.net at
    NearlyFreeSpeech.NET; canonical bare git repositories there, GitHub as the mirror for pull
    requests and issues; the website and the registry written in kpp; a forge only later and only
    if NFS runs it.
 9. **Accounts**: none of kpp.net's own in stages S1 and S2 (maintainers' SSH keys, API tokens);
-   GitHub sign-in or factorio.com accounts are a question for the dynamic stages.
+   GitHub sign-in or factorio.com accounts are a question for the dynamic stages. **Decided
+   2026-12-03:** maintainers are identified by their SSH keys; no passwords, no API tokens, no
+   sign-in with GitHub.
 10. **Hash normalization**: hash the files as stored (proposed; the repository's own
-    `.gitattributes` fixes line endings) or normalize line endings before hashing?
+    `.gitattributes` fixes line endings) or normalize line endings before hashing? **Decided
+    2026-12-03:** as stored.
 11. **Who owns it**: the commands touch the driver (thread B), the exported names the resolver
     (A), the project description (E). Proposed: a new thread for phases 0 and 1, with small hunks
-    in B's and A's files after telling the coordinator.
+    in B's and A's files after telling the coordinator. **Decided 2026-12-03:** the library thread
+    builds phase 0 and the pilot; kpp.net's service gets a thread of its own.
 12. **Ask NFS** (kovarex, as the account holder): may agent sessions `git push` to kpp.net many
     times a day (their automation policy allows unattended SSH only for daily backups and
     occasional uploads)? May a site's hook or daemon open outbound connections (to push the mirror
@@ -854,6 +1022,9 @@ C source parts, MVS with one version) before any server code is written.
 13. **programs/factorio/ and the license**: decided 2026-11-01, kovarex: it stays entirely
     unlicensed, excluded like factorio-in-kpp, as LICENSE says. Still open: the trademark steps
     in [Licensing](#licensing-decided-2026-11-01).
+14. **The libraries the game uses**: decided 2026-12-03, [The libraries the game uses, on
+    kpp.net](#the-libraries-the-game-uses-on-kppnet-decided-2026-12-03). Their conversion recipes
+    leave `programs/factorio/` under Apache-2.0 WITH LLVM-exception (decision 6 there).
 
 ## Sources
 1. Factorio Auxiliary Docs, Mod structure (info.json, dependencies):
