@@ -19,6 +19,7 @@ it is what the recipe gives.
 | `src/` | the conversion |
 | `include/` | upstream's C headers, for C code that calls the library (`cInclude`) and for the ports whose recipes read them |
 | `tests/` | the library's tests in kpp (`kpp --test` in the port), and `tests/harness/`, a differential harness: one C driver built with upstream's C and converted with the port, whose two outputs must be the same bytes |
+| `.gitattributes` | `* -text`, as kpp's own: every file checked out as committed, whatever `core.autocrlf` says (Git for Windows sets it true), so upstream's files keep their SHA-256s, `--check` compares the bytes the conversion writes, and a release's tree hash is the same from every machine |
 
 ## The recipe
 
