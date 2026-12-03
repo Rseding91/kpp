@@ -73,17 +73,17 @@ const std::vector<QueryTool>& queryTools()
      {{"name", "string", name, true, true}, {"line", "integer", line}}},
     {"tests",
      "The tests that run a declaration's code as far as the compiler can tell: those whose code uses it, or calls a function that "
-     "does, at any depth, each with its place and the functions between (by suite when more than limit), then the test runner's "
-     "arguments that run them. Those that reach it only through a call of a virtual function, which runs it only for some objects, "
-     "are counted apart; of them, and of tests too many to list, those whose code or suite names its class are listed as the "
-     "likeliest.",
+     "does, at any depth, each with its place and the functions between (by suite when more than limit, after those whose own code "
+     "or suite uses it, with the test runner's arguments that run just them), then the test runner's arguments that run them. "
+     "Those that reach it only through a call of a virtual function, which runs it only for some objects, are counted apart; of "
+     "them, and of tests too many to list, those whose code or suite names its class are listed as the likeliest.",
      {{"name", "string", name, true, true}, {"line", "integer", line}, {"limit", "integer", "At most this many tests listed, else their suites (default 50)"}}},
     {"rename",
      "Renames a declaration in the program's files themselves: its declarations and every use the compiler resolved (a class's "
      "constructors and destructor with it), or refuses and says why (the new name is taken, a virtual function, the standard "
      "library's, a place where the name is written and the compiler resolved nothing). Onto the name of a member function its "
      "class already has, of the same signature, it merges into that one: every use calls it, and its own declarations are removed. "
-     "Answers the places changed, by file.",
+     "Answers the places changed, by file, and the lines it made longer than 130 characters, the style's limit.",
      {{"name", "string", name, true, true}, {"to", "string", "The new name", false, true}, {"line", "integer", line}},
      true},
     {"outline",
@@ -153,6 +153,22 @@ struct Queries
     while (cut > 0 && (static_cast<unsigned char>(text[cut]) & 0xC0) == 0x80)
       --cut;
     return text.substr(0, cut) + "...";
+  }
+
+  // The longest line kpp's style takes (code-style.md), in characters.
+  static constexpr size_t MAX_LINE = 130;
+
+  // The characters (UTF-8's) of the line of text that holds offset at, without its line end.
+  static size_t lineWidth(std::string_view text, size_t at)
+  {
+    size_t before = at ? text.rfind('\n', at - 1) : std::string_view::npos;
+    size_t from = before == std::string_view::npos ? 0 : before + 1, to = std::min(text.find('\n', at), text.size());
+    if (to > from && text[to - 1] == '\r')
+      --to;
+    size_t width = 0;
+    for (size_t k = from; k < to; ++k)
+      width += (static_cast<unsigned char>(text[k]) & 0xC0) != 0x80;
+    return width;
   }
 
   // ---- names ----
@@ -1415,11 +1431,11 @@ struct Queries
       out = counted(throughVirtual) + (throughVirtual.size() == 1 ? " reaches " : " reach ") + target +
             " only through calls of virtual functions, which run it only for some objects";
     // Each test, or when they are more than limit, their suites.
-    auto list = [&](const std::vector<const Reached*>& rows)
+    auto list = [&](const std::vector<const Reached*>& rows, const std::string& lead = "by suite")
     {
       if (rows.size() > limit)
       {
-        out += this->bySuite(rows, limit);
+        out += this->bySuite(rows, limit, lead);
         return;
       }
       for (const Reached* r : rows)
@@ -1440,7 +1456,32 @@ struct Queries
         out += "\n" + r->test.title + "  " + r->path + ":" + std::to_string(r->line) + (notes.empty() ? "" : "  (" + notes + ")");
       }
     };
-    list(direct);
+    // Of tests too many to list, those whose own code, or a function of their suite's that they call, uses what was
+    // named come first, with the runner's arguments that run them: they are the ones a change to it is checked by,
+    // not the thousands that reach it through code every test runs (on the game, 7,463 tests reach
+    // TrainStop::setPriority; the 7 that call it themselves were left to find with callers).
+    std::vector<const Reached*> ownCode;
+    if (direct.size() > limit)
+    {
+      std::vector<Decl*> named;
+      for (Decl* d : found)
+        if (Decl* c = this->server.canonical(global, d); std::find(named.begin(), named.end(), c) == named.end())
+          named.push_back(c);
+      std::set<std::string> users = this->testsUsing(named);
+      for (const Reached* r : direct)
+        if (users.count(r->test.title))
+          ownCode.push_back(r);
+    }
+    if (!ownCode.empty() && ownCode.size() < direct.size())
+    {
+      bool one = ownCode.size() == 1;
+      out += "\nof them, " + counted(ownCode) + (one ? " uses it in its own code or its suite's" : " use it in their own code or their suite's") + ", the first to run:";
+      list(ownCode);
+      out += this->runnerArguments(ownCode);
+      list(direct, "all " + std::to_string(direct.size()) + " by suite");
+    }
+    else
+      list(direct);
     if (!throughVirtual.empty())
     {
       // By the virtual call nearest to the declaration: the function called, and its override that reaches it.
@@ -1533,12 +1574,18 @@ struct Queries
   // The tests whose code names a class or one derived from it, or calls a function of their suite's that does.
   std::set<std::string> testsNaming(Decl* cls)
   {
-    std::set<std::string> titles;
     std::vector<Decl*> classes{cls};
     for (ClassDecl* derived : this->server.derivedOf(this->program, cls))
       classes.push_back(this->server.canonical(this->global(), derived));
+    return this->testsUsing(classes);
+  }
+
+  // The tests whose code uses one of decls (canonical declarations), or calls a function of their suite's that does.
+  std::set<std::string> testsUsing(const std::vector<Decl*>& decls)
+  {
+    std::set<std::string> titles;
     std::set<Decl*> helpers;
-    for (Decl* c : classes)
+    for (Decl* c : decls)
       for (const auto& [f, token] : this->server.usesOf(this->program, c, false, Family::Alone))
       {
         if (!f->tokens || f->path.empty() || f->path[0] == '<' || isGeneratedSource(f->path))
@@ -1563,7 +1610,7 @@ struct Queries
   // Tests too many to list, by suite: each suite's count of them and of its tests, the most first, and those outside
   // suites.
   template<class Reached>
-  std::string bySuite(const std::vector<const Reached*>& chosen, size_t limit)
+  std::string bySuite(const std::vector<const Reached*>& chosen, size_t limit, const std::string& lead = "by suite")
   {
     std::map<std::string, size_t> suiteTests, counts;
     for (const auto& [title, test] : this->knowTests())
@@ -1575,7 +1622,7 @@ struct Queries
       if (!suite.empty())
         rows.push_back({count, suite});
     std::sort(rows.begin(), rows.end(), [](const auto& a, const auto& b) { return a.first != b.first ? a.first > b.first : a.second < b.second; });
-    std::string out = "\nby suite, of their tests (" + std::to_string(rows.size()) + (rows.size() == 1 ? " suite" : " suites") + "):";
+    std::string out = "\n" + lead + ", of their tests (" + std::to_string(rows.size()) + (rows.size() == 1 ? " suite" : " suites") + "):";
     size_t shown = std::min(rows.size(), std::max<size_t>(limit / 5, 1)); // (a suite's row says more than a test's)
     for (size_t k = 0; k < shown; ++k)
       out += std::string(k ? ", " : " ") + rows[k].second + " " + std::to_string(rows[k].first) + " of " + std::to_string(suiteTests[rows[k].second]);
@@ -1737,6 +1784,7 @@ struct Queries
       return std::string();
     }
     std::vector<std::pair<fs::path, std::string>> texts;
+    std::vector<std::pair<std::string, std::vector<size_t>>> longLines; // by file
     std::string out;
     size_t uses = 0, removed = 0;
     for (const auto& [f, list] : edits)
@@ -1763,6 +1811,25 @@ struct Queries
       out += "\n" + this->pathOf(f) + ":";
       for (size_t k = 0; k < lines.size(); ++k)
         out += (k ? ", " : " ") + std::to_string(lines[k]);
+      // The lines it made longer than the style's 130 characters (code-style.md), numbered as the file is written, for
+      // whoever asked to wrap (on the game, TrainStop::controlBehavior to stopControlBehavior made two lines of 127 and
+      // 130 characters 139 and 142). A line that was longer already is not one of them.
+      std::vector<size_t> longer;
+      ptrdiff_t shift = 0;
+      size_t scanned = 0, lineNumber = 1;
+      for (auto e = fromTheEnd.rbegin(); e != fromTheEnd.rend(); ++e)
+      {
+        size_t at = size_t(ptrdiff_t(e->from) + shift);
+        shift += ptrdiff_t(e->text.size()) - ptrdiff_t(e->to - e->from);
+        if (e->text.empty())
+          continue; // (a declaration removed: whole lines)
+        lineNumber += size_t(std::count(text.begin() + ptrdiff_t(scanned), text.begin() + ptrdiff_t(at), '\n'));
+        scanned = at;
+        if (lineWidth(text, at) > MAX_LINE && lineWidth(f->text, e->from) <= MAX_LINE && (longer.empty() || longer.back() != lineNumber))
+          longer.push_back(lineNumber);
+      }
+      if (!longer.empty())
+        longLines.push_back({this->pathOf(f), std::move(longer)});
       texts.push_back({path, std::move(text)});
     }
     for (const auto& [path, text] : texts)
@@ -1782,6 +1849,25 @@ struct Queries
     if ((target->kind == NodeKind::ClassDecl || target->kind == NodeKind::EnumDecl) && hasTokens(target) &&
         fs::path(target->file->path).stem().string() == declarationName(target, *this->program.symbols))
       note = "\nnote: " + this->pathOf(target->file) + " is named after it and keeps its name: rename the file too";
+    size_t longCount = 0;
+    for (const auto& [file, numbers] : longLines)
+      longCount += numbers.size();
+    if (longCount)
+    {
+      note += "\nnote: " + std::to_string(longCount) + (longCount == 1 ? " line is" : " lines are") + " now longer than " + std::to_string(MAX_LINE) +
+              " characters, the style's limit:";
+      size_t shown = 0;
+      for (const auto& [file, numbers] : longLines)
+      {
+        if (shown == 20)
+          break;
+        note += std::string(shown ? "; " : " ") + file + ":";
+        for (size_t k = 0; k < numbers.size() && shown < 20; ++k, ++shown)
+          note += (k ? ", " : "") + std::to_string(numbers[k]);
+      }
+      if (longCount > shown)
+        note += "; ... " + std::to_string(longCount - shown) + " more";
+    }
     return "renamed " + this->qualified(target) + " to " + to + (removed ? " (merged into the member so named: its declarations removed)" : "") + ": " +
            std::to_string(uses) + (uses == 1 ? " place" : " places") + " in " + std::to_string(edits.size()) + (edits.size() == 1 ? " file, at its lines:" : " files, at their lines:") +
            out + note;

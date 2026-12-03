@@ -653,8 +653,8 @@ name); `kpp query --help` lists the tools:
 | `callers NAME [--line N] [--limit N] [--access read\|write]` | the functions with a use, each once, with the place of its first use and the number of uses; of a variable or data member, `writes` on those that write it, or with `--access` only the functions that write it (or read it) |
 | `body NAME [--line N] [--limit N]` | the whole text with line numbers and the comment above it: a function's definition (an out-of-line member's, with its in-class comment), a class, a variable's declaration, a test |
 | `implementations NAME [--line N]` | a class's derived classes at every depth, or a virtual function's overrides |
-| `tests NAME [--line N] [--limit N]` | the tests that reach it (their code uses it, or calls what does, at any depth), each with its place and the functions between, or by suite when more than `--limit` (50); those that reach it only through a call of a virtual function apart, with the call; the likeliest of many; then the test runner's arguments that run them ("Which tests run it" below) |
-| `rename NAME --to NEW [--line N]` | renames the declaration in the files themselves, as the language server's rename edits them, or refuses and says why; the places changed, by file ("Rename" below) |
+| `tests NAME [--line N] [--limit N]` | the tests that reach it (their code uses it, or calls what does, at any depth), each with its place and the functions between, or by suite when more than `--limit` (50), after those whose own code or suite uses it; those that reach it only through a call of a virtual function apart, with the call; the likeliest of many; then the test runner's arguments that run them ("Which tests run it" below) |
+| `rename NAME --to NEW [--line N]` | renames the declaration in the files themselves, as the language server's rename edits them, or refuses and says why; the places changed, by file, and the lines made longer than 130 characters ("Rename" below) |
 | `outline FILE` | a file's declarations nested as they are, each with its line, kind and declaration |
 | `check` | what was checked (target, configuration, with its tests) and its errors and warnings, `path:line:column: severity: message` |
 
@@ -699,8 +699,12 @@ the parser writes for them), and never through the test runner's code. A virtual
 own calls and through those of what it overrides, which run it only for its class's objects: a test that reaches
 it only through such a call is counted apart, with the call nearest to the declaration (`UpdatableEntity::update
 running Inserter::update`), for the game's tests that run its update loop reach every entity's update that way.
-The tests too many to list (more than `--limit`) are given by suite, `Inserter 76 of 100`. Of those and of the
-tests through a virtual call, those whose code, or a function of their suite's they call, names the class (the
+The tests too many to list (more than `--limit`) are given by suite, `Inserter 76 of 100`, after those of them whose
+own code, or a function of their suite's they call, uses the declaration, each with its place and the runner's
+arguments that run just them: the tests a change to it is checked by first (on the game, 7,463 tests and 13
+generators reach `TrainStop::setPriority`, and the 7 TrainPriorities tests that call it come first; an agent asked
+which tests to run looked for them with `callers`, in the benchmark of 2026-12-03). Of the tests too many to list
+and of those through a virtual call, those whose code, or a function of their suite's they call, names the class (the
 declaration's, or one derived from it) are listed as the likeliest to run it: code that runs for the objects there
 are (an entity's update, a train's) runs where a test made one. Through a virtual call, the class is the override's
 that the call runs when that is the same object's (the declaration's class or one derived from it:
@@ -731,10 +735,14 @@ checks the renamed files. kpp --mcp's rename is the one tool that is not read-on
 token the parser copies into what it writes stands at the written one's place, and both were edits of the same
 range: a fixture's base class (`test StartsWithBoxes : Shelf(3)`) became `Rack3)` here, and the editors' rename of
 it was two overlapping edits, which VS Code refuses; one edit now. A class or enum whose file is named after it
-(code-style.md) keeps the file's name, and a note says to rename the file too. On the game (wube/kpp-factorio
-88f2281d, 4 cores, the compile server running): `rename Inserter::handHeight --to handLift`, 18 places in 2 files, in
-2.5 s; `rename Inserter::getHandPosition --to handPosition`, 4 places in 3 files, 2.6 s; `rename TransportLine --to
-BeltLine`, 273 places in 23 files; `check` after the first and the third: no errors, in 26 s.
+(code-style.md) keeps the file's name, and a note says to rename the file too. Another names the lines the rename
+made longer than 130 characters, the style's limit, numbered as the files are written now (a line longer already
+is not one of them): on the game, `rename TrainStop::controlBehavior --to stopControlBehavior` made two lines of
+127 and 130 characters 139 and 142, and of the benchmark's four sessions that renamed it, three left them so. On the
+game (wube/kpp-factorio 88f2281d, 4 cores, the compile server running): `rename Inserter::handHeight --to
+handLift`, 18 places in 2 files, in 2.5 s; `rename Inserter::getHandPosition --to handPosition`, 4 places in 3
+files, 2.6 s; `rename TransportLine --to BeltLine`, 273 places in 23 files; `check` after the first and the third:
+no errors, in 26 s.
 
 **Answered by the compile server** (server.cpp, queryThroughServer; lsp.cpp, answerQuery and
 Lsp/Queries.hpp): a query is a request of kind 3 to the server of the project's folder and the cell's

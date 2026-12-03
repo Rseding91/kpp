@@ -318,18 +318,33 @@ geometry::Square::grow  src/geometry/Square.kpp:17
 0 overrides of Box::grow (void grow(i32 by), src/Box.kpp:14): not virtual (a function of its name in a derived class hides it)
 
 > tests totalArea
-3 tests reach totalArea
+4 tests reach totalArea
+test Area::OfASquare  src/ShapeTests.kpp:15  (through Area::squareArea)
+test Area::OfNoShapes  src/ShapeTests.kpp:20
+test SlowArea::OfACircle  src/ShapeTests.kpp:37  (tag slow)
+test Twice::TwoSquares  src/ShapeTests.kpp:70  (through areaOfTwoSquares)
+the runner's arguments that run them, in 2 runs:
+  --filter Area.OfASquare --filter Area.OfNoShapes --filter Twice.TwoSquares
+  --tag slow --filter SlowArea.OfACircle
+
+> tests totalArea --limit 3
+4 tests reach totalArea
+of them, 3 tests use it in their own code or their suite's, the first to run:
 test Area::OfASquare  src/ShapeTests.kpp:15  (through Area::squareArea)
 test Area::OfNoShapes  src/ShapeTests.kpp:20
 test SlowArea::OfACircle  src/ShapeTests.kpp:37  (tag slow)
 the runner's arguments that run them, in 2 runs:
   --filter Area.OfASquare --filter Area.OfNoShapes
   --tag slow --filter SlowArea.OfACircle
+all 4 by suite, of their tests (3 suites): Area 2 of 2, ... 2 more (limit shows more)
+the runner's arguments that run them, in 2 runs:
+  --filter Area.OfASquare --filter Area.OfNoShapes --filter Twice.TwoSquares
+  --tag slow --filter SlowArea.OfACircle
 
 > tests geometry::Square::area
-3 tests reach geometry::Square::area only through calls of virtual functions, which run it only for some objects
-the virtual call nearest to it: geometry::Shape::area running geometry::Square::area (3 tests)
-of the 3 through a virtual call, 1 names geometry::Square in their code or their suite's, the likeliest to run it:
+4 tests reach geometry::Square::area only through calls of virtual functions, which run it only for some objects
+the virtual call nearest to it: geometry::Shape::area running geometry::Square::area (4 tests)
+of the 4 through a virtual call, 1 names geometry::Square in their code or their suite's, the likeliest to run it:
 test Area::OfASquare  src/ShapeTests.kpp:15  (through Area::squareArea, totalArea)
 the runner's arguments that run them: --filter Area.OfASquare
 note: a global's initializer uses it, before the tests run (geometry::Square::area, src/ShapeTests.kpp:3)
@@ -530,6 +545,11 @@ src/main.kpp: 34
 renamed Stock to Store: 3 places in 1 file, at its lines:
 src/Stock.kpp: 4, 17, 19
 note: src/Stock.kpp is named after it and keeps its name: rename the file too
+
+> rename Store::history --to countsAddedInTheirOrderUnderANameThatPushesTwoOfTheLinesNamingItPastTheStyleLimit
+renamed Store::history to countsAddedInTheirOrderUnderANameThatPushesTwoOfTheLinesNamingItPastTheStyleLimit: 9 places in 1 file, at its lines:
+src/Stock.kpp: 12, 16, 21, 23, 24, 42, 48, 52
+note: 2 lines are now longer than 130 characters, the style's limit: src/Stock.kpp:21, 48
 
 > check
 checked every target, debug, with its tests: no errors

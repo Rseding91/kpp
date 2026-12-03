@@ -57,8 +57,9 @@ implementations Box::grow
 # The tests that reach a declaration and the runner's arguments that run them: through a suite's helper, a tag's run, a
 # suite whose filter would take another's test (Area., BoxArea.Volume), a generator, a fixture, a test outside suites;
 # through a virtual call only (those that name the class first), a global's initializer; a member a base declares (the
-# answer names the base's).
+# answer names the base's); more tests than --limit, those that use it in their own code or their suite's first.
 tests totalArea
+tests totalArea --limit 3
 tests geometry::Square::area
 tests geometry::Square::sideLength
 tests Shelf::Shelf
@@ -90,7 +91,8 @@ members Box --frob
 # Rename, which writes the files (the next queries see them): what it refuses (a name that is overloaded, one the
 # compiler did not resolve where it is written, a name taken, a virtual function, the standard library's, no name); a
 # fixture's base class, whose name the parser copies into the fixture; a member used in three files; a class whose file
-# is named after it (the file keeps its name: a note says so).
+# is named after it (the file keeps its name: a note says so); a name long enough to push two lines past 130 characters
+# (a note names them; a third ends at 129).
 rename Box::grow --to enlarge
 rename Box::grow --line 15 --to enlarge
 rename Box::width --to depth
@@ -101,6 +103,7 @@ rename Box::stacked
 rename Shelf --to Rack
 rename Box::volume --to size
 rename Stock --to Store
+rename Store::history --to countsAddedInTheirOrderUnderANameThatPushesTwoOfTheLinesNamingItPastTheStyleLimit
 check
 body Rack
 tests Box::size

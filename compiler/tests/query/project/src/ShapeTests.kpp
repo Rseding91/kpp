@@ -52,3 +52,23 @@ suite Growing
       this.addTest(std::toString("side ", side), [side] { check(geometry::Square(side).sideLength() == side); });
   }
 }
+
+// A helper outside suites, as most of the game's are: the test that calls it reaches totalArea through it, and the
+// others in their own code or their suite's.
+i32 areaOfTwoSquares()
+{
+  geometry::Square first(1);
+  geometry::Square second(1);
+  ShapeList shapes;
+  shapes.push_back(&first);
+  shapes.push_back(&second);
+  return totalArea(shapes);
+}
+
+suite Twice
+{
+  test TwoSquares
+  {
+    check(areaOfTwoSquares() == 2);
+  }
+}
