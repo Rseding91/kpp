@@ -149,7 +149,11 @@ DIR`), with build.lock, kpp's read-only cache of releases, minimal version selec
 release within its major, a copy's changes carried over by a three-way merge, its conflicts marked as git marks
 them, `--check` and `--overwrite` (the same section); a library's own C include directories, `cInclude`
 ([build.md](build.md), "kpp libraries"); and `build/CONFIGURATION/licenses.txt`, the licence texts a program
-carries ([build.md](build.md), "licenses.txt").
+carries ([build.md](build.md), "licenses.txt"). And the conversion every port shares (decision 6):
+`tools/ports/convert.py` makes a port's `src/` from upstream's files and its recipe, as convert.cmd converts the
+game's C libraries, and `--check` shows any difference from the `src/` it has
+([tools/ports/README.md](../tools/ports/README.md)); convert.cmd's nullptr pass (`fix-null.py`) and clang's
+predefined macros moved there from `programs/factorio/`.
 
 ## What exists today
 - `kpp` takes the program's files, compiles the standard library from source with every program

@@ -1,0 +1,84 @@
+# Ports of C libraries
+
+A port is a C library converted to kpp and kept as a library project of its own, in a repository of its own: the
+libraries the game uses are published that way, starting with zlib and minizip (kovarex/kpp-zlib and
+kovarex/kpp-minizip; [library-registry.md](../../docs/library-registry.md), decisions 2, 3 and 6). Its `src/` is
+the conversion's output, never edited by hand: `convert.py` makes it from upstream's files and the port's recipe, as
+`programs/factorio/convert.cmd` converts the game's C libraries, so anyone with kpp can make it again and check that
+it is what the recipe gives.
+
+## What a port holds
+
+| Path | What it is |
+|---|---|
+| `build.kpp` | the library ([build.md](../../docs/build.md), "Publishing a library"): its name; its version, upstream's, and `revision`, the conversions of that version (`zlib 1.3.2#1`; a library without releases takes its commit's date, `2021.5.26`); `license`, upstream's licence and the port's own (`Zlib AND Apache-2.0 WITH LLVM-exception`); `upstream(...)`, the release's name, version, URL and SHA-256; `converter`, the kpp version that made `src/`; `targets(...)`; `root("src")`, `cInclude("include")` and `test("tests")` |
+| `README.md` | what the library is, why that version, how `src/` was made (the command, with its targets), its tests, its known gaps and its licences |
+| `LICENSE`, `LICENSE-kpp` | upstream's licence text, as upstream ships it; the port's own files' licence, kpp's (Apache-2.0 WITH LLVM-exception) |
+| `upstream/upstream.json`, `upstream/DIR/` | upstream's release: its name, version, URL and SHA-256, `directory` (DIR), and `files`, the SHA-256 of each file DIR holds: the files the conversion reads (and upstream's licence and readme), as released |
+| `convert/` | the recipe (below) |
+| `src/` | the conversion |
+| `include/` | upstream's C headers, for C code that calls the library (`cInclude`) and for the ports whose recipes read them |
+| `tests/` | the library's tests in kpp (`kpp --test` in the port), and `tests/harness/`, a differential harness: one C driver built with upstream's C and converted with the port, whose two outputs must be the same bytes |
+
+## The recipe
+
+The files of `convert/` are those `programs/factorio/c-libraries/NAME/` holds for one of the game's libraries
+(kpp's `--overrides` directory; [path-to-factorio.md](../../docs/path-to-factorio.md), "Converting the C
+libraries"). Each is optional; `#` starts a comment. Paths name the files where the conversion finds them: upstream's
+below `libraries/NAME/`, and those of a library the recipe uses below `libraries/USED/` (its port's `include/`).
+
+| File | What it says |
+|---|---|
+| `defines.txt` | the defines the library's C build compiles with, `NAME` or `NAME=VALUE` a line |
+| `defines-windows.txt`, `defines-linux.txt`, `defines-freebsd.txt` | one platform's defines besides those (`convert.py` adds them to that platform's conversion and takes their names out of its `undefined.txt`) |
+| `undefined.txt` | the names the `#if` lines test that no build of the library defines; the conversion stops at any other undefined name |
+| `interface.txt` | the headers that are the library's interface, converted into its scope: a program writes `zlib::deflate` |
+| `private-names.txt` | names the library keeps to its own files that the program declares too, renamed with their file's name |
+| `includes.txt` | its include directories, below `libraries/NAME/` (`.`, `../zlib`) |
+| `inputs.txt` | other libraries' C interfaces it reads, parsed with it and not written, below `libraries/` (`zlib/zlib.h`) |
+| `uses.txt` | the libraries whose names it writes qualified (`zlib::`): each one's port gives their names |
+| `sources.txt` | the files converted, below `libraries/NAME/`, when not every `.c` and `.h` there |
+| `source-edits.txt` | hand edits of upstream's C before the converter reads it: `@ libraries/NAME/FILE: why`, then the old text's lines after `- ` and the new text's after `+ `; an old text the file no longer has is an error |
+| `c-headers.txt` | headers that stay C: parsed with the library, not written, and an include of one imports it |
+| `includer-headers.txt` | `HEADER PROVIDER` a line: a header whose `#if` lines test a macro of a header its includers include first |
+| `expand-macros.txt` | C headers whose function-like macros the converted code uses, written out at their uses |
+
+## Making src/
+
+```
+python tools/ports/convert.py PORT --target linux --target windows-gnu=LLVM_MINGW/bin/clang
+```
+
+`convert.py` checks upstream's files against `upstream.json`, converts them for each platform build.kpp's
+`targets()` names (Windows, Linux and FreeBSD; Linux's and FreeBSD's with clang's predefined macros,
+`linux-predefines.txt` and `freebsd-predefines.txt`), makes the conversions one text (`if constexpr
+(config::platform == ...)` where they differ), then runs the passes: each literal 0 that is a pointer written
+`nullptr` (`fix-null.py`) and each name the unused checks report kept with `[[maybe_unused]]` (`tools/unused/fix.py`),
+from builds for each target. Last, the result must build for each target, debug and release, with the unused checks
+on. It writes `src/` and sets build.kpp's `converter` to this kpp's version; `--check` writes nothing and fails when
+`src/` is not, byte for byte, what the recipe gives (`--out DIR` writes the result elsewhere).
+
+- **The targets** decide what the passes see: a platform's own code is checked only by a build for it, so a
+  conversion whose passes left one out can differ from one with it. Without `--target`, each platform of `targets()`
+  as this host builds for it: `windows` on Windows, `windows-gnu` elsewhere (llvm-mingw's clang, from MINGW or
+  `build/llvm-mingw-linux`, which `tools/sysroot/llvm-mingw.sh` downloads), `linux` and `freebsd` (on another host,
+  kpp's sysroots beside it, `tools/sysroot/`). A port's README names the targets its `src/` was made with.
+- **A library the recipe uses** comes from its port beside this one (`../kpp-zlib`), or `--use zlib=DIR`: its
+  `src/` gives the names written qualified and joins the passes' builds, and its `include/` the headers the recipe
+  reads.
+- **The kpp version** matters too: a newer converter may write other text. Converting again with a newer kpp, and
+  `--check` with the one `converter` names, is how a port moves to it.
+- `--work DIR` keeps each platform's conversion, its log and CONVERSION.md, and the passes' outputs.
+
+## Checking and releasing a port
+
+`kpp --test` in the port runs its tests; `tests/harness/` runs its differential harness (its README or `run.sh`).
+`kpp publish --store DIR` writes a release into a store in a directory ([build.md](../../docs/build.md), "Publishing
+a library"); kpp.net takes releases once its service runs ([library-registry.md](../../docs/library-registry.md)).
+
+## Licence
+
+These scripts and files are kpp's, under the Apache License v2.0 with LLVM Exceptions (`LICENSE` at the
+repository's top; library-registry.md, decision 6): the predefined macros are clang's output, and no file here holds
+game code. A port's own files (its build.kpp, README.md, recipe and tests) are under the same licence, upstream's code
+keeps its own, and the port's licence names both.

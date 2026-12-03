@@ -1,10 +1,11 @@
-# convert.cmd's nullptr pass (kovarex, 2026-11-04: "writing 0 instead of nullptr is not nice"): reads
+# The nullptr pass of programs/factorio/convert.cmd and of the ports' conversions (tools/ports/convert.py; kovarex,
+# 2026-11-04: "writing 0 instead of nullptr is not nice"): reads
 # kpp's --zero-null-warnings --diagnostic-columns output, one line per literal 0 that converts to a
 # pointer or member pointer, `PATH:LINE:COL: warning: the literal 0 is no pointer: write nullptr
 # (design.md 4)`, and writes nullptr for exactly that token in the converted file. The types are
 # kpp's own (thread A's check), so `f(0)` choosing a pointer parameter is found as the compiler sees it.
 #
-#   python -I fix-null.py WARNINGS ROOT...
+#   python -I tools/ports/fix-null.py WARNINGS ROOT...
 #
 # Only files under a ROOT (the converted trees) are rewritten; a site anywhere else (the stdlib, a
 # hand-written stub), or a token at LINE:COL that is no literal 0 (`0`, `0u`, `0L`, `0ull`...), fails

@@ -71,8 +71,8 @@ set CLIBUSE=
 rem Each converted for Windows, Linux and FreeBSD (unless CONVERT_LINUX=0), Linux's and FreeBSD's made one by
 rem config::platform, then that with Windows' (--convert-merge-platform, design.md 12), the marks taken out by
 rem --convert-merge of that text with itself.
-set LINUXCONVERT=--convert-platform linux --convert-predefines linux-predefines.txt
-set FREEBSDCONVERT=--convert-platform freebsd --convert-predefines freebsd-predefines.txt
+set LINUXCONVERT=--convert-platform linux --convert-predefines ..\..\tools\ports\linux-predefines.txt
+set FREEBSDCONVERT=--convert-platform freebsd --convert-predefines ..\..\tools\ports\freebsd-predefines.txt
 for %%d in (clib clib-w clib-l clib-f clib-p clib-b) do if exist kpp\%%d rd /s /q kpp\%%d
 for %%l in (%CLIBRARIES%) do (
   call :libraryUses %%l
@@ -119,7 +119,7 @@ rem PACKAGED_BUILD and ALL_IN_ONE, a group whose text it alone has written with 
 call :whole kpp\whole-final WHOLEWIN "--convert-final" || goto :failed
 rem The same three for Linux (docs/design.md 12, "The game's platforms as config::platform"; CONVERT_LINUX=0
 rem leaves it out, the checkout then Windows' alone)
-rem (--convert-platform linux, clang's predefines in linux-predefines.txt; StackWalker is Windows' alone), each configuration's two made
+rem (--convert-platform linux, clang's predefines in tools\ports\linux-predefines.txt; StackWalker is Windows' alone), each configuration's two made
 rem one by config::platform (--convert-merge-platform), and those three made one by the configurations.
 set WHOLEIN=kpp\whole
 if "%CONVERT_LINUX%"=="0" goto :wholemerge
@@ -128,8 +128,8 @@ for %%c in (debug release final) do if exist kpp\whole-linux-%%c rd /s /q kpp\wh
 for %%c in (debug release final) do if exist kpp\whole-both-%%c rd /s /q kpp\whole-both-%%c
 for %%c in (debug release final) do if exist kpp\whole-freebsd-%%c rd /s /q kpp\whole-freebsd-%%c
 for %%c in (debug release final) do if exist kpp\whole-posix-%%c rd /s /q kpp\whole-posix-%%c
-set LINUXCONVERT=--convert-platform linux --convert-predefines linux-predefines.txt
-set FREEBSDCONVERT=--convert-platform freebsd --convert-predefines freebsd-predefines.txt
+set LINUXCONVERT=--convert-platform linux --convert-predefines ..\..\tools\ports\linux-predefines.txt
+set FREEBSDCONVERT=--convert-platform freebsd --convert-predefines ..\..\tools\ports\freebsd-predefines.txt
 call :whole kpp\whole-linux-debug WHOLEPOSIX "%LINUXCONVERT%" || goto :failed
 call :whole kpp\whole-freebsd-debug WHOLEPOSIX "%FREEBSDCONVERT%" || goto :failed
 call :whole kpp\whole-linux-release WHOLEPOSIX "%LINUXCONVERT% --convert-release" || goto :failed
@@ -233,18 +233,18 @@ rem (kpp\Util is a copy of kpp\src\Util, made before the fixes: again)
 if exist kpp\Util rd /s /q kpp\Util
 if exist kpp\src\Util xcopy /s /y /q /i kpp\src\Util kpp\Util >nul
 rem The nullptr pass (kovarex, 2026-11-04): each literal 0 that converts to a pointer or member pointer,
-rem as kpp's --zero-null-warnings finds it with kpp's own types, written nullptr (fix-null.py), in kpp\
+rem as kpp's --zero-null-warnings finds it with kpp's own types, written nullptr (tools\ports\fix-null.py), in kpp\
 rem and in the checkout (a build through codegen, where `return 0;` is reported too). The headline and the
 rem tests' count below take the warning too: one left is a line.
 set STEP=the nullptr pass
 %KPP% --std ..\..\stdlib %CINC% --this-pointer --zero-null-warnings --diagnostic-columns --emit-llvm kpp\zero-null.ll kpp\CommonUtil kpp\Agui kpp\cxxopts kpp\StackWalker kpp\Lua kpp\crc32fast %CLIBKPP% kpp\src 2> kpp\zero-null.txt
-python -I fix-null.py kpp\zero-null.txt kpp || goto :failed
+python -I ..\..\tools\ports\fix-null.py kpp\zero-null.txt kpp || goto :failed
 set L=%WHOLE%\libraries
 %KPP% --std ..\..\stdlib %CINC% --ext .kpp --tests --this-pointer --zero-null-warnings --diagnostic-columns --emit-llvm kpp\zero-null-whole.ll %L%\CommonUtil %L%\Agui %L%\cxxopts %L%\StackWalker %L%\Lua %L%\crc32fast %CLIBWHOLE% %L%\UnitTest++ %WHOLE%\src %WHOLE%\tests 2> kpp\zero-null-whole.txt
-python -I fix-null.py kpp\zero-null-whole.txt "%WHOLE%" || goto :failed
+python -I ..\..\tools\ports\fix-null.py kpp\zero-null-whole.txt "%WHOLE%" || goto :failed
 type nul > kpp\zero-null-variants.txt
 for %%v in (%VARIANTCONFIGS%) do %KPP% --std ..\..\stdlib %CINC% --ext .kpp --this-pointer --zero-null-warnings --diagnostic-columns --check %%~v %L%\CommonUtil %L%\Agui %L%\cxxopts %L%\StackWalker %L%\Lua %L%\crc32fast %CLIBWHOLE% %WHOLE%\src > nul 2>> kpp\zero-null-variants.txt
-python -I fix-null.py kpp\zero-null-variants.txt "%WHOLE%" || goto :failed
+python -I ..\..\tools\ports\fix-null.py kpp\zero-null-variants.txt "%WHOLE%" || goto :failed
 rem And the Linux branches: Linux's build of the merged checkout (until it compiles, its other errors
 rem are B's list; the warnings of the code it reaches are written all the same).
 rem With the game's Linux sysroot (the -dev packages of linux-packages.txt: libudev, EGL, X11, dbus...),
@@ -253,7 +253,7 @@ set GAMESYSROOT=..\..\compiler\build\sysroots\linux-x86_64-factorio
 if not "%CONVERT_LINUX%"=="0" if not exist %GAMESYSROOT%\kpp-sysroot.txt powershell -NoProfile -ExecutionPolicy Bypass -File ..\..\tools\sysroot\linux.ps1 -ExtraPackages linux-packages.txt -Out %GAMESYSROOT% > kpp\sysroot.log 2>&1 || (type kpp\sysroot.log& goto :failed)
 if not "%CONVERT_LINUX%"=="0" (
   %KPP% --std ..\..\stdlib %CINC% --cinclude %FACTORIO%\libraries\libbacktrace --target linux --sysroot %GAMESYSROOT% --ext .kpp --tests --this-pointer --zero-null-warnings --diagnostic-columns --emit-llvm kpp\zero-null-linux.ll %L%\CommonUtil %L%\Agui %L%\cxxopts %L%\Lua %L%\crc32fast %CLIBWHOLE% %L%\UnitTest++ %WHOLE%\src %WHOLE%\tests 2> kpp\zero-null-linux.txt
-  python -I fix-null.py kpp\zero-null-linux.txt "%WHOLE%" || goto :failed
+  python -I ..\..\tools\ports\fix-null.py kpp\zero-null-linux.txt "%WHOLE%" || goto :failed
 )
 rem `this` is a reference (design.md 23d): required this.'s fixes (--this-warnings, in each configuration, applied
 rem once: a member with a global of its spelling is only a warning here, and would be the global silently under
@@ -525,9 +525,9 @@ if exist kpp\convert_bitfield rd /s /q kpp\convert_bitfield
 %KPP% --no-std --quiet --convert kpp\convert_bitfield --ext .cpp,.hpp tests\convert_bitfield || goto :failed
 fc /b kpp\convert_bitfield\convert_bitfield\use.kpp tests\convert_bitfield.expected > nul && (echo bitfield: as expected) || (echo bitfield: DIFFERS& fc kpp\convert_bitfield\convert_bitfield\use.kpp tests\convert_bitfield.expected & goto :failed)
 set "STEP=platforms check"
-echo == platforms: tests\convert_platform\platform.cpp converted for Windows and for Linux ^(--convert-platform linux, clang's predefines in linux-predefines.txt^) in debug and release, each configuration's two made one by config::platform ^(--convert-merge-platform^), then the configurations by config::debug; built and run for Windows ^(tests\convert_platform.expected^) and for Linux under WSL ^(tests\convert_platform.linux.expected^)
+echo == platforms: tests\convert_platform\platform.cpp converted for Windows and for Linux ^(--convert-platform linux, clang's predefines in tools\ports\linux-predefines.txt^) in debug and release, each configuration's two made one by config::platform ^(--convert-merge-platform^), then the configurations by config::debug; built and run for Windows ^(tests\convert_platform.expected^) and for Linux under WSL ^(tests\convert_platform.linux.expected^)
 if exist kpp\cplat rd /s /q kpp\cplat
-set LINUXCONVERT=--convert-platform linux --convert-predefines linux-predefines.txt
+set LINUXCONVERT=--convert-platform linux --convert-predefines ..\..\tools\ports\linux-predefines.txt
 %KPP% --no-std --quiet --convert-marks --convert kpp\cplat\wd --ext .cpp tests\convert_platform || goto :failed
 %KPP% --no-std --quiet --convert-marks --convert-release --convert kpp\cplat\wr --ext .cpp tests\convert_platform || goto :failed
 %KPP% --no-std --quiet --convert-marks %LINUXCONVERT% --convert kpp\cplat\ld --ext .cpp tests\convert_platform || goto :failed

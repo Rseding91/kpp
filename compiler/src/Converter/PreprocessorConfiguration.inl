@@ -260,7 +260,7 @@
   // Linux x86-64: its Linux `.defines` (LINUX, LUA_USE_POSIX, `NULL=0L`...) and `.architectureSpecificDefines`
   // (ARCH_X86_64) for the Windows ones, the configuration's and the libraries' defines as for Windows,
   // and clang's predefines for x86_64-linux-gnu with -std=c++20 -march=x86-64 -msse2 for MSVC's and the
-  // Windows SDK's (--convert-predefines FILE, clang's `-dM -E` output: programs/factorio/linux-predefines.txt).
+  // Windows SDK's (--convert-predefines FILE, clang's `-dM -E` output: tools/ports/linux-predefines.txt).
   // Each configuration is converted for each platform and the two made one by config::platform
   // (kpp --convert-merge-platform), before the configurations are by config::debug.
   std::string convertPlatform = "windows";

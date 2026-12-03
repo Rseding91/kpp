@@ -1,7 +1,7 @@
-// clang's predefined macros for the game's Linux x86-64 build (fbuild.bff: -std=c++20, -march=x86-64 -msse2), read by
-// kpp --convert-predefines (convert.cmd's Linux conversions). Made by Visual Studio's clang 19:
-//   clang -target x86_64-linux-gnu -std=c++20 -march=x86-64 -msse2 -dM -E -x c++ NUL
-#define _GNU_SOURCE 1
+// clang's predefined macros for x86-64 FreeBSD, with the flags of linux-predefines.txt (-std=c++20, -march=x86-64
+// -msse2), read by kpp --convert-predefines: programs/factorio/convert.cmd's FreeBSD conversions and the ports'
+// (tools/ports/convert.py). Made by Visual Studio's clang 19:
+//   clang -target x86_64-unknown-freebsd14.3 -std=c++20 -march=x86-64 -msse2 -dM -E -x c++ NUL
 #define _LP64 1
 #define __ATOMIC_ACQUIRE 2
 #define __ATOMIC_ACQ_REL 4
@@ -91,6 +91,8 @@
 #define __FPCLASS_QNAN 0x0002
 #define __FPCLASS_SNAN 0x0001
 #define __FXSR__ 1
+#define __FreeBSD__ 14
+#define __FreeBSD_cc_version 1400001
 #define __GCC_ASM_FLAG_OUTPUTS__ 1
 #define __GCC_ATOMIC_BOOL_LOCK_FREE 2
 #define __GCC_ATOMIC_CHAR16_T_LOCK_FREE 2
@@ -193,6 +195,7 @@
 #define __INT_LEAST8_WIDTH__ 8
 #define __INT_MAX__ 2147483647
 #define __INT_WIDTH__ 32
+#define __KPRINTF_ATTRIBUTE__ 1
 #define __LDBL_DECIMAL_DIG__ 21
 #define __LDBL_DENORM_MIN__ 3.64519953188247460253e-4951L
 #define __LDBL_DIG__ 18
@@ -221,6 +224,7 @@
 #define __MEMORY_SCOPE_WVFRNT 3
 #define __MMX__ 1
 #define __NO_INLINE__ 1
+#define __NO_MATH_ERRNO__ 1
 #define __NO_MATH_INLINES 1
 #define __OBJC_BOOL_IS_BOOL 0
 #define __OPENCL_MEMORY_SCOPE_ALL_SVM_DEVICES 3
@@ -231,8 +235,6 @@
 #define __ORDER_BIG_ENDIAN__ 4321
 #define __ORDER_LITTLE_ENDIAN__ 1234
 #define __ORDER_PDP_ENDIAN__ 3412
-#define __PIC__ 2
-#define __PIE__ 2
 #define __POINTER_WIDTH__ 64
 #define __PRAGMA_REDEFINE_EXTNAME 1
 #define __PTRDIFF_FMTd__ "ld"
@@ -279,6 +281,7 @@
 #define __STDC_EMBED_FOUND__ 1
 #define __STDC_EMBED_NOT_FOUND__ 0
 #define __STDC_HOSTED__ 1
+#define __STDC_MB_MIGHT_NEQ_WC__ 1
 #define __STDC_UTF_16__ 1
 #define __STDC_UTF_32__ 1
 #define __STDC__ 1
@@ -379,9 +382,8 @@
 #define __WCHAR_MAX__ 2147483647
 #define __WCHAR_TYPE__ int
 #define __WCHAR_WIDTH__ 32
-#define __WINT_MAX__ 4294967295U
-#define __WINT_TYPE__ unsigned int
-#define __WINT_UNSIGNED__ 1
+#define __WINT_MAX__ 2147483647
+#define __WINT_TYPE__ int
 #define __WINT_WIDTH__ 32
 #define __amd64 1
 #define __amd64__ 1
@@ -461,14 +463,9 @@
 #define __cpp_variable_templates 201304L
 #define __cpp_variadic_templates 200704L
 #define __cpp_variadic_using 201611L
-#define __gnu_linux__ 1
 #define __k8 1
 #define __k8__ 1
-#define __linux 1
-#define __linux__ 1
 #define __llvm__ 1
-#define __pic__ 2
-#define __pie__ 2
 #define __private_extern__ extern
 #define __seg_fs __attribute__((address_space(257)))
 #define __seg_gs __attribute__((address_space(256)))

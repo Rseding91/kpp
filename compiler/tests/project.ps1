@@ -33,7 +33,7 @@ function Kpp([string[]]$arguments)
 
 # The sections, each started as `project.ps1 -Section NAME`, its output kept and shown in this order,
 # its exit code its failures; one that stops on an error of its own (not a Fail) is a failure too.
-$sections = 'basic', 'clibs', 'libraries', 'syslibs', 'matrix', 'sanitize', 'outside', 'runfile', 'measure', 'paths', 'readonly', 'linkinputs', 'pch', 'buildinfo', 'commands', 'usersettings', 'publish', 'registry', 'copies', 'update', 'cinclude', 'licenses'
+$sections = 'basic', 'clibs', 'libraries', 'syslibs', 'matrix', 'sanitize', 'outside', 'runfile', 'measure', 'paths', 'readonly', 'linkinputs', 'pch', 'buildinfo', 'commands', 'usersettings', 'publish', 'registry', 'copies', 'update', 'cinclude', 'licenses', 'ports'
 function Run([string]$name) { return $Section -eq $name }
 if (-not $Section)
 {
@@ -2094,5 +2094,143 @@ if (Run 'licenses')
     if ($code -ne 0 -or (Test-Path $file)) { Fail "licenses.txt kept when no library is used: exit $code`n$output" }
   }
   finally { Pop-Location }
+}
+# A port of a C library (tools/ports/README.md): tools/ports/convert.py makes its src/ from upstream's files and its
+# recipe, as convert.cmd converts the game's C libraries: tally, converted for the three platforms and made one text
+# (its _WIN32 group by config::platform), a literal 0 for a pointer written nullptr and two unused parameters kept by
+# the passes, build.kpp's converter set to this kpp's version and the library's test passing; --check finding src/
+# the recipe's output byte for byte, and not after an edit of src/; an upstream file changed refused; score, which uses
+# tally, written with tally's names qualified, its port found beside it or given with --use, and refused without it.
+# The passes build for this host's own target. Written to run on Linux too (pwsh project.ps1 -KppExe
+# compiler/build/kpp -Section ports).
+if (Run 'ports')
+{
+  $onWindows = $env:OS -eq 'Windows_NT'
+  $python = if ($onWindows) { 'python' } else { 'python3' }
+  $target = if ($onWindows) { 'windows' } else { 'linux' }
+  $convert = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot (Join-Path '..' (Join-Path '..' (Join-Path 'tools' (Join-Path 'ports' 'convert.py'))))))
+  $root = Join-Path $work 'ports'
+  if (Test-Path $root) { Remove-Item -Recurse -Force $root }
+  function WriteText([string]$path, [string]$text)
+  {
+    New-Item -ItemType Directory -Force (Split-Path $path) | Out-Null
+    [IO.File]::WriteAllText($path, $text.Replace("`r`n", "`n"))
+  }
+  # A port: build.kpp, upstream's files below upstream/NAME-1.0 with upstream.json's SHA-256s, and the recipe.
+  function WritePort([string]$name, [hashtable]$upstream, [hashtable]$recipe, [string]$more = '')
+  {
+    $port = Join-Path $root "kpp-$name"
+    WriteText (Join-Path $port 'build.kpp') "void build(Project& project)`n{`n  Library& l = project.library(`"$name`");`n  l.version = `"1.0.0`";`n  l.license = `"MIT`";`n  l.converter = `"0.0.1`";`n  l.root(`"src`");`n$more}`n"
+    $files = @()
+    foreach ($file in $upstream.Keys | Sort-Object)
+    {
+      $path = Join-Path (Join-Path (Join-Path $port 'upstream') "$name-1.0") $file
+      WriteText $path $upstream[$file]
+      $files += "    `"$file`": `"$((Get-FileHash -Algorithm SHA256 -LiteralPath $path).Hash.ToLowerInvariant())`""
+    }
+    WriteText (Join-Path (Join-Path $port 'upstream') 'upstream.json') "{`n  `"name`": `"$name`",`n  `"version`": `"1.0`",`n  `"directory`": `"$name-1.0`",`n  `"files`": {`n$($files -join ",`n")`n  }`n}`n"
+    foreach ($file in $recipe.Keys) { WriteText (Join-Path (Join-Path $port 'convert') $file) $recipe[$file] }
+    return $port
+  }
+  function Convert([string[]]$arguments)
+  {
+    $ErrorActionPreference = 'Continue'
+    $output = & $python -I $convert --kpp $KppExe --target $target @arguments 2>&1 | ForEach-Object { "$_" }
+    $script:code = $LASTEXITCODE
+    $ErrorActionPreference = 'Stop'
+    return $output -join "`n"
+  }
+  $tallyH = "#ifndef TALLY_H`n#define TALLY_H`ntypedef struct tally`n{`n  int count;`n  int sum;`n} tally;`nvoid tally_reset(tally* t);`nint tally_add(tally* t, int value, int weight);`nint tally_mean(const tally* t);`nint tally_platform(void);`n#endif`n"
+  $tallyC = @'
+#include <stddef.h>
+#include "tally.h"
+
+static int tally_valid(const tally* t, const char* where)
+{
+  return t != NULL;
+}
+
+void tally_reset(tally* t)
+{
+  if (!tally_valid(t, 0))
+    return;
+  t->count = 0;
+  t->sum = 0;
+}
+
+int tally_add(tally* t, int value, int weight)
+{
+  t->count += 1;
+  t->sum += value;
+  return t->sum;
+}
+
+int tally_mean(const tally* t)
+{
+  return t->count == 0 ? 0 : t->sum / t->count;
+}
+
+int tally_platform(void)
+{
+#ifdef _WIN32
+  return 1;
+#else
+  return 2;
+#endif
+}
+'@
+  $tally = WritePort 'tally' @{ 'tally.h' = $tallyH; 'tally.c' = $tallyC } @{ 'interface.txt' = "tally.h`n"; 'includes.txt' = ".`n" } "  l.test(`"tests`");`n"
+  WriteText (Join-Path (Join-Path $tally 'include') 'tally.h') $tallyH
+  WriteText (Join-Path (Join-Path $tally 'tests') 'TallyTests.kpp') @'
+test tallyCounts
+{
+  tally t;
+  tally_reset(&t);
+  tally_add(&t, 4, 1);
+  tally_add(&t, 6, 1);
+  check(tally_mean(&t) == 5);
+  check(tally_platform() == (config::platform == Platform::Windows ? 1 : 2));
+}
+'@
+  $version = ((Kpp @('--version')) -join "`n") -replace '(?s)^kpp (\S+?),.*$', '$1'
+  $output = Convert @($tally)
+  $src = Join-Path (Join-Path $tally 'src') 'tally.kpp'
+  $text = if (Test-Path $src) { [IO.File]::ReadAllText($src) } else { '' }
+  if ($code -ne 0 -or $output -notmatch "tally: 2 files, converted for Windows, Linux, FreeBSD by kpp $([regex]::Escape($version)); fix-null: 1 literal 0s written nullptr in 1 files; unused: 2 applied, 0 left, 0 mismatched; checked for $target, debug and release" -or
+      $text -notmatch 'tally_valid\(t, nullptr\)' -or $text -notmatch '\[\[maybe_unused\]\] const char\* where' -or $text -notmatch '\[\[maybe_unused\]\] int weight' -or
+      $text -notmatch 'if constexpr \(config::platform == Platform::Windows\)' -or
+      [IO.File]::ReadAllText((Join-Path $tally 'build.kpp')) -notmatch "l\.converter = `"$([regex]::Escape($version))`";")
+  { Fail "convert.py made no src/ as the recipe asks: exit $code`n$output`n$text" }
+  Push-Location $tally
+  try
+  {
+    $tested = (Kpp @('--test', '--no-server')) -join "`n"
+    if ($code -ne 0 -or $tested -notmatch '1 test, 0 failed') { Fail "the converted tally's test: exit $code`n$tested" }
+  }
+  finally { Pop-Location }
+  $output = Convert @($tally, '--check')
+  if ($code -ne 0 -or $output -notmatch 'tally: src/ is the conversion of its recipe, byte for byte') { Fail "convert.py --check on the src/ it wrote: exit $code`n$output" }
+  [IO.File]::WriteAllText($src, $text.Replace('return 2;', 'return 3;'))
+  $output = Convert @($tally, '--check')
+  if ($code -ne 1 -or $output -notmatch 'tally: src/ is not the conversion of its recipe:\s+src/tally\.kpp differs from the conversion from its line \d+') { Fail "convert.py --check on an edited src/: exit $code`n$output" }
+  [IO.File]::WriteAllText($src, $text)
+  $upstreamC = Join-Path (Join-Path (Join-Path $tally 'upstream') 'tally-1.0') 'tally.c'
+  WriteText $upstreamC ($tallyC + "int tally_more(void) { return 0; }`n")
+  $output = Convert @($tally, '--check')
+  if ($code -ne 1 -or $output -notmatch "tally\.c is not upstream's file \(its SHA-256 is not upstream\.json's\)") { Fail "convert.py with an upstream file changed: exit $code`n$output" }
+  WriteText $upstreamC $tallyC
+  $scoreC = "#include `"tally.h`"`n#include `"score.h`"`n`nint score_of(int a, int b)`n{`n  tally t;`n  tally_reset(&t);`n  tally_add(&t, a, 1);`n  tally_add(&t, b, 1);`n  return tally_mean(&t);`n}`n"
+  $score = WritePort 'score' @{ 'score.h' = "#ifndef SCORE_H`n#define SCORE_H`nint score_of(int a, int b);`n#endif`n"; 'score.c' = $scoreC } `
+    @{ 'interface.txt' = "score.h`n"; 'includes.txt' = ".`n../tally`n"; 'uses.txt' = "tally`n"; 'inputs.txt' = "tally/tally.h`n" }
+  $output = Convert @($score)
+  $text = [IO.File]::ReadAllText((Join-Path (Join-Path $score 'src') 'score.kpp'))
+  if ($code -ne 0 -or $text -notmatch 'tally::tally_add\(&t, a, 1\);' -or $text -notmatch 'tally::tally t;') { Fail "convert.py on a port that uses another: exit $code`n$output`n$text" }
+  $elsewhere = Join-Path $work 'ports-tally'
+  if (Test-Path $elsewhere) { Remove-Item -Recurse -Force $elsewhere }
+  Move-Item $tally $elsewhere
+  $output = Convert @($score, '--check')
+  if ($code -ne 1 -or $output -notmatch 'uses tally, whose port is not at .*: give it with --use tally=DIR') { Fail "convert.py without the port a recipe uses: exit $code`n$output" }
+  $output = Convert @($score, '--check', '--use', "tally=$elsewhere")
+  if ($code -ne 0 -or $output -notmatch 'score: src/ is the conversion of its recipe, byte for byte') { Fail "convert.py --use: exit $code`n$output" }
 }
 exit $failed

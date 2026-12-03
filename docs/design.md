@@ -2399,7 +2399,7 @@ declared per platform:
   double functions (trio's powl, a test's nexttoward as nextafter).
 - FreeBSD is converted too (`--convert-platform freebsd`): with the game's Linux code (its defines,
   LINUX among them: FreeBSD runs the POSIX code the game has for Linux) and clang's
-  x86_64-unknown-freebsd14.3 predefines (freebsd-predefines.txt). Linux's and FreeBSD's conversions
+  x86_64-unknown-freebsd14.3 predefines (tools/ports/freebsd-predefines.txt). Linux's and FreeBSD's conversions
   are merged first (`--convert-merge-platform LINUX FREEBSD OUT Linux FreeBSD`: 3 groups differ in the
   game), then that with Windows' (`... Windows Linux,FreeBSD`: the second platforms' condition
   `config::platform == Platform::Linux || config::platform == Platform::FreeBSD`), the C libraries
@@ -4516,7 +4516,9 @@ compiler, but an ecosystem". His answers to the proposal, and its recommendation
   of its own), the first release on kpp.net with kovarex's OK, then the rest of the game's libraries. Built so far
   (2026-12-03): `kpp publish --store DIR`, builds reading such a store (`--registry DIR`) with build.lock, kpp's
   cache of releases and `--locked`, a project's copies of releases (`kpp vendor`, `kpp diff`, `kpp update` with
-  its three-way merge), a library's `cInclude` and licenses.txt; build.md has their forms.
+  its three-way merge), a library's `cInclude` and licenses.txt; build.md has their forms. And the conversion the
+  ports share, `tools/ports/convert.py`: a port's `src/` made again from upstream's files and its recipe, and checked
+  against them (tools/ports/README.md).
 
 Details, and the rules it changed: [library-registry.md](library-registry.md), "The libraries the game uses, on
 kpp.net"; [build.md](build.md), "build.lock and the copies"; [kppnet/registry/layout.md](../kppnet/registry/layout.md).
