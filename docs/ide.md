@@ -654,6 +654,7 @@ name); `kpp query --help` lists the tools:
 | `body NAME [--line N] [--limit N]` | the whole text with line numbers and the comment above it: a function's definition (an out-of-line member's, with its in-class comment), a class, a variable's declaration, a test |
 | `implementations NAME [--line N]` | a class's derived classes at every depth, or a virtual function's overrides |
 | `tests NAME [--line N] [--limit N]` | the tests that reach it (their code uses it, or calls what does, at any depth), each with its place and the functions between, or by suite when more than `--limit` (50); those that reach it only through a call of a virtual function apart, with the call; the likeliest of many; then the test runner's arguments that run them ("Which tests run it" below) |
+| `rename NAME --to NEW [--line N]` | renames the declaration in the files themselves, as the language server's rename edits them, or refuses and says why; the places changed, by file ("Rename" below) |
 | `outline FILE` | a file's declarations nested as they are, each with its line, kind and declaration |
 | `check` | what was checked (target, configuration, with its tests) and its errors and warnings, `path:line:column: severity: message` |
 
@@ -716,6 +717,20 @@ generators), of which 260 name Inserter (76 of the Inserter suite's 100), their 
 trains' loop, which every test that updates the game runs, of which 267 name Train, in 4 runs, in 2.2 s;
 `tests MapPosition` 7,782 tests and 13 generators: run them all, in 4.7 s. What the compiler cannot tell is which
 objects a test makes: a coverage run with `--coverage-tests` (design.md 28) records which tests ran each place.
+
+**Rename** (Queries::rename; for an agent, one call instead of an edit of every file that names it): the language
+server's rename ("Rename never misses a use silently" and "Rename onto an existing member merges" above; lsp.cpp,
+renameEdits, which both use) of the declaration the name and `--line` give, its edits written to the files: each
+file only when it is still as the program was checked, else none ("changed since the program was checked: ask
+again"). It refuses as the editors' rename does (a place named from the project's folder), and the next query
+checks the renamed files. kpp --mcp's rename is the one tool that is not read-only (its annotations say so). A
+token the parser copies into what it writes stands at the written one's place, and both were edits of the same
+range: a fixture's base class (`test StartsWithBoxes : Shelf(3)`) became `Rack3)` here, and the editors' rename of
+it was two overlapping edits, which VS Code refuses; one edit now. A class or enum whose file is named after it
+(code-style.md) keeps the file's name, and a note says to rename the file too. On the game (wube/kpp-factorio
+88f2281d, 4 cores, the compile server running): `rename Inserter::handHeight --to handLift`, 18 places in 2 files, in
+2.5 s; `rename Inserter::getHandPosition --to handPosition`, 4 places in 3 files, 2.6 s; `rename TransportLine --to
+BeltLine`, 273 places in 23 files; `check` after the first and the third: no errors, in 26 s.
 
 **Answered by the compile server** (server.cpp, queryThroughServer; lsp.cpp, answerQuery and
 Lsp/Queries.hpp): a query is a request of kind 3 to the server of the project's folder and the cell's

@@ -14,6 +14,8 @@ A line of queries.txt is the arguments after `kpp query`, or:
   edit FILE: OLD => NEW   replaces the one OLD in the copy's FILE (\\n in NEW is a line break)
   cd DIR                  the next queries run in the copy's DIR (`cd .` its folder again)
   # ...                   a comment
+A rename query writes the copy's files: with --no-server each later query's copy has the renames before it made again
+(after the session's edits, so a rename comes after the last edit), in the copy's folder.
 The standard library's folder is written <std> in the answers.
     python compiler/tests/query/run_query.py [--kpp path/to/kpp] [--update]
 --update writes queries.expected and mcp.expected from this run (read the difference before committing).
@@ -64,9 +66,11 @@ def run_session(kpp, lines, work, env, no_server, std):
     """The transcript of the session. Through the compile servers the queries run one after another in one copy of
     project/, edited as the session goes; with --no-server each runs in a copy of its own, all at once."""
     std_pattern = re.compile(re.escape(std.replace("\\", "/")) + "/", re.IGNORECASE if os.name == "nt" else 0)
-    steps, edits, directory = [], [], "."
+    steps, edits, directory, renames, renamed = [], [], ".", [], {}
     for line in lines:
         if line.startswith("edit "):
+            if renames:
+                sys.exit("run_query: an edit after a rename: the renames are made again after the edits")
             path, change = line[5:].split(": ", 1)
             edits.append((path,) + tuple(change.split(" => ", 1)))
             steps.append((line, None, None))
@@ -74,7 +78,10 @@ def run_session(kpp, lines, work, env, no_server, std):
             directory = line[3:]
             steps.append((line, None, None))
         else:
+            renamed[len(steps)] = list(renames)
             steps.append((line, list(edits), directory))
+            if line.startswith("rename "):
+                renames.append(line)
     answers = {}
     if not no_server:
         project = os.path.join(work, "served")
@@ -92,6 +99,9 @@ def run_session(kpp, lines, work, env, no_server, std):
             line, done_edits, directory = steps[i]
             project = os.path.join(work, "alone", str(i))
             copy_project(project, done_edits)
+            for rename in renamed[i]:
+                subprocess.run([kpp, "query", "--no-server"] + shlex.split(rename), cwd=project, env=env, stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL, timeout=600)
             return i, ask(kpp, line, os.path.normpath(os.path.join(project, directory)), env, True, std_pattern)
         with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, min(16, os.cpu_count() or 1))) as pool:
             for i, answer in pool.map(one, [i for i, step in enumerate(steps) if step[1] is not None]):

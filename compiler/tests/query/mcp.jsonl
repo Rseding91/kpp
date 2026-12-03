@@ -13,6 +13,8 @@
 {"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"members","arguments":{"name":3}}}
 {"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"body","arguments":{"name":"Box::grow","colour":"red"}}}
 {"jsonrpc":"2.0","id":13,"method":"tools/call","params":{"name":"frob","arguments":{}}}
+{"jsonrpc":"2.0","id":20,"method":"tools/call","params":{"name":"tests","arguments":{"name":"totalArea"}}}
+{"jsonrpc":"2.0","id":21,"method":"tools/call","params":{"name":"rename","arguments":{"name":"Box::width","to":"depth"}}}
 {"jsonrpc":"2.0","id":14,"method":"ping"}
 {"jsonrpc":"2.0","id":15,"method":"resources/list"}
 {"jsonrpc":"2.0","id":16,"method":"initialize","params":{"protocolVersion":"2099-01-01","capabilities":{}}}

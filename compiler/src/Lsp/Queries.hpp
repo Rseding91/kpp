@@ -20,6 +20,7 @@ struct QueryTool
   const char* name;
   const char* description;
   std::vector<QueryParameter> parameters;
+  bool writes = false; // it changes files (rename): no read-only tool for kpp --mcp
 };
 
 const std::vector<QueryTool>& queryTools()
@@ -77,6 +78,14 @@ const std::vector<QueryTool>& queryTools()
      "are counted apart; of them, and of tests too many to list, those whose code or suite names its class are listed as the "
      "likeliest.",
      {{"name", "string", name, true, true}, {"line", "integer", line}, {"limit", "integer", "At most this many tests listed, else their suites (default 50)"}}},
+    {"rename",
+     "Renames a declaration in the program's files themselves: its declarations and every use the compiler resolved (a class's "
+     "constructors and destructor with it), or refuses and says why (the new name is taken, a virtual function, the standard "
+     "library's, a place where the name is written and the compiler resolved nothing). Onto the name of a member function its "
+     "class already has, of the same signature, it merges into that one: every use calls it, and its own declarations are removed. "
+     "Answers the places changed, by file.",
+     {{"name", "string", name, true, true}, {"to", "string", "The new name", false, true}, {"line", "integer", line}},
+     true},
     {"outline",
      "A file's declarations, nested as they are: each with its line, kind and declaration.",
      {{"path", "string", "The file's path: from the project's folder, or absolute", true, true}}},
@@ -1668,6 +1677,87 @@ struct Queries
         out += ", ...";
     }
     return out;
+  }
+
+  // ---- rename ----
+
+  // Renames a declaration in the files themselves, as the language server's rename edits them (Server::renameEdits):
+  // every file written once each is as the program was checked, else none. The places changed, by file.
+  std::string rename(const std::string& name, const std::string& to, int64_t line, std::string& error)
+  {
+    std::vector<Decl*> found = this->atLine(this->lookup(name, error), line, name, error);
+    if (found.empty())
+      return std::string();
+    std::vector<Decl*> targets;
+    for (Decl* d : found)
+      if (Decl* c = this->server.canonical(this->global(), d); std::find(targets.begin(), targets.end(), c) == targets.end())
+        targets.push_back(c);
+    if (targets.size() > 1)
+    {
+      error = std::to_string(targets.size()) + " declarations are named " + name + ": --line picks one";
+      for (Decl* d : targets)
+        error += "\n  " + std::string(this->server.kindWord(d)) + " " + this->qualified(d) + "  " + this->place(d);
+      return std::string();
+    }
+    Decl* target = targets[0];
+    Server::FileEdits edits;
+    if (error = this->server.renameEdits(this->program, target, to, edits); !error.empty())
+    {
+      // (a place in it as answers write places: from the project's folder)
+      for (const ParsedFile* f : this->program.files)
+        if (size_t at = f->path.empty() ? std::string::npos : error.find(f->path + ":"); at != std::string::npos)
+          error.replace(at, f->path.size(), this->pathOf(f));
+      return std::string();
+    }
+    std::vector<std::pair<fs::path, std::string>> texts;
+    std::string out;
+    size_t uses = 0, removed = 0;
+    for (const auto& [f, list] : edits)
+    {
+      std::error_code ec;
+      fs::path path = fs::absolute(fs::path(f->path), ec);
+      std::string text;
+      if (!readFile(path, text) || text != f->text)
+      {
+        error = this->pathOf(f) + " changed since the program was checked: nothing renamed (ask again)";
+        return std::string();
+      }
+      std::vector<Server::TextEdit> fromTheEnd = list;
+      std::sort(fromTheEnd.begin(), fromTheEnd.end(), [](const Server::TextEdit& a, const Server::TextEdit& b) { return a.from > b.from; });
+      std::vector<size_t> lines;
+      for (const Server::TextEdit& e : fromTheEnd)
+      {
+        text.replace(e.from, e.to - e.from, e.text);
+        (e.text.empty() ? removed : uses) += 1;
+        if (size_t at = this->server.startsOf(f).line(e.from); std::find(lines.begin(), lines.end(), at) == lines.end())
+          lines.push_back(at);
+      }
+      std::sort(lines.begin(), lines.end());
+      out += "\n" + this->pathOf(f) + ":";
+      for (size_t k = 0; k < lines.size(); ++k)
+        out += (k ? ", " : " ") + std::to_string(lines[k]);
+      texts.push_back({path, std::move(text)});
+    }
+    for (const auto& [path, text] : texts)
+    {
+      FILE* file = host::openFile(path, "wb");
+      bool written = file && fwrite(text.data(), 1, text.size(), file) == text.size();
+      if (file)
+        written = fclose(file) == 0 && written;
+      if (!written)
+      {
+        error = "could not write " + path.generic_string() + (&path == &texts.front().first ? ": nothing renamed" : ": the files before it are renamed, it and those after are not");
+        return std::string();
+      }
+    }
+    // (a class's file is named after it, kpp's style: the file keeps its name)
+    std::string note;
+    if ((target->kind == NodeKind::ClassDecl || target->kind == NodeKind::EnumDecl) && hasTokens(target) &&
+        fs::path(target->file->path).stem().string() == declarationName(target, *this->program.symbols))
+      note = "\nnote: " + this->pathOf(target->file) + " is named after it and keeps its name: rename the file too";
+    return "renamed " + this->qualified(target) + " to " + to + (removed ? " (merged into the member so named: its declarations removed)" : "") + ": " +
+           std::to_string(uses) + (uses == 1 ? " place" : " places") + " in " + std::to_string(edits.size()) + (edits.size() == 1 ? " file, at its lines:" : " files, at their lines:") +
+           out + note;
   }
 
   // The first line of the comment right above a line (its `//` lines, a `/* */` block), else line itself.

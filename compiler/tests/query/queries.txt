@@ -84,3 +84,20 @@ references Box::weight
 frob x
 body
 members Box --frob
+# Rename, which writes the files (the next queries see them): what it refuses (a name that is overloaded, one the
+# compiler did not resolve where it is written, a name taken, a virtual function, the standard library's, no name); a
+# fixture's base class, whose name the parser copies into the fixture; a member used in three files; a class whose file
+# is named after it (the file keeps its name: a note says so).
+rename Box::grow --to enlarge
+rename Box::grow --line 15 --to enlarge
+rename Box::width --to depth
+rename geometry::Shape::area --to size
+rename std::Vector --to List
+rename Box::stacked --to 9lives
+rename Box::stacked
+rename Shelf --to Rack
+rename Box::volume --to size
+rename Stock --to Store
+check
+body Rack
+tests Box::size

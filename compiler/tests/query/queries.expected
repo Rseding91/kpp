@@ -449,6 +449,7 @@ usage: kpp query [--target T] [--configuration C] [--set NAME=VALUE] [--no-serve
   body NAME [--line N] [--limit N]
   implementations NAME [--line N]
   tests NAME [--line N] [--limit N]
+  rename NAME --to TEXT [--line N]
   outline FILE
   check
 [exit 2]
@@ -470,6 +471,72 @@ usage: kpp query [--target T] [--configuration C] [--set NAME=VALUE] [--no-serve
   body NAME [--line N] [--limit N]
   implementations NAME [--line N]
   tests NAME [--line N] [--limit N]
+  rename NAME --to TEXT [--line N]
   outline FILE
   check
 [exit 2]
+
+> rename Box::grow --to enlarge
+2 declarations are named Box::grow: --line picks one
+  member function Box::grow  src/Box.kpp:12
+  member function Box::grow  src/Box.kpp:15
+[exit 1]
+
+> rename Box::grow --line 15 --to enlarge
+cannot rename grow: the name at src/main.kpp:16 is one the compiler did not resolve (a template's name that depends on its parameters, never instantiated), so whether it means this cannot be told
+[exit 1]
+
+> rename Box::width --to depth
+cannot rename width to depth: 'depth' is already a member of Box
+[exit 1]
+
+> rename geometry::Shape::area --to size
+cannot rename area: it is virtual: its overrides would keep the old name (not supported yet)
+[exit 1]
+
+> rename std::Vector --to List
+cannot rename Vector: it is the standard library's
+[exit 1]
+
+> rename Box::stacked --to 9lives
+cannot rename stacked to 9lives: '9lives' is not a name
+[exit 1]
+
+> rename Box::stacked
+rename needs --to
+[exit 2]
+
+> rename Shelf --to Rack
+renamed Shelf to Rack: 3 places in 1 file, at its lines:
+src/BoxTests.kpp: 9, 12, 19
+
+> rename Box::volume --to size
+renamed Box::volume to size: 3 places in 3 files, at their lines:
+src/Box.kpp: 11
+src/ShapeTests.kpp: 31
+src/main.kpp: 34
+
+> rename Stock --to Store
+renamed Stock to Store: 3 places in 1 file, at its lines:
+src/Stock.kpp: 4, 17, 19
+note: src/Stock.kpp is named after it and keeps its name: rename the file too
+
+> check
+checked every target, debug, with its tests: no errors
+
+> body Rack
+class Rack  src/BoxTests.kpp:9-15
+8 // A shelf of boxes, which the stacking tests start from.
+9 class Rack
+10 {
+11 public:
+12   Rack(i32 boxes) : boxes(boxes) {}
+13 
+14   i32 boxes = 0;
+15 };
+
+> tests Box::size
+1 test reaches Box::size
+test BoxArea::Volume  src/ShapeTests.kpp:28
+the runner's arguments that run them: --filter BoxArea.Volume
+note: size appears in 31 places where the compiler resolved nothing (references lists them)

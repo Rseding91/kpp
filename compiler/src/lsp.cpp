@@ -4638,6 +4638,69 @@ namespace
       return error.empty() && result.kind != Json::Null;
     }
 
+    // A rename's edits: each file's, in the order the rename meets them, a range [from, to) of its text and what replaces it.
+    struct TextEdit
+    {
+      size_t from = 0, to = 0;
+      std::string text;
+    };
+    using FileEdits = std::vector<std::pair<const ParsedFile*, std::vector<TextEdit>>>;
+
+    // The edits that rename target (a canonical declaration) to newName, or why it cannot be: every place its name is
+    // written (placesOf); onto the name of a member its class has (mergeInto), every use, and its declarations removed.
+    std::string renameEdits(const KeptProgram& program, Decl* target, const std::string& newName, FileEdits& edits)
+    {
+      std::string oldName = symbolOf(target) == UINT32_MAX ? declarationName(target, *program.symbols) : std::string(program.symbols->name(symbolOf(target)));
+      if (std::string why = notRenameable(target); !why.empty())
+        return "cannot rename " + oldName + ": " + why;
+      std::string why;
+      FunctionDecl* into = mergeInto(program, target, newName, why);
+      if (why.empty() && !into)
+        why = clashOf(program, target, newName);
+      if (!why.empty())
+        return "cannot rename " + oldName + " to " + newName + ": " + why;
+      FilePlaces places;
+      if (std::string why = placesOf(program, target, places); !why.empty())
+        return "cannot rename " + oldName + ": " + why;
+      // Merged into an existing member: its declarations go (whole lines where they are alone on theirs), and
+      // every use names the member.
+      std::map<const ParsedFile*, std::vector<std::pair<size_t, size_t>>, ByFileOrder> removed;
+      if (into)
+        for (const ParsedFile* f : program.files)
+          for (const Occurrence& o : cache.occurrences[f])
+            if (o.declaration && o.decl && canonical(*program.global, o.decl) == target)
+              if (auto [from, to] = declarationSpan(f, o.decl); to > from)
+                if (std::find(removed[f].begin(), removed[f].end(), std::make_pair(from, to)) == removed[f].end())
+                  removed[f].push_back({from, to});
+      auto edited = [&](const ParsedFile* f) -> std::vector<TextEdit>&
+      {
+        for (auto& [file, list] : edits)
+          if (file == f)
+            return list;
+        edits.push_back({f, {}});
+        return edits.back().second;
+      };
+      for (const auto& [f, tokens] : places)
+      {
+        // (a token the parser copied into what it writes stands at the written one's place: one edit for both, a fixture's
+        // base class's)
+        std::set<uint32_t> at;
+        for (uint32_t k : tokens)
+        {
+          const Token& t = (*f->tokens)[k];
+          bool inRemoved = false;
+          for (const auto& [from, to] : removed[f])
+            inRemoved = inRemoved || (t.offset >= from && t.offset < to);
+          if (!inRemoved && at.insert(t.offset).second)
+            edited(f).push_back({t.offset, size_t(t.offset) + t.length, newName});
+        }
+      }
+      for (const auto& [f, spans] : removed)
+        for (const auto& [from, to] : spans)
+          edited(f).push_back({from, to, std::string()});
+      return {};
+    }
+
     bool rename(const Json& params, Json& result, std::string& error)
     {
       std::string newName = params["newName"].text;
@@ -4656,61 +4719,17 @@ namespace
           error = "cannot rename `This`: it is the keyword for the class the code is in; rename " + declarationName(target, *program.symbols) + " at its name";
           return;
         }
-        std::string oldName = std::string(program.symbols->name(symbolOf(target)));
-        if (std::string why = notRenameable(target); !why.empty())
-        {
-          error = "cannot rename " + oldName + ": " + why;
+        FileEdits edits;
+        if (error = renameEdits(program, target, newName, edits); !error.empty())
           return;
-        }
-        std::string why;
-        FunctionDecl* into = mergeInto(program, target, newName, why);
-        if (why.empty() && !into)
-          why = clashOf(program, target, newName);
-        if (!why.empty())
-        {
-          error = "cannot rename " + oldName + " to " + newName + ": " + why;
-          return;
-        }
-        FilePlaces places;
-        if (std::string why = placesOf(program, target, places); !why.empty())
-        {
-          error = "cannot rename " + oldName + ": " + why;
-          return;
-        }
-        // Merged into an existing member: its declarations go (whole lines where they are alone on theirs), and
-        // every use names the member.
-        std::map<const ParsedFile*, std::vector<std::pair<size_t, size_t>>, ByFileOrder> removed;
-        if (into)
-          for (const ParsedFile* f : program.files)
-            for (const Occurrence& o : cache.occurrences[f])
-              if (o.declaration && o.decl && canonical(*program.global, o.decl) == target)
-                if (auto [from, to] = declarationSpan(f, o.decl); to > from)
-                  if (std::find(removed[f].begin(), removed[f].end(), std::make_pair(from, to)) == removed[f].end())
-                    removed[f].push_back({from, to});
         Json changes = Json::object();
-        auto edited = [&](const ParsedFile* f) -> Json&
+        for (const auto& [f, list] : edits)
         {
-          std::string uri = uriOf(overlayKey(f->path), f->path);
-          if (!changes.has(uri))
-            changes.set(uri, Json::array());
-          for (auto& [key, value] : changes.members)
-            if (key == uri)
-              return value;
-          return changes.members.back().second;
-        };
-        for (const auto& [f, tokens] : places)
-          for (uint32_t k : tokens)
-          {
-            size_t at = (*f->tokens)[k].offset;
-            bool inRemoved = false;
-            for (const auto& [from, to] : removed[f])
-              inRemoved = inRemoved || (at >= from && at < to);
-            if (!inRemoved)
-              edited(f).push(Json::object().set("range", tokenRange(f, k)).set("newText", newName));
-          }
-        for (const auto& [f, spans] : removed)
-          for (const auto& [from, to] : spans)
-            edited(f).push(Json::object().set("range", range(f->text, startsOf(f), from, to)).set("newText", ""));
+          Json changed = Json::array();
+          for (const TextEdit& e : list)
+            changed.push(Json::object().set("range", range(f->text, startsOf(f), e.from, e.to)).set("newText", e.text));
+          changes.set(uriOf(overlayKey(f->path), f->path), std::move(changed));
+        }
         result = Json::object().set("changes", std::move(changes));
       });
       return error.empty();
@@ -5647,7 +5666,7 @@ namespace
     }
     for (const QueryParameter& q : tool.parameters)
       if (q.required && !arguments.has(q.name))
-        return std::string(tool.name) + " needs its " + q.name;
+        return std::string(tool.name) + (q.positional ? " needs its " + std::string(q.name) : " needs --" + std::string(q.name));
     return std::string();
   }
 }
@@ -5732,6 +5751,8 @@ int answerQuery(CompileFunction compile, const std::string& self, const std::vec
       answer = q.implementations(text("name"), number("line", 0), error);
     else if (tool == "tests")
       answer = q.tests(text("name"), number("line", 0), limit, error);
+    else if (tool == "rename")
+      answer = q.rename(text("name"), text("to"), number("line", 0), error);
     else if (tool == "outline")
       answer = q.outline(text("path"), error);
   });
@@ -5782,6 +5803,7 @@ int runQuery(int argc, char** argv, CompileFunction compile)
         std::string value = p.values ? p.values : std::string(p.type) == "integer" ? "N" : "TEXT";
         std::replace(value.begin(), value.end(), ',', '|');
         line += p.positional ? " " + std::string(p.name == std::string("path") ? "FILE" : p.name == std::string("query") ? "TEXT" : "NAME")
+                : p.required ? std::string(" --") + p.name + " " + value
                              : std::string(" [--") + p.name + (std::string(p.type) == "boolean" ? "]" : " " + value + "]");
       }
       fprintf(stderr, "%s\n", line.c_str());
@@ -5953,7 +5975,7 @@ namespace
       .set("name", tool.name)
       .set("description", tool.description)
       .set("inputSchema", std::move(schema))
-      .set("annotations", Json::object().set("readOnlyHint", true).set("openWorldHint", false));
+      .set("annotations", Json::object().set("readOnlyHint", !tool.writes).set("openWorldHint", false));
   }
 
   // What an agent is told when it connects (initialize's instructions).
@@ -5961,7 +5983,8 @@ namespace
     "kpp's code queries: the program of this project's folder as the kpp compiler resolved it, asked by name. Prefer them "
     "to reading files and grep: references and callers are the uses the compiler resolved (a text search also finds "
     "comments, strings and other declarations of the name), members lists a class's fields and methods with their "
-    "comments, body gives one function's or class's text with its line numbers. Names are written as code writes them "
+    "comments, body gives one function's or class's text with its line numbers, tests the tests that run a function and the "
+    "runner's arguments for them, rename renames a declaration in the files. Names are written as code writes them "
     "(Inserter, Inserter::update, the tail of a qualified name is enough; a test as `test Name`). Places are path:line, "
     "from the project's folder. Every answer is of the files as they are now: the first query checks the program (as "
     "long as a check of it takes), the next ones only what changed.";
