@@ -1,0 +1,104 @@
+// A shop's ledger: a class of more than 60 lines, whose body is an overview (its longer functions folded).
+class Ledger
+{
+public:
+  // An entry: small enough to stay whole in the overview, its longer function folded.
+  struct Entry
+  {
+    i32 amount = 0;
+    i32 shelf = 0;
+
+    bool isLarge() const { return this.amount > 100; }
+
+    i32 weighted(i32 factor) const
+    {
+      if (this.amount < 0)
+        return 0;
+      return this.amount * factor;
+    }
+  };
+
+  // The entries closed, by page, and what they add up to: long enough to be folded whole.
+  class Archive
+  {
+  public:
+    void store(const Entry& entry)
+    {
+      if (this.pages.empty() || this.pages.back().size() >= This::PAGE)
+        this.pages.emplace_back();
+      this.pages.back().push_back(entry);
+      this.stored += 1;
+      this.total += entry.amount;
+      if (entry.amount > this.largest)
+        this.largest = entry.amount;
+    }
+
+    usize count() const
+    {
+      usize sum = 0;
+      for (const std::Vector<Entry>& page : this.pages)
+        sum += page.size();
+      return sum;
+    }
+
+    bool empty() const { return this.pages.empty(); }
+    i32 average() const { return this.stored > 0 ? this.total / this.stored : 0; }
+
+    // How many entries a page takes.
+    static constexpr usize PAGE = 16u;
+    // The pages, the oldest first.
+    std::Vector<std::Vector<Entry>> pages;
+    // The entries stored.
+    i32 stored = 0;
+    // What their amounts add up to.
+    i32 total = 0;
+    // The largest amount stored.
+    i32 largest = 0;
+    // The day of the first entry stored.
+    i32 firstDay = 0;
+    // The day of the last entry stored.
+    i32 lastDay = 0;
+    // The entries stored from the shop's first shelf.
+    i32 firstShelf = 0;
+    // The entries stored from its last.
+    i32 lastShelf = 0;
+    // The most entries one shelf stored.
+    i32 fullestShelf = 0;
+  };
+
+  Ledger(i32 opening)
+    : balance(opening)
+    , opened(opening)
+  {
+    if (opening < 0)
+      this.balance = 0;
+  }
+
+  i32 change() const { return this.balance - this.opened; }
+  void add(i32 amount) { this.add(amount, 0); }
+
+  void add(i32 amount, i32 shelf)
+  {
+    this.entries.push_back(Entry(amount, shelf));
+    this.balance += amount;
+  }
+
+  // Moves every entry to the archive.
+  void close()
+  {
+    for (const Entry& entry : this.entries)
+      this.archive.store(entry);
+    this.entries.clear();
+  }
+
+  i32 limit = 100
+              + 200
+              + 300
+              + 400;
+  i32 balance = 0;
+  i32 opened = 0;
+  std::Vector<Entry> entries;
+  Archive archive;
+
+  friend class Stock; // (the stock reads the entries)
+};

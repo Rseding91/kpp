@@ -8,11 +8,14 @@
 struct QueryParameter
 {
   const char* name;
-  const char* type; // string, integer, boolean
+  // string, integer, boolean; strings: one value or several, each answered in turn (kpp --mcp's array, of which one
+  // string is taken as one value; the command line's words)
+  const char* type;
   const char* description;
   bool positional = false;
   bool required = false;
   const char* values = nullptr; // a string's allowed values, comma-separated (null: any)
+  const char* alias = nullptr;  // (strings) a request's name for it of one value alone: name, query, path
 };
 
 struct QueryTool
@@ -26,58 +29,70 @@ struct QueryTool
 const std::vector<QueryTool>& queryTools()
 {
   static const char* name = "A declaration's name as code writes it: Inserter, Inserter::update, shapes::Box::area (the tail of a qualified name "
-                            "is enough)";
-  static const char* line = "Of several declarations so named, the one whose name is on this line (as find or declaration gives it)";
+                            "is enough); NAME:LINE, of several declarations so named, the one whose name is on that line, else whose text holds it";
+  static const char* names = "Declarations' names as code writes them, one or several, each answered in turn: Inserter, Inserter::update, "
+                             "shapes::Box::area (the tail of a qualified name is enough); NAME:LINE, of several declarations so named, the "
+                             "one whose name is on that line, else whose text holds it (a use's line: the function it is in)";
+  static const char* line = "Of several declarations so named, the one whose name is on this line (as find or declaration gives it), for each "
+                            "name without a :LINE of its own";
   static const std::vector<QueryTool> tools = {
     {"find",
      "Declarations whose names match a text: exact names first, then names starting with it and names holding it (names holding its "
      "letters in order only when none holds it). One line each: kind, qualified name, path:line. A text with :: looks in the scopes "
      "so named (Box::ar), and Box:: lists Box's names.",
-     {{"query", "string", "The text a name matches", true, true}, {"limit", "integer", "At most this many lines (default 50)"}}},
+     {{"texts", "strings", "The texts names match, one or several, each answered in turn", true, true, nullptr, "query"},
+      {"limit", "integer", "At most this many lines of each (default 50)"}}},
     {"declaration",
      "Each declaration of a name as written (a function's signature, a type alias's type, a variable's type and initializer), with its "
      "kind, qualified name, place and comment, and a function's definition's place when that is elsewhere.",
-     {{"name", "string", name, true, true}}},
+     {{"names", "strings", names, true, true, nullptr, "name"}, {"line", "integer", line}}},
     {"members",
      "A class's, struct's or enum's members: its types, its data members with their initializers and its member functions, each with its "
-     "line, its access (in a class), its declaration and the first line of its comment. inherited: its bases' public and protected members "
-     "too, base by base, an overridden one listed once.",
-     {{"name", "string", name, true, true},
+     "line, its access (in a class), its declaration and the first line of its comment, then its friend classes. inherited: its bases' "
+     "public and protected members too, base by base, an overridden one listed once.",
+     {{"names", "strings", names, true, true, nullptr, "name"},
       {"what", "string", "fields, methods or types alone (default all)", false, false, "all,fields,methods,types"},
       {"inherited", "boolean", "The bases' members too"},
       {"filter", "string", "Only the members whose names hold this text (any case)"}}},
     {"references",
      "Every use of a declaration as the compiler resolved it, not a text search: by file, each use with its line, the function it is in "
-     "and the line's text; a variable's, data member's or parameter's each marked read or write (write: it can change the value: "
-     "assigned, ++, a non-const method called on it, passed by non-const reference or address). A virtual function's include the calls "
-     "through what it overrides and its overrides' uses; a constructor's, the objects it builds. Places where the name appears and the "
-     "compiler resolved nothing (code this cell does not compile: an `if constexpr` branch, a `when`; a template no instance uses) are "
-     "listed after them, apart.",
-     {{"name", "string", name, true, true},
+     "(whose code body gives) and the line's text; a variable's, data member's or parameter's each marked read or write (write: it can "
+     "change the value: assigned, ++, a non-const method called on it, passed by non-const reference or address). A virtual function's "
+     "include the calls through what it overrides and its overrides' uses; a constructor's, the objects it builds. Places where the name "
+     "appears and the compiler resolved nothing (code this cell does not compile: an `if constexpr` branch, a `when`; a template no "
+     "instance uses) are listed after them, apart.",
+     {{"names", "strings", names, true, true, nullptr, "name"},
       {"line", "integer", line},
-      {"limit", "integer", "At most this many uses (default 200)"},
+      {"limit", "integer", "At most this many uses of each (default 200)"},
       {"access", "string", "A variable's, data member's or parameter's reads alone, or writes alone", false, false, "read,write"}}},
     {"callers",
      "The functions that use a declaration, each once, with its number of uses and the place of its first: references by function "
      "(of a variable or data member, those that write it say so).",
-     {{"name", "string", name, true, true},
+     {{"names", "strings", names, true, true, nullptr, "name"},
       {"line", "integer", line},
-      {"limit", "integer", "At most this many functions (default 200)"},
+      {"limit", "integer", "At most this many functions of each (default 200)"},
       {"access", "string", "The functions that read a variable, data member or parameter, or those that write it", false, false, "read,write"}}},
     {"body",
-     "A declaration's whole text with its line numbers, its comment above it: a function's definition, a class's or an enum's, a "
-     "variable's with its initializer.",
-     {{"name", "string", name, true, true}, {"line", "integer", line}, {"limit", "integer", "At most this many lines of each (default 400)"}}},
+     "A declaration's text with its line numbers, its comment above it: a function's definition, a variable's with its initializer, a "
+     "class's or an enum's. A class or enum of more than 60 lines is an overview: its fields, comments and one-line functions as "
+     "written, each function written over several lines as one line, its signature and `{ ... }` with its number of lines (body "
+     "CLASS::FUNCTION gives it), a nested class of more than 30 lines so too; full: its whole text.",
+     {{"names", "strings", names, true, true, nullptr, "name"},
+      {"line", "integer", line},
+      {"limit", "integer", "At most this many lines of each (default 400)"},
+      {"full", "boolean", "A class's or an enum's whole text, its functions' bodies too"}}},
     {"implementations",
      "A class's derived classes at every depth, or a virtual member function's overrides in them, each with its place.",
-     {{"name", "string", name, true, true}, {"line", "integer", line}}},
+     {{"names", "strings", names, true, true, nullptr, "name"}, {"line", "integer", line}}},
     {"tests",
      "The tests that run a declaration's code as far as the compiler can tell: those whose code uses it, or calls a function that "
      "does, at any depth, each with its place and the functions between (by suite when more than limit, after those whose own code "
      "or suite uses it, with the test runner's arguments that run just them), then the test runner's arguments that run them. "
      "Those that reach it only through a call of a virtual function, which runs it only for some objects, are counted apart; of "
      "them, and of tests too many to list, those whose code or suite names its class are listed as the likeliest.",
-     {{"name", "string", name, true, true}, {"line", "integer", line}, {"limit", "integer", "At most this many tests listed, else their suites (default 50)"}}},
+     {{"names", "strings", names, true, true, nullptr, "name"},
+      {"line", "integer", line},
+      {"limit", "integer", "At most this many tests of each listed, else their suites (default 50)"}}},
     {"rename",
      "Renames a declaration in the program's files themselves: its declarations and every use the compiler resolved (a class's "
      "constructors and destructor with it), or refuses and says why (the new name is taken, a virtual function, the standard "
@@ -88,7 +103,8 @@ const std::vector<QueryTool>& queryTools()
      true},
     {"outline",
      "A file's declarations, nested as they are: each with its line, kind and declaration.",
-     {{"path", "string", "The file's path: from the project's folder, or absolute", true, true}}},
+     {{"paths", "strings", "The files' paths, one or several, each answered in turn: from the project's folder, or absolute", true, true, nullptr,
+       "path"}}},
     {"check",
      "The program's errors and warnings as its files are now (path:line:column: severity: message), and what was checked: the target, "
      "the configuration, whether with its tests.",
@@ -530,25 +546,30 @@ struct Queries
     return out;
   }
 
-  // Of several declarations, the one at line (its name's or its definition's line); all when line is 0.
+  // Of several declarations, the one at line (its name's or its definition's line), else the one whose text holds it (a
+  // use's line in references: the function it is in); all when line is 0.
   std::vector<Decl*> atLine(std::vector<Decl*> found, int64_t line, const std::string& name, std::string& error)
   {
     if (line <= 0 || found.empty())
       return found;
     std::vector<Decl*> kept;
-    for (Decl* d : found)
-    {
-      Decl* defined = this->global().definitionOf(d);
-      for (Decl* x : {d, defined})
-        if (x && hasTokens(x) && int64_t(this->lineOf(x->file, placeToken(x))) == line)
+    for (int pass = 0; pass < 2 && kept.empty(); ++pass)
+      for (Decl* d : found)
+        for (Decl* x : {d, this->global().definitionOf(d)})
         {
-          kept.push_back(d);
-          break;
+          if (!x || !hasTokens(x))
+            continue;
+          uint32_t last = std::min<uint32_t>(std::max(x->endToken, x->token + 1), uint32_t(x->file->tokens->size())) - 1;
+          if (pass == 0 ? int64_t(this->lineOf(x->file, placeToken(x))) == line
+                        : int64_t(this->lineOf(x->file, x->token)) <= line && line <= int64_t(this->lineOf(x->file, last)))
+          {
+            kept.push_back(d);
+            break;
+          }
         }
-    }
     if (kept.empty())
     {
-      error = "no declaration of " + name + " is on line " + std::to_string(line) + "; its declarations:";
+      error = "no declaration of " + name + " is on line " + std::to_string(line) + " or holds it; its declarations:";
       for (Decl* d : found)
         error += "\n  " + this->title(d) + "  " + this->place(d);
     }
@@ -688,7 +709,8 @@ struct Queries
 
   // ---- the tools ----
 
-  std::string find(const std::string& query, size_t limit, std::string& error)
+  // headed: its first line is the number of names that match the text (when several are answered in turn).
+  std::string find(const std::string& query, size_t limit, std::string& error, bool headed = false)
   {
     std::vector<std::string> parts = nameParts(withoutWord(query));
     if (parts.empty())
@@ -751,7 +773,8 @@ struct Queries
       error = "no name matches " + query;
       return std::string();
     }
-    std::string out;
+    std::string out = headed ? std::to_string(ranked.size()) + (ranked.size() == 1 ? " name matches " : " names match ") + query + "\n"
+                             : std::string();
     size_t shown = std::min(ranked.size(), limit);
     for (size_t k = 0; k < shown; ++k)
     {
@@ -763,9 +786,9 @@ struct Queries
     return out;
   }
 
-  std::string declaration(const std::string& name, std::string& error)
+  std::string declaration(const std::string& name, int64_t line, std::string& error)
   {
-    std::vector<Decl*> found = this->lookup(name, error);
+    std::vector<Decl*> found = this->atLine(this->lookup(name, error), line, name, error);
     if (found.empty())
       return std::string();
     std::string out;
@@ -840,7 +863,7 @@ struct Queries
     auto list = [&](Decl* owner, bool base)
     {
       bool isClass = owner->kind == NodeKind::ClassDecl && static_cast<ClassDecl*>(owner)->keyword == Kw::class_;
-      std::vector<std::string> groups[4]; // enumerators, types, fields, methods
+      std::vector<std::string> groups[5]; // enumerators, types, fields, methods, friends
       std::vector<std::string> builtins;
       std::vector<Decl*> all;
       if (owner->kind == NodeKind::EnumDecl)
@@ -859,9 +882,13 @@ struct Queries
         // (nor the built-in `super`, which the class's line shows: its first base)
         if (own.empty() || own == "(anonymous)" || own.find("__kpp_") != std::string::npos || isImplicitSuper(m))
           continue;
-        int group = m->kind == NodeKind::EnumeratorDecl ? 0 : m->kind == NodeKind::ClassDecl || m->kind == NodeKind::EnumDecl || m->kind == NodeKind::UsingAliasDecl ? 1
+        // (a friend class's declaration names a class declared elsewhere: not one of its types; a base's not listed)
+        bool friendClass = m->kind == NodeKind::ClassDecl && (m->flags & DF_Friend);
+        int group = friendClass ? 4 : m->kind == NodeKind::EnumeratorDecl ? 0
+                  : m->kind == NodeKind::ClassDecl || m->kind == NodeKind::EnumDecl || m->kind == NodeKind::UsingAliasDecl ? 1
                   : m->kind == NodeKind::VariableDecl ? 2 : m->kind == NodeKind::FunctionDecl ? 3 : -1;
-        if (group < 0 || (what == "fields" && group != 2) || (what == "methods" && group != 3) || (what == "types" && group != 1 && group != 0))
+        if (group < 0 || (what == "fields" && group != 2) || (what == "methods" && group != 3) || (what == "types" && group != 1 && group != 0) ||
+            (group == 4 && (what != "all" || base)))
           continue;
         if (!wantFilter.empty() && lower(own).find(wantFilter) == std::string::npos)
           continue;
@@ -878,16 +905,16 @@ struct Queries
           continue;
         }
         std::string row = "  " + (hasTokens(m) ? std::to_string(this->lineOf(m->file, placeToken(m))) + " " : std::string());
-        if (isClass)
+        if (isClass && !friendClass)
           row += std::string(access) + " ";
         row += this->text(m, false);
         if (std::string c = this->comment(m); !c.empty())
           row += "  // " + firstLine(c);
         groups[group].push_back(row);
       }
-      static const char* names[4] = {"enumerators", "types", "fields", "methods"};
+      static const char* names[5] = {"enumerators", "types", "fields", "methods", "friends"};
       std::string part;
-      for (int g = 0; g < 4; ++g)
+      for (int g = 0; g < 5; ++g)
         if (!groups[g].empty())
         {
           part += "\n" + std::string(names[g]) + ":";
@@ -1899,7 +1926,121 @@ struct Queries
     return first;
   }
 
-  std::string body(const std::string& name, int64_t line, size_t limit, std::string& error)
+  // ---- a class's overview ----
+
+  // A class or enum of more lines than this is an overview in body (without full), of which a nested class or enum still
+  // more than NESTED_LINES lines when folded so is folded whole, and a data member of more than FIELD_LINES lines is its
+  // first line.
+  static constexpr size_t OVERVIEW_LINES = 60, NESTED_LINES = 30, FIELD_LINES = 3;
+
+  // Lines of a file an overview shows as one line: first to last, and that line.
+  struct Fold
+  {
+    size_t first = 0, last = 0;
+    std::string shown;
+  };
+
+  // The fold of a declaration's lines from the one of token head, the last token shown, to the one of token last: head's
+  // line as written to head's end, then what and the number of lines. False when that is one line, which shows no fewer.
+  bool foldOf(const ParsedFile* f, uint32_t head, uint32_t last, const char* what, Fold& out)
+  {
+    size_t first = this->lineOf(f, head), end = this->lineOf(f, last);
+    if (first >= end)
+      return false;
+    const Token& h = (*f->tokens)[head];
+    size_t from = this->server.startsOf(f)[first - 1];
+    out = {first, end, std::string(f->text.substr(from, h.offset + h.length - from)) + " " + what + "  " + std::to_string(end - first + 1) + " lines"};
+    return true;
+  }
+
+  // The folds of an overview of a class's or an enum's members, each one line: each member function written over several
+  // lines, from its signature's last line (its body, from its constructor's initializers' `:`, else its `{`, `{ ... }`);
+  // each data member of more than FIELD_LINES lines (`...`); each nested class or enum as its own overview, else whole
+  // when that is still more than NESTED_LINES lines.
+  void foldMembers(const Decl* owner, std::vector<Fold>& folds)
+  {
+    const ParsedFile* f = owner->file;
+    const std::vector<Token>& tokens = *f->tokens;
+    Span<Decl*> members = owner->kind == NodeKind::ClassDecl ? static_cast<const ClassDecl*>(owner)->members : static_cast<const EnumDecl*>(owner)->members;
+    auto opens = [&](uint32_t t) { return tokens[t].is(P::LParen) || tokens[t].is(P::LBracket) || tokens[t].is(P::LBrace); };
+    auto closes = [&](uint32_t t) { return tokens[t].is(P::RParen) || tokens[t].is(P::RBracket) || tokens[t].is(P::RBrace); };
+    for (Decl* m : members)
+    {
+      if (m->file != f || !hasTokens(m) || writtenByParser(m, owner) || isImplicitSuper(m) || m->endToken <= m->token || m->endToken > tokens.size())
+        continue;
+      Fold fold;
+      if (m->kind == NodeKind::FunctionDecl)
+      {
+        const FunctionDecl* fn = static_cast<const FunctionDecl*>(m);
+        if (!fn->body || fn->body->token >= fn->endToken || !tokens[fn->body->token].is(P::LBrace))
+          continue;
+        uint32_t open = fn->body->token;
+        // (a constructor's: from the `:` before its initializers)
+        int depth = 0;
+        for (uint32_t t = open; !fn->ctorInits.empty() && t-- > fn->token;)
+          if (closes(t))
+            ++depth;
+          else if (opens(t))
+            --depth;
+          else if (depth == 0 && tokens[t].is(P::Colon))
+          {
+            open = t;
+            break;
+          }
+        if (open > fn->token && this->foldOf(f, open - 1, fn->endToken - 1, tokens[open].is(P::Colon) ? ": ... { ... }" : "{ ... }", fold))
+          folds.push_back(fold);
+      }
+      else if (m->kind == NodeKind::ClassDecl || m->kind == NodeKind::EnumDecl)
+      {
+        uint32_t open = UINT32_MAX, close = UINT32_MAX;
+        for (uint32_t t = placeToken(m); t < m->endToken; ++t)
+          if (tokens[t].is(P::LBrace))
+          {
+            open = t;
+            break;
+          }
+        for (uint32_t t = m->endToken; open != UINT32_MAX && t-- > open;)
+          if (tokens[t].is(P::RBrace))
+          {
+            close = t;
+            break;
+          }
+        if (open == UINT32_MAX || close == UINT32_MAX)
+          continue;
+        std::vector<Fold> inner;
+        this->foldMembers(m, inner);
+        size_t lines = this->lineOf(f, close) - this->lineOf(f, this->server.prefixedStart(this->program, tokens, m)) + 1;
+        for (const Fold& x : inner)
+          lines -= x.last - x.first; // (each leaves a line)
+        if (lines <= NESTED_LINES)
+          folds.insert(folds.end(), inner.begin(), inner.end());
+        else if (open > m->token && this->foldOf(f, open - 1, close, "{ ... }", fold))
+          folds.push_back(fold);
+      }
+      else if (m->kind == NodeKind::VariableDecl)
+      {
+        // (to the end of its declarator, initializerOf's: its endToken is its name's)
+        uint32_t name = declarationNameToken(m), end = name;
+        if (name == UINT32_MAX)
+          continue;
+        for (int depth = 0; end + 1 < tokens.size(); ++end)
+        {
+          uint32_t t = end + 1;
+          if (opens(t))
+            ++depth;
+          else if (closes(t) && --depth < 0)
+            break;
+          else if (depth == 0 && (tokens[t].is(P::Comma) || tokens[t].is(P::Semi)))
+            break;
+        }
+        size_t first = this->lineOf(f, this->server.prefixedStart(this->program, tokens, m)), last = this->lineOf(f, end);
+        if (last - first + 1 > FIELD_LINES)
+          folds.push_back({first, last, this->rawLine(f, first) + " ...  " + std::to_string(last - first + 1) + " lines"});
+      }
+    }
+  }
+
+  std::string body(const std::string& name, int64_t line, size_t limit, bool full, std::string& error)
   {
     std::vector<Decl*> found = this->atLine(this->lookup(name, error), line, name, error);
     if (found.empty())
@@ -1941,15 +2082,33 @@ struct Queries
       if (from == firstLine && shownDecl != d)
         if (std::string c = this->server.docComment(this->program, d); !c.empty())
           out += commentLines(c, "");
-      for (size_t at = from; at <= lastLine; ++at)
+      // (a long class's or enum's overview: its longer functions and nested types folded, each one line `{ ... }  N lines`)
+      std::vector<Fold> folds;
+      if (!full && (shownDecl->kind == NodeKind::ClassDecl || shownDecl->kind == NodeKind::EnumDecl) && lastLine - firstLine + 1 > OVERVIEW_LINES)
+        this->foldMembers(shownDecl, folds);
+      std::sort(folds.begin(), folds.end(), [](const Fold& a, const Fold& b) { return a.first < b.first; });
+      std::vector<std::string> lines; // (each with its number: a fold's, first-last)
+      size_t next = 0;
+      for (size_t at = from; at <= lastLine;)
       {
-        if (at - from == limit)
+        while (next < folds.size() && folds[next].first < at)
+          ++next;
+        if (next < folds.size() && folds[next].first == at)
         {
-          out += "\n... " + std::to_string(lastLine - at + 1) + " more lines (limit shows more)";
-          break;
+          lines.push_back(std::to_string(at) + "-" + std::to_string(folds[next].last) + " " + folds[next].shown);
+          at = folds[next].last + 1;
+          continue;
         }
-        out += "\n" + std::to_string(at) + " " + this->rawLine(f, at);
+        lines.push_back(std::to_string(at) + " " + this->rawLine(f, at));
+        ++at;
       }
+      for (size_t i = 0; i < lines.size() && i < limit; ++i)
+        out += "\n" + lines[i];
+      if (lines.size() > limit)
+        out += "\n... " + std::to_string(lines.size() - limit) + " more lines (limit shows more)";
+      if (!folds.empty())
+        out += "\nnote: an overview (more than " + std::to_string(OVERVIEW_LINES) + " lines): body " + this->qualified(shownDecl) +
+               "::NAME shows a member folded above (NAME:LINE, a line of it, picks one of several so named); full shows the whole text";
     }
     if (found.size() > shown)
       out += "\n... " + std::to_string(found.size() - shown) + " more declarations so named: line picks one";

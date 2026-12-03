@@ -201,7 +201,7 @@ reading its files. Ask it before grep and before reading whole files (`kpp query
 | what a name is: its declaration, comment and place | `kpp query declaration Inserter::handHeight` |
 | the names that match a word | `kpp query find hand` |
 | a class's members | `kpp query members Inserter [--what fields\|methods\|types] [--inherited] [--filter hand]` |
-| a function's or a class's code | `kpp query body Inserter::moveHandTo` |
+| a function's code; a class's: an overview, its longer functions folded (`--full`: all) | `kpp query body Inserter::moveHandTo`, `kpp query body Inserter` |
 | where it is used; where a variable is written | `kpp query references Inserter::handHeight [--access write]` |
 | the functions that call it, or write it | `kpp query callers Inserter::moveHandTo`, `kpp query callers Inserter::handHeight --access write` |
 | a class's derived classes, a virtual function's overrides | `kpp query implementations UpdatableEntity::update` |
@@ -210,7 +210,8 @@ reading its files. Ask it before grep and before reading whole files (`kpp query
 | a file's declarations | `kpp query outline src/Entity/Inserter.kpp` |
 | the program's errors now, without a build | `kpp query check` |
 
-A name is written as code writes it, and its tail is enough (`moveHandTo`); a test is `test Name`. The first query
-starts the project's compile server, which checks the program (the game: up to a minute); the next ones check only
-what changed, so they follow your edits. grep stays the tool for text: strings, comments, file names, and code that
-is not kpp.
+A name is written as code writes it, and its tail is enough (`moveHandTo`); a test is `test Name`; `NAME:LINE` picks
+one of several so named. Each query but rename takes several names, each answered in turn: ask for all you need in one
+call (`kpp query body Inserter::update Inserter::moveHandTo`; the tools' `names` list). The first query starts the
+project's compile server, which checks the program (the game: up to a minute); the next ones check only what changed,
+so they follow your edits. grep stays the tool for text: strings, comments, file names, and code that is not kpp.

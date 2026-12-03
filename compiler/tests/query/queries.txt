@@ -2,7 +2,8 @@
 # The program: shapes in a namespace (a virtual function overridden, one defined outside its class, a final class whose
 # two bases are on lines of their own), a struct with overloads and comments of each kind, an enum class with a member
 # function, a test, a suite with a fixture's test, a template no code uses and a use in code the debug configuration
-# does not compile; a class whose fields are read and written, and a global; the shapes' tests (ShapeTests.kpp).
+# does not compile; a class whose fields are read and written, and a global; the shapes' tests (ShapeTests.kpp); a class
+# of more than 60 lines with nested ones (Ledger.kpp).
 check
 find Box::
 find geometry::
@@ -25,6 +26,11 @@ members Circle
 members Circle --inherited
 members Color
 members Box --what everything
+# A friend class's declaration (Ledger's `friend class Stock;`) names the class declared elsewhere: a friend in members,
+# not a type of its own, so Stock means the class alone.
+members Ledger
+members Stock --what fields
+declaration Stock
 references Box::grow
 references Box::grow --line 14
 references Box::grow --line 99
@@ -51,6 +57,23 @@ body Color::Green
 body BoxGrows
 body Stacking::StartsWithBoxes
 body main --limit 4
+# Several names in one call, each answered in turn (one that fails says why in its place; all failing, the query fails);
+# a name of several words (test NAME); NAME:LINE, of several declarations so named, the one whose name is on that line.
+body Box::volume test BoxGrows Box::nothing
+references Ledger::add:80 Stock::boxes --access write
+declaration Ledger::add:78 Ledger::add:9
+# (a line inside a declaration: the one whose text holds it, as a use's line from references gives it)
+body Ledger::add:82
+callers Box::nothing Shelf::nothing
+find Ledger:: Archive::
+outline src/Color.kpp src/geometry/Circle.kpp
+# A class of more than 60 lines: an overview, each function written over several lines folded (a constructor's from its
+# initializers), a nested struct shown with its longer function folded, a nested class still more than 30 lines so
+# folded whole, a data member of more than 3 lines after its first; whole with --full; a class of fewer lines whole.
+body Ledger
+body Ledger --full --limit 8
+body Ledger::Archive --limit 6
+body Ledger::Entry::weighted Ledger::change
 implementations geometry::Shape
 implementations Shape::grow
 implementations Box::grow

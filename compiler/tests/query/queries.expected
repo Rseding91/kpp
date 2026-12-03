@@ -133,6 +133,37 @@ built in: checkValid() UnderlyingType count values str() enumeratorName() fromSt
 members: what is all, fields, methods or types, not everything
 [exit 2]
 
+> members Ledger
+class Ledger  src/Ledger.kpp:2
+types:
+  6 public struct Entry  // An entry: small enough to stay whole in the overview, its longer function folded.
+  22 public class Archive  // The entries closed, by page, and what they add up to: long enough to be folded whole.
+fields:
+  94 public i32 limit = 100 + 200 + 300 + 400
+  98 public i32 balance = 0
+  99 public i32 opened = 0
+  100 public std::Vector<Entry> entries
+  101 public Archive archive
+methods:
+  69 public Ledger(i32 opening)
+  77 public i32 change() const
+  78 public void add(i32 amount)
+  80 public void add(i32 amount, i32 shelf)
+  87 public void close()  // Moves every entry to the archive.
+friends:
+  103 class Stock  // (the stock reads the entries)
+
+> members Stock --what fields
+class Stock  src/Stock.kpp:4
+fields:
+  50 public std::Array<i32, Color::count> counts
+  51 public i32 boxes = 0
+  52 public std::Vector<i32> history
+
+> declaration Stock
+class Stock  src/Stock.kpp:4
+  class Stock
+
 > references Box::grow
 1 use of Box::grow (void grow(), src/Box.kpp:11) in 1 file
 src/main.kpp
@@ -157,7 +188,7 @@ where grow appears and the compiler resolved nothing (2):
   src/main.kpp:30 (not compiled in this cell): box.grow(2);
 
 > references Box::grow --line 99
-no declaration of Box::grow is on line 99; its declarations:
+no declaration of Box::grow is on line 99 or holds it; its declarations:
   member function Box::grow  src/Box.kpp:11
   member function Box::grow  src/Box.kpp:14
 [exit 1]
@@ -303,6 +334,172 @@ function main  src/main.kpp:19-35
 21   geometry::Square square(2);
 22   geometry::Circle circle(1);
 ... 13 more lines (limit shows more)
+
+> body Box::volume test BoxGrows Box::nothing
+member function Box::volume  src/Box.kpp:10
+10   i32 volume() const { return this.width * this.height * this.depth; }
+
+test BoxGrows  src/BoxTests.kpp:1-6
+1 test BoxGrows
+2 {
+3   Box box;
+4   box.grow(2);
+5   check(box.width == 3);
+6 }
+
+nothing is named Box::nothing
+
+> references Ledger::add:80 Stock::boxes --access write
+references: access is for a variable, a data member or a parameter, not member function Ledger::add  src/Ledger.kpp:80
+
+4 writes of Stock::boxes in 1 file
+src/Stock.kpp
+  10 Stock::add: this.boxes = this.boxes + count;
+  17 Stock::copyTo: void copyTo(Stock* other) const { other->boxes = this.boxes; }
+  40 Stock::reset: i32& sum = this.boxes;
+  43 Stock::reset: zero(&this.boxes);
+
+> declaration Ledger::add:78 Ledger::add:9
+member function Ledger::add  src/Ledger.kpp:78
+  void add(i32 amount)
+
+no declaration of Ledger::add is on line 9 or holds it; its declarations:
+  member function Ledger::add  src/Ledger.kpp:78
+  member function Ledger::add  src/Ledger.kpp:80
+
+> body Ledger::add:82
+member function Ledger::add  src/Ledger.kpp:80-84
+80   void add(i32 amount, i32 shelf)
+81   {
+82     this.entries.push_back(Entry(amount, shelf));
+83     this.balance += amount;
+84   }
+
+> callers Box::nothing Shelf::nothing
+nothing is named Box::nothing
+
+nothing is named Shelf::nothing
+[exit 1]
+
+> find Ledger:: Archive::
+12 names match Ledger::
+member function Ledger::add  src/Ledger.kpp:78
+member function Ledger::add  src/Ledger.kpp:80
+struct Ledger::Entry  src/Ledger.kpp:6
+member function Ledger::close  src/Ledger.kpp:87
+data member Ledger::limit  src/Ledger.kpp:94
+constructor Ledger::Ledger  src/Ledger.kpp:69
+member function Ledger::change  src/Ledger.kpp:77
+data member Ledger::opened  src/Ledger.kpp:99
+class Ledger::Archive  src/Ledger.kpp:22
+data member Ledger::archive  src/Ledger.kpp:101
+data member Ledger::balance  src/Ledger.kpp:98
+data member Ledger::entries  src/Ledger.kpp:100
+
+14 names match Archive::
+data member Ledger::Archive::PAGE  src/Ledger.kpp:48
+member function Ledger::Archive::count  src/Ledger.kpp:36
+member function Ledger::Archive::empty  src/Ledger.kpp:44
+data member Ledger::Archive::pages  src/Ledger.kpp:50
+member function Ledger::Archive::store  src/Ledger.kpp:25
+data member Ledger::Archive::total  src/Ledger.kpp:54
+data member Ledger::Archive::stored  src/Ledger.kpp:52
+member function Ledger::Archive::average  src/Ledger.kpp:45
+data member Ledger::Archive::largest  src/Ledger.kpp:56
+data member Ledger::Archive::lastDay  src/Ledger.kpp:60
+data member Ledger::Archive::firstDay  src/Ledger.kpp:58
+data member Ledger::Archive::lastShelf  src/Ledger.kpp:64
+data member Ledger::Archive::firstShelf  src/Ledger.kpp:62
+data member Ledger::Archive::fullestShelf  src/Ledger.kpp:66
+
+> outline src/Color.kpp src/geometry/Circle.kpp
+src/Color.kpp: 5 declarations
+1 enum class Color : u8
+  3 enumerator Red
+  3 enumerator Green
+  3 enumerator Blue
+  5 function bool isWarm() const
+
+src/geometry/Circle.kpp: 5 declarations
+1 namespace geometry
+  3 class Circle final : public Shape, public Labelled
+    8 constructor Circle(i32 radius)
+    10 member function virtual i32 area() const override
+    12 data member i32 radius = 1
+
+> body Ledger
+class Ledger  src/Ledger.kpp:2-104
+1 // A shop's ledger: a class of more than 60 lines, whose body is an overview (its longer functions folded).
+2 class Ledger
+3 {
+4 public:
+5   // An entry: small enough to stay whole in the overview, its longer function folded.
+6   struct Entry
+7   {
+8     i32 amount = 0;
+9     i32 shelf = 0;
+10 
+11     bool isLarge() const { return this.amount > 100; }
+12 
+13-18     i32 weighted(i32 factor) const { ... }  6 lines
+19   };
+20 
+21   // The entries closed, by page, and what they add up to: long enough to be folded whole.
+22-67   class Archive { ... }  46 lines
+68 
+69-75   Ledger(i32 opening) : ... { ... }  7 lines
+76 
+77   i32 change() const { return this.balance - this.opened; }
+78   void add(i32 amount) { this.add(amount, 0); }
+79 
+80-84   void add(i32 amount, i32 shelf) { ... }  5 lines
+85 
+86   // Moves every entry to the archive.
+87-92   void close() { ... }  6 lines
+93 
+94-97   i32 limit = 100 ...  4 lines
+98   i32 balance = 0;
+99   i32 opened = 0;
+100   std::Vector<Entry> entries;
+101   Archive archive;
+102 
+103   friend class Stock; // (the stock reads the entries)
+104 };
+note: an overview (more than 60 lines): body Ledger::NAME shows a member folded above (NAME:LINE, a line of it, picks one of several so named); full shows the whole text
+
+> body Ledger --full --limit 8
+class Ledger  src/Ledger.kpp:2-104
+1 // A shop's ledger: a class of more than 60 lines, whose body is an overview (its longer functions folded).
+2 class Ledger
+3 {
+4 public:
+5   // An entry: small enough to stay whole in the overview, its longer function folded.
+6   struct Entry
+7   {
+8     i32 amount = 0;
+... 96 more lines (limit shows more)
+
+> body Ledger::Archive --limit 6
+class Ledger::Archive  src/Ledger.kpp:22-67
+21   // The entries closed, by page, and what they add up to: long enough to be folded whole.
+22   class Archive
+23   {
+24   public:
+25     void store(const Entry& entry)
+26     {
+... 41 more lines (limit shows more)
+
+> body Ledger::Entry::weighted Ledger::change
+member function Ledger::Entry::weighted  src/Ledger.kpp:13-18
+13     i32 weighted(i32 factor) const
+14     {
+15       if (this.amount < 0)
+16         return 0;
+17       return this.amount * factor;
+18     }
+
+member function Ledger::change  src/Ledger.kpp:77
+77   i32 change() const { return this.balance - this.opened; }
 
 > implementations geometry::Shape
 2 classes derive from geometry::Shape, at every depth:
@@ -465,39 +662,41 @@ where grow appears and the compiler resolved nothing (1):
 kpp query: no tool is named frob
 usage: kpp query [--target T] [--configuration C] [--set NAME=VALUE] [--no-server] TOOL [WORDS] [--PARAMETER VALUE]...
   in a project's folder (build.kpp) or below it, answered by the cell's compile server (--no-server: by this
-  process); the tools (docs/ide.md, "Code queries"):
-  find TEXT [--limit N]
-  declaration NAME
-  members NAME [--what all|fields|methods|types] [--inherited] [--filter TEXT]
-  references NAME [--line N] [--limit N] [--access read|write]
-  callers NAME [--line N] [--limit N] [--access read|write]
-  body NAME [--line N] [--limit N]
-  implementations NAME [--line N]
-  tests NAME [--line N] [--limit N]
+  process); NAME... is one name or several, each answered in turn (NAME:LINE: of several declarations so
+  named, the one on that line); the tools (docs/ide.md, "Code queries"):
+  find TEXT... [--limit N]
+  declaration NAME... [--line N]
+  members NAME... [--what all|fields|methods|types] [--inherited] [--filter TEXT]
+  references NAME... [--line N] [--limit N] [--access read|write]
+  callers NAME... [--line N] [--limit N] [--access read|write]
+  body NAME... [--line N] [--limit N] [--full]
+  implementations NAME... [--line N]
+  tests NAME... [--line N] [--limit N]
   rename NAME --to TEXT [--line N]
-  outline FILE
+  outline FILE...
   check
 [exit 2]
 
 > body
-body needs its name
+body needs its names
 [exit 2]
 
 > members Box --frob
 kpp query: members has no parameter frob
 usage: kpp query [--target T] [--configuration C] [--set NAME=VALUE] [--no-server] TOOL [WORDS] [--PARAMETER VALUE]...
   in a project's folder (build.kpp) or below it, answered by the cell's compile server (--no-server: by this
-  process); the tools (docs/ide.md, "Code queries"):
-  find TEXT [--limit N]
-  declaration NAME
-  members NAME [--what all|fields|methods|types] [--inherited] [--filter TEXT]
-  references NAME [--line N] [--limit N] [--access read|write]
-  callers NAME [--line N] [--limit N] [--access read|write]
-  body NAME [--line N] [--limit N]
-  implementations NAME [--line N]
-  tests NAME [--line N] [--limit N]
+  process); NAME... is one name or several, each answered in turn (NAME:LINE: of several declarations so
+  named, the one on that line); the tools (docs/ide.md, "Code queries"):
+  find TEXT... [--limit N]
+  declaration NAME... [--line N]
+  members NAME... [--what all|fields|methods|types] [--inherited] [--filter TEXT]
+  references NAME... [--line N] [--limit N] [--access read|write]
+  callers NAME... [--line N] [--limit N] [--access read|write]
+  body NAME... [--line N] [--limit N] [--full]
+  implementations NAME... [--line N]
+  tests NAME... [--line N] [--limit N]
   rename NAME --to TEXT [--line N]
-  outline FILE
+  outline FILE...
   check
 [exit 2]
 

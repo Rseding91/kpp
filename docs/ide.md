@@ -641,34 +641,39 @@ compiler resolved, as the language server does, by name rather than by a place i
 **Command:** `kpp query [--target T] [--configuration C] [--set NAME=VALUE] [--no-server] TOOL [WORDS]
 [--PARAMETER VALUE]...` in a project's folder or below it (build.kpp found upward; without one, the folder
 is the program). The cell is a language server's (debug and every target by default; `--tests` added when
-the program has test code). The words after the tool are its name or text (`test Stacking::Empty` is one
-name); `kpp query --help` lists the tools:
+the program has test code). The words after the tool are its names, texts or files, one or several, each
+answered in turn ("Several in one call" below; `test Stacking::Empty` and `Box::operator ==` are one name
+each); `kpp query --help` lists the tools:
 
 | Tool | Answers |
 |---|---|
-| `find TEXT [--limit N]` | the declarations whose names match: exact first, then starting with it, holding it, and (only when none holds it) holding its letters in order; one line each, kind, qualified name, `path:line`. `Box::` lists Box's names, `geometry::sq` looks in geometry |
-| `declaration NAME` | each declaration of the name as written (a signature, an alias's type, a variable's type and initializer, a template's header), its comment, and its definition's place when that is elsewhere |
-| `members NAME [--what all\|fields\|methods\|types] [--inherited] [--filter TEXT]` | a class's, struct's or enum's members by group, each with its line, its access (in a class), its declaration and its comment's first line; an enum's built-ins (`count`, `str()` ...) on one line; `--inherited` adds the bases' public and protected members, an overridden one once |
-| `references NAME [--line N] [--limit N] [--access read\|write]` | every use the compiler resolved, by file and line, each with the function it is in and the line's text (a virtual function's through what it overrides and its overrides, a constructor's constructions); a variable's, data member's or parameter's each marked `read` or `write` and the writes counted, or with `--access` one kind alone ("Reads and writes" below); then the places where the name appears and nothing was resolved: code the cell does not compile (`if constexpr`, `when`: "not compiled in this cell") and templates no instance uses |
-| `callers NAME [--line N] [--limit N] [--access read\|write]` | the functions with a use, each once, with the place of its first use and the number of uses; of a variable or data member, `writes` on those that write it, or with `--access` only the functions that write it (or read it) |
-| `body NAME [--line N] [--limit N]` | the whole text with line numbers and the comment above it: a function's definition (an out-of-line member's, with its in-class comment), a class, a variable's declaration, a test |
-| `implementations NAME [--line N]` | a class's derived classes at every depth, or a virtual function's overrides |
-| `tests NAME [--line N] [--limit N]` | the tests that reach it (their code uses it, or calls what does, at any depth), each with its place and the functions between, or by suite when more than `--limit` (50), after those whose own code or suite uses it; those that reach it only through a call of a virtual function apart, with the call; the likeliest of many; then the test runner's arguments that run them ("Which tests run it" below) |
+| `find TEXT... [--limit N]` | the declarations whose names match: exact first, then starting with it, holding it, and (only when none holds it) holding its letters in order; one line each, kind, qualified name, `path:line`. `Box::` lists Box's names, `geometry::sq` looks in geometry |
+| `declaration NAME... [--line N]` | each declaration of the name as written (a signature, an alias's type, a variable's type and initializer, a template's header), its comment, and its definition's place when that is elsewhere |
+| `members NAME... [--what all\|fields\|methods\|types] [--inherited] [--filter TEXT]` | a class's, struct's or enum's members by group, each with its line, its access (in a class), its declaration and its comment's first line; its friend classes last (`friends:`); an enum's built-ins (`count`, `str()` ...) on one line; `--inherited` adds the bases' public and protected members, an overridden one once |
+| `references NAME... [--line N] [--limit N] [--access read\|write]` | every use the compiler resolved, by file and line, each with the function it is in and the line's text (a virtual function's through what it overrides and its overrides, a constructor's constructions); a variable's, data member's or parameter's each marked `read` or `write` and the writes counted, or with `--access` one kind alone ("Reads and writes" below); then the places where the name appears and nothing was resolved: code the cell does not compile (`if constexpr`, `when`: "not compiled in this cell") and templates no instance uses |
+| `callers NAME... [--line N] [--limit N] [--access read\|write]` | the functions with a use, each once, with the place of its first use and the number of uses; of a variable or data member, `writes` on those that write it, or with `--access` only the functions that write it (or read it) |
+| `body NAME... [--line N] [--limit N] [--full]` | the text with line numbers and the comment above it: a function's definition (an out-of-line member's, with its in-class comment), a variable's declaration, a test, a class or enum; one of more than 60 lines as an overview, its functions written over several lines folded ("A class's overview" below), `--full` its whole text |
+| `implementations NAME... [--line N]` | a class's derived classes at every depth, or a virtual function's overrides |
+| `tests NAME... [--line N] [--limit N]` | the tests that reach it (their code uses it, or calls what does, at any depth), each with its place and the functions between, or by suite when more than `--limit` (50), after those whose own code or suite uses it; those that reach it only through a call of a virtual function apart, with the call; the likeliest of many; then the test runner's arguments that run them ("Which tests run it" below) |
 | `rename NAME --to NEW [--line N]` | renames the declaration in the files themselves, as the language server's rename edits them, or refuses and says why; the places changed, by file, and the lines made longer than 130 characters ("Rename" below) |
-| `outline FILE` | a file's declarations nested as they are, each with its line, kind and declaration |
+| `outline FILE...` | a file's declarations nested as they are, each with its line, kind and declaration |
 | `check` | what was checked (target, configuration, with its tests) and its errors and warnings, `path:line:column: severity: message` |
 
 A name is written as code writes it, and the tail of a qualified name is enough (`grow`, `Box::grow`,
 `geometry::Shape::grow`); a class's member that only a base declares is found there, as C++ finds it
-(`Inserter::isActive` is UpdatableEntity's); `--line` picks one of several declarations (overloads) by the
-line `find` or `declaration` gave. Tests, fixtures' tests, generators and suites are named as written (`test BoxGrows`,
-`test Stacking::StartsWithBoxes`, `suite Stacking`), not by the functions the parser writes for them, which
-no answer shows (nor a test's registration, a fixture's class or the test runner's sources); a `--tests`
-build's renamed main is `main`. Places are `path:line`, the path from the project's folder (the standard
-library's absolute). The exit code is 0 for an answer, 1 for none (no such name, file or line: the message
-lists the names most like it, or the declarations to pick from) and 2 for a request the tool does not take.
-While the program has errors an answer ends with a note: a use in code an error leaves unresolved is not in
-it (`check` lists them).
+(`Inserter::isActive` is UpdatableEntity's); `--line`, or `NAME:LINE` for one name of several, picks one of several
+declarations (overloads) by the line `find` or `declaration` gave (`Box::grow:14`), else by a line its text holds,
+as a use's line in `references` gives the function it is in. A friend class's declaration (`friend class Train;` in
+RollingStock) names the class declared elsewhere: it is no declaration of that name (`Train` is the class alone, not
+also `RollingStock::Train`) and `members` lists it under `friends`, not among the types (329 classes of the game are
+befriended so, and `members Train` answered with RollingStock's friend, empty, until 2026-12-03). Tests, fixtures'
+tests, generators and suites are named as written (`test BoxGrows`, `test Stacking::StartsWithBoxes`, `suite
+Stacking`), not by the functions the parser writes for them, which no answer shows (nor a test's registration, a
+fixture's class or the test runner's sources); a `--tests` build's renamed main is `main`. Places are `path:line`,
+the path from the project's folder (the standard library's absolute). The exit code is 0 for an answer, 1 for none
+(no such name, file or line: the message lists the names most like it, or the declarations to pick from) and 2 for a
+request the tool does not take. While the program has errors an answer ends with a note: a use in code an error
+leaves unresolved is not in it (`check` lists them).
 
 **Reads and writes** (lsp.cpp, WriteFinder; kovarex asked on 2026-12-02, for agents and for people reading
 code): each use of a variable, a data member or a parameter is a write when it can change the value, and
@@ -744,6 +749,38 @@ handLift`, 18 places in 2 files, in 2.5 s; `rename Inserter::getHandPosition --t
 files, 2.6 s; `rename TransportLine --to BeltLine`, 273 places in 23 files; `check` after the first and the third:
 no errors, in 26 s.
 
+**Several in one call** (lsp.cpp, answerQuery; kovarex, 2026-12-03, after the benchmark of that day): every tool but
+`rename` and `check` takes several names (`find` several texts, `outline` several files), each answered in turn as
+it would be alone, a blank line between. In the benchmark's open question on the game (what a train stop's trains
+limit does), the sessions with the queries asked about one name a call, about 40 calls each, and each call is a
+model turn that reads the conversation again: many small calls cost more than a few broad ones, and the sessions
+without the queries, which grepped many terms at once and read four or five places a command, took 13 calls and cost
+no more. On the game (wube/kpp-factorio 88f2281d, the cloud container of the measurements below), `body` of the five
+functions that `callers TrainStop::setColor` lists is one call of 0.29 s and 160 lines, against five of 0.14 to 0.19
+s each that give the same lines: four model turns fewer. A name that fails (no such name, no declaration at its
+line) says why in its place, and the query fails (exit 1, `isError`) only when all do; `--line` is each name's that
+has no `:LINE` of its own; `find` heads each list with the number of names that match its text when there are
+several. On the command line each word is a name, but for the words of one (`test Stacking::Empty`, `Box::operator
+==`, and while a `<`, `(` or `[` is open); kpp --mcp's `names`, `texts` and `paths` are lists, of which a string is
+one value. `NAME:LINE` picks, of several declarations so named, the one whose name is on that line, else the one
+whose text holds it: a use's line from `references` names the function it is in, of overloads too (`body
+Ledger::add:82`).
+
+**A class's overview** (Queries::body and foldMembers; kovarex: "if it means whole class with all function bodies,
+it is probably too much as some classes can be thousands of lines big"): `body` of a class or enum of more than 60
+lines gives its text with its line numbers, comments, data members and one-line functions as written, and each
+function written over several lines as one line, `N-M`, its signature's last line as written, `{ ... }` (`: ... {
+... }` for a constructor's initializers) and its number of lines. A nested class or enum is shown so too, or as one
+line `N-M class Archive { ... }` when that still leaves more than 30 lines; a data member of more than 3 lines (a
+table's initializer) is its first line and `...`. A note ends it: `body CLASS::NAME` gives a member folded so, with
+the comment above it (`NAME:LINE`, a line of it, picks one of several so named), and `--full` the whole text, as
+`body` gave it before. `members` stays the index without the code: each member on a line, by kind. On the game
+(88f2281d): TrainStop's 825 lines are 186 (8,801 characters instead of 34,141), Train's 1,262 are 245, Inserter's
+2,979 are 457, Character's 4,942 are 850 and LuaEntity's 8,149 are 2,771, 1,549 of them its Lua API comments;
+TrainStopLimitLogic's 147 are 16. A third of an overview's lines are the empty lines between functions, kept as
+written. `body` stops at 400 lines unless `--limit` asks for more, so of Inserter's overview it gives 400 lines and
+says how many are left.
+
 **Answered by the compile server** (server.cpp, queryThroughServer; lsp.cpp, answerQuery and
 Lsp/Queries.hpp): a query is a request of kind 3 to the server of the project's folder and the cell's
 options ([compile-speed.md](compile-speed.md), "The compile server: protocol"), started first when none
@@ -775,8 +812,10 @@ which an agent starts in a project's folder and asks on stdin and stdout, one JS
 (the protocol's versions 2024-11-05 to 2025-11-25 alike: tools alone, answering text, which each of them
 has). `kpp --mcp [--target T] [--configuration C] [--set NAME=VALUE] [--no-server]` serves one cell.
 `initialize` tells the agent what the tools are for and when to prefer them to grep (its instructions),
-`tools/list` gives each tool with its parameters as a JSON Schema (kpp query's option names: `query`,
-`name`, `path`, `line`, `limit`, `what`, `inherited`, `filter`), marked read-only, and each `tools/call` is
+`tools/list` gives each tool with its parameters as a JSON Schema (kpp query's option names: `texts`,
+`names` and `paths`, lists of strings, of which one string is taken as one, as is a request's `query`, `name`
+and `path`, their names of one value before 2026-12-03; rename's `name` and `to`; `line`, `limit`, `what`,
+`inherited`, `filter`, `full`), marked read-only, and each `tools/call` is
 a query of the cell, answered as `kpp query` answers it: through the compile server, which keeps the
 program for the next call and for the next session's, or with `--no-server` in this process, which keeps
 it between calls. The answer is the text `kpp query` prints, with `isError` where it exits with 1 or 2 (no
@@ -795,15 +834,16 @@ add --scope project kpp -- kpp --mcp` writes it):
 listed and called as the SDK expects; the first call 0.33 s (the server started and the program checked),
 the next ones 1 to 16 ms (with `--no-server` 0.19 s, then 0 to 13 ms).
 
-**Tests:** compiler/tests/query: `queries.txt` is a session of 51 queries on `project/` (every tool, names
-of each kind, a test, a fixture's test, two overloads, code the debug configuration does not compile, a
-template no instance uses, an edit that adds an error and one that fixes it, another directory, the
-release configuration, the requests the command line refuses), each answer as `queries.expected` has it;
-`run_query.py` runs it through the compile servers and again with `--no-server` (each query in a copy of
-its own), and both must answer alike (run_tests' `query`; Linux CI's "code queries" step). `mcp.jsonl` is
-a session of 22 messages to `kpp --mcp` (initialize, tools/list, calls of seven of the tools, a cancelled
-request's notification, arguments the tools refuse, an unknown tool and method, a newer protocol version,
-a line that is no JSON, a message with no method, an answer to no request, a batch), sent one at a time,
-each followed by a ping whose answer ends what the server wrote back to it; `mcp.expected` has each line
-and those messages, and the session runs through the compile servers and with `--no-server` alike.
-`--update` writes `queries.expected` and `mcp.expected` from a run.
+**Tests:** compiler/tests/query: `queries.txt` is a session of 100 queries on `project/` (every tool, names of
+each kind, a test, a fixture's test, two overloads, code the debug configuration does not compile, a template
+no instance uses, an edit that adds an error and one that fixes it, another directory, the release
+configuration, several names in one query, a class of more than 60 lines and its overview (Ledger.kpp), a
+friend class, the requests the command line refuses), each answer as `queries.expected` has it; `run_query.py`
+runs it through the compile servers and again with `--no-server` (each query in a copy of its own), and both
+must answer alike (run_tests' `query`; Linux CI's "code queries" step). `mcp.jsonl` is a session of 28
+messages to `kpp --mcp` (initialize, tools/list, calls of ten of the tools, of several names too, a cancelled
+request's notification, arguments the tools refuse, an unknown tool and method, a newer protocol version, a
+line that is no JSON, a message with no method, an answer to no request, a batch), sent one at a time, each
+followed by a ping whose answer ends what the server wrote back to it; `mcp.expected` has each line and those
+messages, and the session runs through the compile servers and with `--no-server` alike. `--update` writes
+`queries.expected` and `mcp.expected` from a run.

@@ -3755,7 +3755,10 @@ namespace
       switch (d->kind)
       {
       case NodeKind::NamespaceDecl: return 3;
-      case NodeKind::ClassDecl: return static_cast<const ClassDecl*>(d)->keyword == Kw::class_ ? 5 : 23;
+      case NodeKind::ClassDecl:
+        if (d->flags & DF_Friend)
+          return 0; // (`friend class Train;` names a class declared elsewhere: no member, symbol or type of its own)
+        return static_cast<const ClassDecl*>(d)->keyword == Kw::class_ ? 5 : 23;
       case NodeKind::EnumDecl: return 10;
       case NodeKind::EnumeratorDecl: return 22;
       case NodeKind::FunctionDecl:
@@ -5649,13 +5652,18 @@ namespace
         return std::string(tool.name) + " takes " + (names.empty() ? std::string("no arguments") : names) + ", not " + name;
       }
       std::string type = p->type;
-      bool fits = type == "string" ? value.kind == Json::String : type == "boolean" ? value.kind == Json::Bool
-                                                                 : value.kind == Json::Number && value.number == double(value.integer());
+      bool fits = type == "string" ? value.kind == Json::String
+                  : type == "strings" ? value.kind == Json::String ||
+                                          (value.kind == Json::Array && !value.items.empty() &&
+                                           std::all_of(value.items.begin(), value.items.end(), [](const Json& item) { return item.kind == Json::String; }))
+                  : type == "boolean" ? value.kind == Json::Bool
+                                      : value.kind == Json::Number && value.number == double(value.integer());
       if (!fits)
       {
         std::string given;
         write(value, given);
-        return std::string(tool.name) + ": " + name + " is " + (type == "integer" ? "an integer" : "a " + type) + ", not " + given;
+        return std::string(tool.name) + ": " + name + " is " +
+               (type == "integer" ? "an integer" : type == "strings" ? "a list of strings, at least one" : "a " + type) + ", not " + given;
       }
       if (p->values && type == "string")
       {
@@ -5668,6 +5676,57 @@ namespace
       if (q.required && !arguments.has(q.name))
         return std::string(tool.name) + (q.positional ? " needs its " + std::string(q.name) : " needs --" + std::string(q.name));
     return std::string();
+  }
+
+  // A request's argument of a parameter by the name it has for one value alone (name for names): the parameter's.
+  void renameAliases(const QueryTool& tool, Json& arguments)
+  {
+    for (const QueryParameter& p : tool.parameters)
+      if (p.alias && !arguments.has(p.name))
+        for (auto& [key, value] : arguments.members)
+          if (key == p.alias)
+            key = p.name;
+  }
+
+  // A strings parameter's values (checkArguments': a list of strings, or one string).
+  std::vector<std::string> stringsOf(const Json& value)
+  {
+    if (value.kind == Json::String)
+      return {value.text};
+    std::vector<std::string> out;
+    for (const Json& item : value.items)
+      out.push_back(item.text);
+    return out;
+  }
+
+  // NAME:LINE as a name and, of several declarations so named, the line of the one meant; any other name as it is.
+  std::string withoutLine(const std::string& written, int64_t& line)
+  {
+    size_t colon = written.rfind(':');
+    if (colon == std::string::npos || colon == 0 || colon + 1 >= written.size() || written[colon - 1] == ':' || written.size() - colon > 10)
+      return written;
+    for (size_t k = colon + 1; k < written.size(); ++k)
+      if (written[k] < '0' || written[k] > '9')
+        return written;
+    line = std::stoll(written.substr(colon + 1));
+    return written.substr(0, colon);
+  }
+
+  // Whether a word of kpp query's command line goes on with the name before it, not a name of its own: after `test`,
+  // `generate`, `suite` or `operator`, and while a `<`, `(` or `[` is open (`test Stacking::Empty`, `Box::operator ==`,
+  // `Pair<i32, f32>::first`).
+  bool continuesName(const std::string& before)
+  {
+    if (before == "test" || before == "generate" || before == "suite")
+      return true;
+    size_t op = before.rfind("operator");
+    if (op != std::string::npos && op + 8 == before.size() && (op == 0 || before[op - 1] == ':'))
+      return true;
+    int open = 0;
+    // (an operator's own `<`, `(` and `[` are not brackets)
+    for (char c : op == std::string::npos ? before : before.substr(0, op))
+      open += c == '<' || c == '(' || c == '[' ? 1 : c == '>' || c == ')' || c == ']' ? -1 : 0;
+    return open > 0;
   }
 }
 
@@ -5686,6 +5745,8 @@ int answerQuery(CompileFunction compile, const std::string& self, const std::vec
   Json args = parser.value();
   if (!parser.ok)
     args = Json();
+  if (args.kind == Json::Object)
+    renameAliases(*known, args);
   if (std::string wrong = checkArguments(*known, args); !wrong.empty())
   {
     answer = wrong;
@@ -5735,26 +5796,53 @@ int answerQuery(CompileFunction compile, const std::string& self, const std::vec
     answered = true;
     Queries q{server, program, folder};
     size_t limit = size_t(std::max<int64_t>(1, number("limit", tool == "find" || tool == "tests" ? 50 : tool == "body" ? 400 : 200)));
-    if (tool == "find")
-      answer = q.find(text("query"), limit, error);
-    else if (tool == "declaration")
-      answer = q.declaration(text("name"), error);
-    else if (tool == "members")
-      answer = q.members(text("name"), args.has("what") ? text("what") : std::string("all"), args["inherited"].boolean, text("filter"), error);
-    else if (tool == "references")
-      answer = q.references(text("name"), number("line", 0), limit, text("access"), error);
-    else if (tool == "callers")
-      answer = q.callers(text("name"), number("line", 0), limit, text("access"), error);
-    else if (tool == "body")
-      answer = q.body(text("name"), number("line", 0), limit, error);
-    else if (tool == "implementations")
-      answer = q.implementations(text("name"), number("line", 0), error);
-    else if (tool == "tests")
-      answer = q.tests(text("name"), number("line", 0), limit, error);
-    else if (tool == "rename")
-      answer = q.rename(text("name"), text("to"), number("line", 0), error);
-    else if (tool == "outline")
-      answer = q.outline(text("path"), error);
+    if (tool == "rename")
+    {
+      int64_t line = number("line", 0);
+      std::string name = withoutLine(text("name"), line);
+      answer = q.rename(name, text("to"), line, error);
+      return;
+    }
+    // Each value of the tool's strings parameter answered in turn, a blank line between; one that fails says why in its
+    // place, and the query fails when all do. The note on the program's errors, which each answer ends with, once at the end.
+    std::vector<std::string> values;
+    for (const QueryParameter& p : known->parameters)
+      if (std::string(p.type) == "strings")
+        values = stringsOf(args[p.name]);
+    std::string note = q.errorsNote();
+    size_t failed = 0;
+    for (size_t k = 0; k < values.size(); ++k)
+    {
+      int64_t line = number("line", 0);
+      std::string value = tool == "find" || tool == "outline" ? values[k] : withoutLine(values[k], line), one, wrong;
+      if (tool == "find")
+        one = q.find(value, limit, wrong, values.size() > 1); // (its lines name no text: several are headed)
+      else if (tool == "declaration")
+        one = q.declaration(value, line, wrong);
+      else if (tool == "members")
+        one = q.members(value, args.has("what") ? text("what") : std::string("all"), args["inherited"].boolean, text("filter"), wrong);
+      else if (tool == "references")
+        one = q.references(value, line, limit, text("access"), wrong);
+      else if (tool == "callers")
+        one = q.callers(value, line, limit, text("access"), wrong);
+      else if (tool == "body")
+        one = q.body(value, line, limit, args["full"].boolean, wrong);
+      else if (tool == "implementations")
+        one = q.implementations(value, line, wrong);
+      else if (tool == "tests")
+        one = q.tests(value, line, limit, wrong);
+      else if (tool == "outline")
+        one = q.outline(value, wrong);
+      if (!wrong.empty())
+        one = wrong, ++failed;
+      if (!note.empty() && one.size() >= note.size() && one.compare(one.size() - note.size(), note.size(), note) == 0)
+        one.erase(one.size() - note.size());
+      answer += (k ? "\n\n" : "") + one;
+    }
+    if (failed && failed == values.size())
+      error = answer, answer.clear();
+    else
+      answer += note;
   });
   if (!answered)
   {
@@ -5794,7 +5882,8 @@ int runQuery(int argc, char** argv, CompileFunction compile)
       fprintf(stderr, "kpp query: %s\n", problem.c_str());
     fprintf(stderr, "usage: kpp query [--target T] [--configuration C] [--set NAME=VALUE] [--no-server] TOOL [WORDS] [--PARAMETER VALUE]...\n"
                     "  in a project's folder (build.kpp) or below it, answered by the cell's compile server (--no-server: by this\n"
-                    "  process); the tools (docs/ide.md, \"Code queries\"):\n");
+                    "  process); NAME... is one name or several, each answered in turn (NAME:LINE: of several declarations so\n"
+                    "  named, the one on that line); the tools (docs/ide.md, \"Code queries\"):\n");
     for (const QueryTool& t : queryTools())
     {
       std::string line = std::string("  ") + t.name;
@@ -5802,7 +5891,8 @@ int runQuery(int argc, char** argv, CompileFunction compile)
       {
         std::string value = p.values ? p.values : std::string(p.type) == "integer" ? "N" : "TEXT";
         std::replace(value.begin(), value.end(), ',', '|');
-        line += p.positional ? " " + std::string(p.name == std::string("path") ? "FILE" : p.name == std::string("query") ? "TEXT" : "NAME")
+        std::string name = p.name;
+        line += p.positional ? " " + std::string(name == "paths" ? "FILE" : name == "texts" ? "TEXT" : "NAME") + (std::string(p.type) == "strings" ? "..." : "")
                 : p.required ? std::string(" --") + p.name + " " + value
                              : std::string(" [--") + p.name + (std::string(p.type) == "boolean" ? "]" : " " + value + "]");
       }
@@ -5874,18 +5964,23 @@ int runQuery(int argc, char** argv, CompileFunction compile)
         positional = &q;
     if (!positional)
       return usage(std::string(tool->name) + " takes no more words: " + a);
-    std::string value = a;
-    // (a file from the current directory, which need not be the project's folder)
-    if (std::string(positional->name) == "path")
+    if (std::string(positional->type) == "strings")
     {
-      if (arguments.has(positional->name))
-        return usage(std::string(tool->name) + " takes one file, not also " + a);
+      // Each word a value, of which a name may have several words (continuesName's); a file from the current directory,
+      // which need not be the project's folder.
+      Json list = arguments.has(positional->name) ? arguments[positional->name] : Json::array();
       std::error_code ec;
-      value = fs::absolute(fs::path(a), ec).lexically_normal().string();
+      if (std::string(positional->name) == "paths")
+        list.push(fs::absolute(fs::path(a), ec).lexically_normal().string());
+      else if (!list.items.empty() && continuesName(list.items.back().text))
+        list.items.back().text += " " + a;
+      else
+        list.push(a);
+      put(positional->name, std::move(list));
+      continue;
     }
-    // (a name or a text of several words: `test Stacking::Empty`, `operator ==`)
-    else if (arguments.has(positional->name))
-      value = arguments[positional->name].text + " " + a;
+    // (a name of several words: `test Stacking::Empty`, `operator ==`)
+    std::string value = arguments.has(positional->name) ? arguments[positional->name].text + " " + a : a;
     put(positional->name, value);
   }
   if (!tool)
@@ -5948,7 +6043,9 @@ namespace
     Json properties = Json::object(), required = Json::array();
     for (const QueryParameter& p : tool.parameters)
     {
-      Json property = Json::object().set("type", p.type).set("description", p.description);
+      Json property = std::string(p.type) == "strings"
+                        ? Json::object().set("type", "array").set("items", Json::object().set("type", "string")).set("minItems", 1).set("description", p.description)
+                        : Json::object().set("type", p.type).set("description", p.description);
       if (p.values)
       {
         Json values = Json::array();
@@ -5983,11 +6080,12 @@ namespace
     "kpp's code queries: the program of this project's folder as the kpp compiler resolved it, asked by name. Prefer them "
     "to reading files and grep: references and callers are the uses the compiler resolved (a text search also finds "
     "comments, strings and other declarations of the name), members lists a class's fields and methods with their "
-    "comments, body gives one function's or class's text with its line numbers, tests the tests that run a function and the "
-    "runner's arguments for them, rename renames a declaration in the files. Names are written as code writes them "
-    "(Inserter, Inserter::update, the tail of a qualified name is enough; a test as `test Name`). Places are path:line, "
-    "from the project's folder. Every answer is of the files as they are now: the first query checks the program (as "
-    "long as a check of it takes), the next ones only what changed.";
+    "comments, body gives a function's text with its line numbers (a long class's as an overview, its longer functions "
+    "folded), tests the tests that run a function and the runner's arguments for them, rename renames a declaration in "
+    "the files. Names are written as code writes them (Inserter, Inserter::update, the tail of a qualified name is enough; "
+    "a test as `test Name`), and a tool takes several in one call (names: a list), each answered in turn: ask for all the "
+    "names you need at once. Places are path:line, from the project's folder. Every answer is of the files as they are "
+    "now: the first query checks the program (as long as a check of it takes), the next ones only what changed.";
 }
 
 int runMcpServer(int argc, char** argv, CompileFunction compile)
