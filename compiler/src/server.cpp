@@ -2350,6 +2350,10 @@ int runServer(const char* key, const char* origin, const char* stamp, CompileFun
     }
     touchRecord(key);
     bool goOn = !connected || serveClient(pipe, compile);
+    // DisconnectNamedPipe drops what the client has not read yet: a build's answer() waits for it, but a query's answer
+    // did not, and its client, missing the exit frame, answered again in its own process (Windows CI, 2026-12-03).
+    if (connected)
+      FlushFileBuffers(pipe);
     DisconnectNamedPipe(pipe);
     lastActivity = nowSeconds();
     touchRecord(key);
