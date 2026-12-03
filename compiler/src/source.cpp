@@ -601,7 +601,7 @@ std::filesystem::path defaultSysroot(const std::filesystem::path& compiler, cons
     // The host's own platform (a Linux kpp building for Linux) with no sysroot beside kpp: the
     // host's own system is the sysroot, as a native clang takes it (thread E, 2026-11-06).
     Target host = hostTarget();
-    if (!host.windows() && std::string(platformOf(host.os).name) + "-" + host.archName() == name && std::filesystem::is_directory("/usr/include", ec))
+    if (!host.windows() && std::string(platformOf(host).name) + "-" + host.archName() == name && std::filesystem::is_directory("/usr/include", ec))
     {
       if (what)
         *what = "the host's own system";
@@ -618,7 +618,8 @@ std::filesystem::path defaultSysroot(const std::filesystem::path& compiler, cons
   return root;
 }
 
-std::string macSdk(const std::string& given, bool* asked)
+// (xcrunSdk: xcrun's name of the SDK wanted, Target::appleSdk: macosx, iphoneos or iphonesimulator)
+std::string macSdk(const std::string& given, bool* asked, const char* xcrunSdk)
 {
   if (asked)
     *asked = false;
@@ -631,7 +632,7 @@ std::string macSdk(const std::string& given, bool* asked)
   if (asked)
     *asked = true;
   std::string sdk;
-  if (FILE* pipe = host::openPipe("xcrun --sdk macosx --show-sdk-path 2>/dev/null", "r"))
+  if (FILE* pipe = host::openPipe(std::string("xcrun --sdk ") + xcrunSdk + " --show-sdk-path 2>/dev/null", "r"))
   {
     char line[4096] = {};
     if (fgets(line, sizeof line, pipe))
@@ -641,8 +642,10 @@ std::string macSdk(const std::string& given, bool* asked)
   return sdk;
 }
 
-std::string macSdkProblem(const std::string& sdk, const char* arch)
+// (system: what the SDK's libraries must be for, as a text stub names it: macos, ios or ios-simulator)
+std::string macSdkProblem(const std::string& sdk, const char* arch, const char* system)
 {
+  bool macos = std::string(system) == "macos";
   namespace fs = std::filesystem;
   std::error_code ec;
   fs::path root(sdk);
@@ -650,7 +653,7 @@ std::string macSdkProblem(const std::string& sdk, const char* arch)
     return "there is no directory " + sdk;
   std::string settings;
   if (!readFile(root / "SDKSettings.json", settings))
-    return sdk + " has no SDKSettings.json: it is no macOS SDK";
+    return sdk + " has no SDKSettings.json: it is no " + (macos ? "macOS" : "iOS") + " SDK";
   // ({"CanonicalName":"macosx11.0", ..., "Version":"11.0", ...})
   size_t at = settings.find("\"Version\"");
   if (at != std::string::npos)
@@ -660,7 +663,7 @@ std::string macSdkProblem(const std::string& sdk, const char* arch)
   if (at == std::string::npos || settings[at] != '"' || at + 1 >= settings.size() || !isdigit((unsigned char)settings[at + 1]))
     return "its SDKSettings.json names no version";
   std::string version = settings.substr(at + 1, settings.find('"', at + 1) - at - 1);
-  if (atoi(version.c_str()) < 11)
+  if (macos && atoi(version.c_str()) < 11)
     return "it is version " + version + ", older than 11.0";
   if (!fs::is_regular_file(root / "usr" / "include" / "stdio.h", ec))
     return "it has no usr/include/stdio.h";
@@ -669,7 +672,8 @@ std::string macSdkProblem(const std::string& sdk, const char* arch)
     return "it has no usr/lib/libSystem.tbd";
   // The architectures it links for: a text stub's `targets: [ x86_64-macos, arm64-macos, arm64e-macos ]`
   // (version 4; a long list goes on over lines), or `archs: [ x86_64, arm64e ]` (version 3).
-  std::string want = arch, wantTarget = want + "-macos";
+  // (an iOS SDK's stubs are version 4's: `targets: [ arm64-ios, arm64e-ios ]`, the simulator's `arm64-ios-simulator`)
+  std::string want = macos ? std::string(arch) : std::string(), wantTarget = std::string(arch) + "-" + system;
   for (const char* key : {"targets:", "archs:"})
     for (size_t at = tbd.find(key); at != std::string::npos; at = tbd.find(key, at + 1))
     {
@@ -690,7 +694,7 @@ std::string macSdkProblem(const std::string& sdk, const char* arch)
           word += c;
       }
     }
-  return "its usr/lib/libSystem.tbd lists no " + want + " (it is for other processors)";
+  return "its usr/lib/libSystem.tbd lists no " + (macos ? want : wantTarget) + (macos ? " (it is for other processors)" : " (it is another system's SDK)");
 }
 
 namespace

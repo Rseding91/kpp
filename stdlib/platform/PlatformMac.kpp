@@ -1,4 +1,4 @@
-requires config::platform == Platform::Mac;
+requires config::platform == Platform::Mac || config::platform == Platform::IOS;
 // What macOS's C library (libSystem) has its own way in the platform layer (PlatformPosix.kpp;
 // PlatformLinux.kpp, PlatformFreeBSD.kpp), the same on arm64 and x86-64: the values of the SDK's
 // headers (sys/_pthread/_pthread_types.h, pthread/pthread_impl.h, sys/stat.h with 64-bit inodes,
@@ -27,10 +27,27 @@ namespace posix
 
 namespace platform
 {
-  // The check behind clang's __builtin_available, compiler-rt's, which the link's clang brings on a Mac
-  // (libclang_rt.osx.a; platform 1 is macOS): it asks the system once and compares.
-  extern "C" i32 __isPlatformVersionAtLeast(u32 platform, u32 major, u32 minor, u32 patch);
-  bool macosAtLeast(i32 major, i32 minor, i32 patch) { return __isPlatformVersionAtLeast(1, u32(major), u32(minor), u32(patch)) != 0; }
+  // The system's own check of its version (libSystem's, there from macOS 10.15 and iOS 13: on every system
+  // kpp builds for), the one compiler-rt's __isPlatformVersionAtLeast calls behind clang's
+  // __builtin_available. Called itself: an LLVM toolchain brings compiler-rt's function for macOS and not
+  // for iOS ("undefined symbol: __isPlatformVersionAtLeast" in an iOS link with lld, CI's Mac, 2026-12-03).
+  // A system is 1 for macOS and 2 for iOS (in its simulator too), a version major << 16 | minor << 8 | patch.
+  struct AvailabilityVersion
+  {
+    u32 system = 0;
+    u32 version = 0;
+  };
+
+  extern "C" bool _availability_version_check(u32 count, AvailabilityVersion* versions);
+
+  bool systemAtLeast(u32 system, i32 major, i32 minor, i32 patch)
+  {
+    AvailabilityVersion wanted(system, (u32(major) << 16) | ((u32(minor) & 255) << 8) | (u32(patch) & 255));
+    return _availability_version_check(1, &wanted);
+  }
+
+  bool macosAtLeast(i32 major, i32 minor, i32 patch) { return systemAtLeast(1, major, minor, patch); }
+  bool iosAtLeast(i32 major, i32 minor, i32 patch) { return systemAtLeast(2, major, minor, patch); }
 
   // The clocks' ids (time.h's clockid_t; clock_gettime is there from macOS 10.12).
   const i32 clockRealtime = 0;

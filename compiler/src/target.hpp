@@ -49,6 +49,13 @@ struct Target
   bool gnu = false;
   // --via-cpp (docs/cpp-backend.md): the modules are written as C++ and compiled by the target's C++ compiler.
   bool cpp = false;
+  // iOS (design.md, "iOS as a target"): Apple's system on a phone or a tablet, or its simulator on a Mac. Its os
+  // is Mac, since everything under the program is macOS's (Mach-O, the same C library, the same ABI on arm64):
+  // mac() is true for it. What differs is the SDK, the triple, config::platform (Platform::IOS) and that a
+  // Mac does not run its programs directly.
+  bool ios = false;
+  bool simulator = false;
+  const char* appleSdk() const { return !ios ? "macosx" : simulator ? "iphonesimulator" : "iphoneos"; } // xcrun's name of its SDK
 };
 
 // The platforms' names, one table (thread J's refactoring list, 2026-11-05): config::platform's
@@ -61,11 +68,13 @@ struct PlatformName
   const char* enumerator;
   const char* name;
 };
-inline constexpr PlatformName platformNames[] = {{"Windows", "windows"}, {"Linux", "linux"}, {"Mac", "mac"}, {"FreeBSD", "freebsd"}};
+inline constexpr PlatformName platformNames[] = {{"Windows", "windows"}, {"Linux", "linux"}, {"Mac", "mac"}, {"FreeBSD", "freebsd"}, {"IOS", "ios"}};
 inline const PlatformName& platformOf(Target::Os os)
 {
   return platformNames[os == Target::Os::Linux ? 1 : os == Target::Os::Mac ? 2 : os == Target::Os::FreeBSD ? 3 : 0];
 }
+// A target's platform: its system's, but iOS for an iOS target (whose os is Mac).
+inline const PlatformName& platformOf(const Target& target) { return target.ios ? platformNames[4] : platformOf(target.os); }
 // config::arch's enumeration (Arch::X86_64, <config> declares it in this order).
 inline constexpr const char* archEnumerators[] = {"X86_64", "Arm64"};
 
@@ -106,6 +115,20 @@ inline bool targetNamed(std::string_view name, Target& out, std::string& why)
     out = t;
     return true;
   }
+  // iOS: arm64, from iOS 15.0, on a device (ios) or in the simulator of an Apple Silicon Mac (ios-simulator),
+  // built against the iOS SDK of that kind. A triple names which (`-simulator`); the oldest system is kpp's.
+  if (name == "ios" || name == "ios-simulator" || name.starts_with("arm64-apple-ios") || name.starts_with("aarch64-apple-ios"))
+  {
+    t.os = Target::Os::Mac;
+    t.arch = Target::Arch::Arm64;
+    t.ios = true;
+    t.simulator = name == "ios-simulator" || name.ends_with("-simulator");
+    t.name = t.simulator ? "ios-simulator" : "ios";
+    t.triple = t.simulator ? "arm64-apple-ios15.0-simulator" : "arm64-apple-ios15.0";
+    t.dataLayout = "e-m:o-i64:64-i128:128-n32:64-S128-Fn32";
+    out = t;
+    return true;
+  }
   // macOS (stage 8): arm64 from macOS 11.0, x86-64 from 10.15 (design.md Q6), built against a macOS SDK
   // the user supplies (--sysroot or SDKROOT, checked by the driver: checkMacSdk). A triple names the
   // architecture; the oldest system is kpp's whatever version it says.
@@ -140,7 +163,7 @@ inline bool targetNamed(std::string_view name, Target& out, std::string& why)
     out = t;
     return true;
   }
-  why = "is no target kpp knows (windows, windows-gnu, linux, linux-arm64, freebsd, macos, macos-x64)";
+  why = "is no target kpp knows (windows, windows-gnu, linux, linux-arm64, freebsd, macos, macos-x64, ios, ios-simulator)";
   return false;
 }
 

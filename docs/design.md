@@ -7264,8 +7264,9 @@ everything). kovarex, 2026-11-25, after the options were laid out: "Ok, so do it
   itself. docs/build.md, "C and C++ libraries" and "Steps after the build".
 - **The system's version (decided by kovarex, 2026-12-03: "yea, the name is ok"):** clang's
   `__builtin_available(macOS 10.15, *)` is the library's `std::osAtLeast(std::MacOS(10, 15))`: true on macOS of
-  that version or later and on every other system, the same run-time check on a Mac (compiler-rt's, which the
-  link's clang brings), the constant `true` elsewhere. iOS becomes a second argument with the iOS target. The
+  that version or later and on every other system, the system's own check on a Mac and on iOS (libSystem's
+  `_availability_version_check`, which compiler-rt's function behind clang's form calls too), the constant
+  `true` elsewhere. iOS becomes a second argument with the iOS target. The
   game's Metal back end asks 21 times, 13 of which decide something on an Intel Mac. docs/stdlib/osversion.md;
   spec library/os_at_least.
 - **Apple's C framework headers through the C import (2026-12-03):** the first imports on CI's Mac
@@ -7280,6 +7281,34 @@ everything). kovarex, 2026-11-25, after the options were laid out: "Ok, so do it
   Tested by ci.yml's macos_host job, step "Apple's framework headers through the C import".
 - Tested by ci.yml's macos_host job, step "Xcode's tools for what is not kpp code", and tests/toolchain.ps1
   (the option on Windows is an error).
+
+### iOS as a target (2026-12-03)
+
+A Factorio Mac developer's port needs it (2026-11-23), and kovarex asked for as much of the Apple work as
+can be done before more questions go to him (2026-12-03). Proposed to kovarex the same day; the names and
+the oldest system are his to change.
+- **Two targets:** `--target ios` (a device: `arm64-apple-ios15.0`) and `--target ios-simulator` (the
+  simulator of an Apple Silicon Mac: `arm64-apple-ios15.0-simulator`). No x86-64 simulator. The oldest iOS
+  is 15.0 until the port says otherwise (one line, target.hpp).
+- **One platform in the code:** `config::platform == Platform::IOS` for both, in kpp code and in build.kpp
+  (`source(..., Platform::IOS)`); macOS stays `Platform::Mac`. Under the program iOS is macOS's system (Mach-O,
+  libSystem, the same arm64 ABI), so the compiler's target is macOS's with a flag (Target::ios), and the
+  library's macOS layer serves both (`requires config::platform == Platform::Mac || config::platform ==
+  Platform::IOS`).
+- **The SDK** is the iOS one of that kind: `--sysroot`, else SDKROOT, else on a Mac `xcrun --sdk iphoneos` or
+  `iphonesimulator`; one that is another system's is an error by name (its libSystem.tbd lists no arm64-ios).
+- **What kpp makes** is the executable, as elsewhere, with either toolchain (lld, or `--toolchain xcode`). The
+  app around it, its signature for a device and the store are Xcode's, which links kpp's objects itself or
+  takes the executable. Objective-C sources and frameworks are as on a Mac (UIKit in place of AppKit).
+- **`--run` is an error:** no Mac runs an iOS program directly. In a simulator it runs through Apple's
+  `xcrun simctl spawn`, which CI does.
+- **The system's version:** `std::osAtLeast(std::IOS(15))`, and `std::osAtLeast(std::MacOS(10, 15),
+  std::IOS(13))` for both.
+- Tested by ci.yml's macos_host job, step "iOS, on a device and in the simulator" (both targets with both
+  toolchains: linked, the Mach-O's platform 2 and 7; the simulator's program run in one), and spec
+  library/os_at_least.
+- **Not yet:** a universal iOS build is not needed (one processor); a static library or objects alone for
+  Xcode to link (`--defer-link` writes the link command); the test runner in the simulator; sanitizers.
 
 ### Questions for kovarex
 

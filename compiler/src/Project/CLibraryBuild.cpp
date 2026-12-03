@@ -38,7 +38,7 @@ namespace projects
       std::string why;
       targetNamed("windows-gnu", target, why);
     }
-    out.platform = platformOf(target.os).name;
+    out.platform = platformOf(target).name;
     // (windows-gnu's triple said: a Linux host's llvm-mingw clang targets Linux by default)
     out.gnu = target.gnu;
     if (target.gnu)
@@ -47,7 +47,7 @@ namespace projects
     {
       out.triple = target.triple;
       out.sysrootName = out.platform + "-" + target.archName();
-      out.sysroot = target.mac()        ? macSdk(sysroot) // (--sysroot, SDKROOT, or on a Mac its own)
+      out.sysroot = target.mac()        ? macSdk(sysroot, nullptr, target.appleSdk()) // (--sysroot, SDKROOT, or on a Mac its own)
                     : !sysroot.empty() ? sysroot
                                        : defaultSysroot(compilerPath(), out.sysrootName.c_str()).string();
     }
@@ -154,7 +154,7 @@ namespace projects
   {
     // (a Mac's Objective-C++ files are C++ files too)
     std::vector<std::string> cppExtensions = {".cc", ".cpp"};
-    if (platform == "mac")
+    if (platform == "mac" || platform == "ios")
       cppExtensions.push_back(".mm");
     if ((platform == "windows" && !gnu) || !forPlatform(c.prebuilt, platform).empty())
       return {};
@@ -164,7 +164,7 @@ namespace projects
         (void)file;
         if (platform == "freebsd")
           return {"-lc++", "-lcxxrt"};
-        if (platform == "mac")
+        if (platform == "mac" || platform == "ios")
           return {"-lc++"};
         if (platform == "windows")
           return {"-l:libc++.a", "-l:libunwind.a"};
@@ -367,7 +367,7 @@ namespace projects
       // A build for macOS takes Objective-C and Objective-C++ files too (.m, .mm: SDL3's Cocoa files, a
       // program's own way into AppKit); for another platform they are no sources, as a .h is none.
       std::vector<std::string> extensions = {".c", ".cc", ".cpp"};
-      if (platform == "mac")
+      if (platform == "mac" || platform == "ios")
         extensions.insert(extensions.end(), {".m", ".mm"});
       for (const std::string& s : sourceEntries)
         for (const fs::path& file : collectFiles(rooted(root, s), extensions))
@@ -376,7 +376,7 @@ namespace projects
       if (sources.empty())
       {
         fprintf(stderr, "error: the C library %s has no .c, .cc or .cpp file in its sources%s\n", c.name.c_str(),
-                platform == "mac" ? " (nor a .m or .mm one)" : "");
+                platform == "mac" || platform == "ios" ? " (nor a .m or .mm one)" : "");
         return false;
       }
       // The flags of every object: Factorio's prebuilt libraries' (/O2 /MT, no stack cookies as in

@@ -96,7 +96,7 @@ namespace projects
     return target;
   }
 
-  std::string targetPlatform(const Program& p, const Request& request) { return platformOf(programTarget(p, request).os).name; }
+  std::string targetPlatform(const Program& p, const Request& request) { return platformOf(programTarget(p, request)).name; }
 
   // The executable a cell builds: build\CONFIGURATION\NAME.exe, NAME alone for Linux and FreeBSD.
   fs::path exeOf(const fs::path& root, const Program& p, const Request& request)
@@ -181,7 +181,7 @@ namespace projects
       args.push_back("--lib"), args.push_back("-l" + name);
     // Apple's frameworks (Executable::framework, weakFramework): a build for macOS links them, by the
     // linker's own options (lld's and Apple's linker's alike); no other build does.
-    if (platform == "mac")
+    if (platform == "mac" || platform == "ios")
     {
       for (const std::string& name : p.frameworks)
         args.push_back("--lib"), args.push_back("-Wl,-framework," + name);
@@ -373,9 +373,9 @@ namespace projects
       return 1;
     }
     // (Xcode's tools build for a Mac: said before the C libraries compile with them)
-    if (std::string platform = targetPlatform(p, request); xcodeToolchain() && platform != "mac")
+    if (std::string platform = targetPlatform(p, request); xcodeToolchain() && platform != "mac" && platform != "ios")
     {
-      fprintf(stderr, "error: %s (%s): --toolchain xcode builds for macOS (--target macos, macos-x64), not for %s\n", p.name.c_str(),
+      fprintf(stderr, "error: %s (%s): --toolchain xcode builds for macOS and iOS (--target macos, macos-x64, ios, ios-simulator), not for %s\n", p.name.c_str(),
               p.configuration.c_str(), platform.c_str());
       return 1;
     }
@@ -951,7 +951,7 @@ namespace projects
     // (run.cpp), never a build that then fails to start an ELF. Only with --run, whose one cell this
     // reads: a library project's build has none (`kpp` in a library's directory read the first of none).
     if (request.run)
-      if (Target t = programTarget(*chosen[0], request); t.os != hostTarget().os || t.arch != hostTarget().arch)
+      if (Target t = programTarget(*chosen[0], request); t.os != hostTarget().os || t.arch != hostTarget().arch || t.ios) // (an iOS program runs on no Mac)
       {
         fprintf(stderr, "error: %s %s is built for %s, which does not run on this machine: build it without --run (%s)\n",
                 chosen[0]->name.c_str(), chosen[0]->configuration.c_str(), t.name.c_str(),

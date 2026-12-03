@@ -908,6 +908,8 @@ Platform kppTargetPlatform(std::StringView name)
     return Platform::Linux;
   if (name == "freebsd" || name.startsWith("x86_64-unknown-freebsd"))
     return Platform::FreeBSD;
+  if (name == "ios" || name == "ios-simulator" || name.startsWith("arm64-apple-ios") || name.startsWith("aarch64-apple-ios"))
+    return Platform::IOS;
   bool apple = name.find("-apple-macos") != std::StringView::npos || name.find("-apple-darwin") != std::StringView::npos;
   if (name == "macos" || name == "macos-x64" ||
       (apple && (name.startsWith("arm64-") || name.startsWith("aarch64-") || name.startsWith("x86_64-"))))

@@ -583,7 +583,7 @@ int compile(int argc, char** argv)
     // --toolchain xcode is a Mac's for a macOS target: said before anything about another target's tools.
     if (xcodeToolchain() && !options.target.mac())
     {
-      fprintf(stderr, "--toolchain xcode builds for macOS (--target macos, macos-x64), not for %s: Xcode's clang and Apple's linker are a Mac's\n",
+      fprintf(stderr, "--toolchain xcode builds for macOS and iOS (--target macos, macos-x64, ios, ios-simulator), not for %s: Xcode's clang and Apple's linker are a Mac's\n",
               options.target.name.c_str());
       return 2;
     }
@@ -606,33 +606,37 @@ int compile(int argc, char** argv)
     {
       // (on a Mac without either, the Mac's own SDK, as a Linux kpp takes the Linux system it runs on)
       bool asked = false;
-      options.sysroot = macSdk(options.sysroot, &asked);
-      std::string problem = !options.sysroot.empty() ? macSdkProblem(options.sysroot, options.target.archName())
+      const char* system = !options.target.ios ? "macos" : options.target.simulator ? "ios-simulator" : "ios";
+      // (what the messages below call it: an iOS target's is the iPhoneOS or the iPhoneSimulator SDK)
+      std::string wanted = !options.target.ios ? "a macOS SDK, version 11.0 or newer"
+                                               : std::string("an iOS SDK (xcrun's ") + options.target.appleSdk() + ")";
+      options.sysroot = macSdk(options.sysroot, &asked, options.target.appleSdk());
+      std::string problem = !options.sysroot.empty() ? macSdkProblem(options.sysroot, options.target.archName(), system)
                             : asked                  ? "none was given (neither --sysroot nor SDKROOT), and `xcrun --show-sdk-path` named none"
                                                      : "none was given (neither --sysroot nor SDKROOT)";
       if (!problem.empty() && asked)
       {
         fprintf(stderr,
-                "--target %s needs a macOS SDK, version 11.0 or newer: %s.\n"
+                "--target %s needs %s: %s.\n"
                 "  Install Apple's Command Line Tools (`xcode-select --install`) or Xcode, or give one: --sysroot DIR, or the\n"
                 "  environment variable SDKROOT.\n",
-                options.target.name.c_str(), problem.c_str());
+                options.target.name.c_str(), wanted.c_str(), problem.c_str());
         return 2;
       }
       if (!problem.empty())
       {
         fprintf(stderr,
-                "--target %s needs a macOS SDK, version 11.0 or newer: %s.\n"
+                "--target %s needs %s: %s.\n"
                 "  A macOS SDK is a directory such as MacOSX.sdk. On a Mac, `xcrun --show-sdk-path` prints the one that Xcode or the\n"
                 "  Command Line Tools installed; copy that directory to this machine.\n"
                 "  Then give it to kpp: --sysroot DIR, or the environment variable SDKROOT.\n",
-                options.target.name.c_str(), problem.c_str());
+                options.target.name.c_str(), wanted.c_str(), problem.c_str());
         return 2;
       }
     }
     if (options.target.posix() && options.sysroot.empty())
     {
-      std::string name = std::string(platformOf(options.target.os).name) + "-" + options.target.archName();
+      std::string name = std::string(platformOf(options.target).name) + "-" + options.target.archName();
       std::filesystem::path beside = defaultSysroot(compilerPath(), name.c_str());
       if (!beside.empty())
         options.sysroot = beside.string();
@@ -674,7 +678,7 @@ int compile(int argc, char** argv)
     }
 #endif
     // config::platform is the target's.
-    const char* platform = platformOf(options.target.os).enumerator;
+    const char* platform = platformOf(options.target).enumerator;
     if (!options.configValues.count("platform"))
       options.configValues["platform"] = parseConfigValue(platform);
     else if (options.configValues["platform"].text != platform)

@@ -1,9 +1,17 @@
 // Whether the system the program runs on is a version or later (docs/stdlib/osversion.md): what C, C++ and
-// Objective-C code for Apple's systems writes `__builtin_available(macOS 10.15, *)` and `@available` for,
-// before it touches something an older system has not got. The check is the platform's (PlatformMac.kpp).
+// Objective-C code for Apple's systems writes `__builtin_available(macOS 10.15, iOS 13, *)` and `@available`
+// for, before it touches something an older system has not got. The check is the platform's (PlatformMac.kpp).
 
 // macOS MAJOR.MINOR.PATCH: `std::MacOS(10, 15)`, `std::MacOS(11)`.
 struct MacOS
+{
+  i32 major = 0;
+  i32 minor = 0;
+  i32 patch = 0;
+};
+
+// iOS MAJOR.MINOR.PATCH: `std::IOS(13)`, `std::IOS(15, 4)`.
+struct IOS
 {
   i32 major = 0;
   i32 minor = 0;
@@ -17,4 +25,22 @@ bool osAtLeast([[maybe_unused]] MacOS version)
   if constexpr (config::platform != Platform::Mac)
     return true;
   return platform::macosAtLeast(version.major, version.minor, version.patch);
+}
+
+// The same for iOS, in its simulator too.
+bool osAtLeast([[maybe_unused]] IOS version)
+{
+  if constexpr (config::platform != Platform::IOS)
+    return true;
+  return platform::iosAtLeast(version.major, version.minor, version.patch);
+}
+
+// Both named: macOS's version on macOS, iOS's on iOS, true on every other system.
+bool osAtLeast([[maybe_unused]] MacOS mac, [[maybe_unused]] IOS ios)
+{
+  if constexpr (config::platform == Platform::Mac)
+    return platform::macosAtLeast(mac.major, mac.minor, mac.patch);
+  if constexpr (config::platform == Platform::IOS)
+    return platform::iosAtLeast(ios.major, ios.minor, ios.patch);
+  return true;
 }

@@ -1385,6 +1385,74 @@ jobs:
           done
           exit $failed
 
+      # iOS as a target (design.md, "iOS as a target"): a program with an exception, a thread_local, a C
+      # import and the system's version, built for a device (--target ios: linked, its Mach-O for iOS) and for
+      # the simulator (--target ios-simulator: run in one, when the runner has a device to start), with both
+      # toolchains; and --run refused, since no Mac runs it directly.
+      - name: iOS, on a device and in the simulator
+        run: |
+          kpp="$GITHUB_WORKSPACE/compiler/build/kpp"
+          rm -rf /tmp/ios && mkdir -p /tmp/ios && cd /tmp/ios
+          {
+            echo 'extern "C" import "math.h";'
+            echo 'thread_local i32 counter = 0;'
+            echo 'void fail(i32 value)'
+            echo '{'
+            echo '  if (value > 2)'
+            echo '    throw std::RuntimeError("too large");'
+            echo '}'
+            echo 'int main(int argc, char** argv)'
+            echo '{'
+            echo '  ++counter;'
+            echo '  try'
+            echo '  {'
+            echo '    fail(argc + 2);'
+            echo '  }'
+            echo '  catch (const std::Exception& e)'
+            echo '  {'
+            echo '    std::println("caught ", e.what());'
+            echo '  }'
+            echo '  std::println("hello ", config::platform == Platform::IOS ? "ios " : "other ", counter, " ", i32(floor(2.5)), " ",'
+            echo '               std::osAtLeast(std::IOS(15)), " ", std::osAtLeast(std::MacOS(999), std::IOS(999)));'
+            echo '  return 0;'
+            echo '}'
+          } > main.kpp
+          set +e
+          failed=0
+          for toolchain in "" "--toolchain xcode"; do
+            for target in ios ios-simulator; do
+              what="$target $toolchain"
+              rm -f app
+              out=$("$kpp" $toolchain --target $target --exe /tmp/ios/app main.kpp 2>&1)
+              code=$?
+              echo "$out" | grep -e '^toolchain:' -e '^clang:' -e error
+              [ $code -eq 0 ] && [ -f app ] || { echo "FAIL $what: exit $code"; echo "$out" | tail -n 30; failed=1; continue; }
+              platform=$(otool -l app | grep -A3 LC_BUILD_VERSION | awk '$1=="platform" {print $2}')
+              echo "$what: Mach-O platform $platform, oldest system $(otool -l app | grep -A4 LC_BUILD_VERSION | awk '$1=="minos" {print $2}')"
+              if [ "$target" = ios ]; then want=2; else want=7; fi
+              [ "$platform" = "$want" ] || { echo "FAIL $what: its Mach-O platform is $platform, not $want"; failed=1; }
+              cp app "app-$target${toolchain:+-xcode}"
+            done
+          done
+          out=$("$kpp" --target ios-simulator --run main.kpp 2>&1)
+          echo "$out" | tail -n 1
+          echo "$out" | grep -q "does not run on this machine" || { echo "FAIL: --run of an iOS program was not refused"; failed=1; }
+          # In a simulator, when this runner has a device to start (its programs run from the Mac's own files).
+          udid=$(xcrun simctl list devices available 2>/dev/null | grep -E 'iPhone' | head -n 1 | grep -oE '[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}')
+          if [ -n "$udid" ] && xcrun simctl boot "$udid" && xcrun simctl bootstatus "$udid" -b > /dev/null 2>&1; then
+            for app in app-ios-simulator app-ios-simulator-xcode; do
+              ran=$(xcrun simctl spawn "$udid" "/tmp/ios/$app" 2>&1)
+              echo "$app in the simulator: $ran"
+              [ "$(echo "$ran" | tail -n 1)" = "hello ios 1 2 true false" ] || { echo "FAIL $app: not hello ios 1 2 true false"; failed=1; }
+              echo "$ran" | grep -q "caught too large" || { echo "FAIL $app: the exception was not caught"; failed=1; }
+            done
+            xcrun simctl shutdown "$udid" > /dev/null 2>&1
+          else
+            echo "no simulator device could be started on this runner (udid '$udid'): the programs were built and linked, not run"
+            xcrun simctl list devices available 2>&1 | head -n 20
+          fi
+          exit $failed
+
       # (the server's log is in the user's temporary directory, $TMPDIR on a Mac)
       - name: the compile server
         run: |

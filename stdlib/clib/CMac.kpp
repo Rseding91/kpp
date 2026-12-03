@@ -1,4 +1,4 @@
-requires config::platform == Platform::Mac;
+requires config::platform == Platform::Mac || config::platform == Platform::IOS;
 // What macOS's C library has its own way (CWindows.kpp, CLinux.kpp, CFreeBSD.kpp for the others).
 
 // FILE as macOS's stdio.h names it, `typedef struct __sFILE { ... } FILE;`: declared, not defined, so a
