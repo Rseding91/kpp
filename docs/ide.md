@@ -701,8 +701,12 @@ it only through such a call is counted apart, with the call nearest to the decla
 running Inserter::update`), for the game's tests that run its update loop reach every entity's update that way.
 The tests too many to list (more than `--limit`) are given by suite, `Inserter 76 of 100`. Of those and of the
 tests through a virtual call, those whose code, or a function of their suite's they call, names the class (the
-declaration's, or the override's that the virtual call runs, or one derived from it) are listed as the likeliest
-to run it: code that runs for the objects there are (an entity's update, a train's) runs where a test made one.
+declaration's, or one derived from it) are listed as the likeliest to run it: code that runs for the objects there
+are (an entity's update, a train's) runs where a test made one. Through a virtual call, the class is the override's
+that the call runs when that is the same object's (the declaration's class or one derived from it:
+`Entity::getPictureBox` through `SpiderVehicle::getPictureBox`) or the declaration is in no class; not another
+object's (`TrainStop::setPriority` through a `Character`'s override, which every test with a player has: the
+likeliest were 161 tests that name TrainStop, TestScenarioGui or Character, and are the 129 that name TrainStop).
 A use in a global's initializer, which runs before the tests (or takes a function to call later), is a note.
 Then the test runner's arguments that run them (tests.cpp, its command line): a `--filter` of each test's name,
 `Suite.Name`, `"> name"` outside a suite (the runner's `FILE > name`), `Suite.Generator.` for a generator's tests,
@@ -714,7 +718,7 @@ On the game (as below, the server running): `tests Inserter::setHandPosition` 3 
 `tests Inserter::handHeight` 4, and 7,797 through a call of a virtual function, of which 256 name Inserter, in
 2.3 s; `tests Inserter::moveHandTo` none but through `UpdatableEntity::update`'s calls (7,788 tests and 13
 generators), of which 260 name Inserter (76 of the Inserter suite's 100), their filters in 3 runs, in 4.2 s; `tests Train::update` 6,214 tests and 12 generators through the
-trains' loop, which every test that updates the game runs, of which 267 name Train, in 4 runs, in 2.2 s;
+trains' loop, which every test that updates the game runs, of which 176 name Train, in 2 runs, in 2.1 s;
 `tests MapPosition` 7,782 tests and 13 generators: run them all, in 4.7 s. What the compiler cannot tell is which
 objects a test makes: a coverage run with `--coverage-tests` (design.md 28) records which tests ran each place.
 

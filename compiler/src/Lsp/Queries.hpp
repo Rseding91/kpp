@@ -1457,8 +1457,10 @@ struct Queries
     }
     // Code reached by every test that runs the game's loop runs for the objects there are: of the tests too many to
     // list and those through a virtual call, those whose code, or their suite's that they call, names the class of what
-    // was named (a member's, a class itself) or of the override the virtual call runs, or one derived from it, are the
-    // likeliest to run it.
+    // was named (a member's, a class itself), or one derived from it, are the likeliest to run it. Through a virtual
+    // call, the class of the override it runs instead when that is the same object's (the class named, or one derived
+    // from it: Entity::getPictureBox through SpiderVehicle's) or nothing was named in a class (a function's): not when
+    // it is another's (TrainStop::setPriority through a Character's, which every test with a player has).
     std::vector<const Reached*> considered = direct.size() > limit ? direct : std::vector<const Reached*>();
     considered.insert(considered.end(), throughVirtual.begin(), throughVirtual.end());
     Decl* own = nullptr;
@@ -1466,6 +1468,13 @@ struct Queries
       own = d;
     else if (Decl* cls = global.owningClass(d))
       own = this->server.canonical(global, cls);
+    std::set<Decl*> ownFamily; // (own and the classes derived from it)
+    if (own)
+    {
+      ownFamily.insert(own);
+      for (ClassDecl* derived : this->server.derivedOf(this->program, own))
+        ownFamily.insert(this->server.canonical(global, derived));
+    }
     std::map<Decl*, std::set<std::string>> naming; // by class
     std::vector<const Reached*> likely;
     std::vector<std::string> classes;
@@ -1474,7 +1483,8 @@ struct Queries
       Decl* cls = own;
       if (r->virtualCalls)
         if (Decl* runs = global.owningClass(steps[r->decl].runs))
-          cls = this->server.canonical(global, runs);
+          if (Decl* c = this->server.canonical(global, runs); !own || ownFamily.count(c))
+            cls = c;
       if (!cls)
         continue;
       auto [known, fresh] = naming.try_emplace(cls);
