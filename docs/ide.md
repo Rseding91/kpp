@@ -653,6 +653,7 @@ name); `kpp query --help` lists the tools:
 | `callers NAME [--line N] [--limit N] [--access read\|write]` | the functions with a use, each once, with the place of its first use and the number of uses; of a variable or data member, `writes` on those that write it, or with `--access` only the functions that write it (or read it) |
 | `body NAME [--line N] [--limit N]` | the whole text with line numbers and the comment above it: a function's definition (an out-of-line member's, with its in-class comment), a class, a variable's declaration, a test |
 | `implementations NAME [--line N]` | a class's derived classes at every depth, or a virtual function's overrides |
+| `tests NAME [--line N] [--limit N]` | the tests that reach it (their code uses it, or calls what does, at any depth), each with its place and the functions between, or by suite when more than `--limit` (50); those that reach it only through a call of a virtual function apart, with the call; the likeliest of many; then the test runner's arguments that run them ("Which tests run it" below) |
 | `outline FILE` | a file's declarations nested as they are, each with its line, kind and declaration |
 | `check` | what was checked (target, configuration, with its tests) and its errors and warnings, `path:line:column: severity: message` |
 
@@ -688,6 +689,33 @@ those that read, so a line that does both is in each. `callers` notes `writes` o
 it, and `--access` keeps the functions with a write, or a read, among their uses. The language server's
 highlights show the same split: documentHighlight's kind is write (3) for the declarations and the writes,
 read (2) for the other uses (tests/query/project/src/Stock.kpp, tests/lsp/queue.jsonl).
+
+**Which tests run it** (Lsp/Queries.hpp, Queries::tests; an agent that changed a function asks which tests to run):
+the tests whose code uses the declaration, or calls a function that does, at any depth: from its uses outward
+through the functions they are in (a use in a member's initializer is the class's constructors', a constructor's
+uses are its constructions, an operator's its operators), stopping at a test (a fixture's test, a generator: what
+the parser writes for them), and never through the test runner's code. A virtual function is reached through its
+own calls and through those of what it overrides, which run it only for its class's objects: a test that reaches
+it only through such a call is counted apart, with the call nearest to the declaration (`UpdatableEntity::update
+running Inserter::update`), for the game's tests that run its update loop reach every entity's update that way.
+The tests too many to list (more than `--limit`) are given by suite, `Inserter 76 of 100`. Of those and of the
+tests through a virtual call, those whose code, or a function of their suite's they call, names the class (the
+declaration's, or the override's that the virtual call runs, or one derived from it) are listed as the likeliest
+to run it: code that runs for the objects there are (an entity's update, a train's) runs where a test made one.
+A use in a global's initializer, which runs before the tests (or takes a function to call later), is a note.
+Then the test runner's arguments that run them (tests.cpp, its command line): a `--filter` of each test's name,
+`Suite.Name`, `"> name"` outside a suite (the runner's `FILE > name`), `Suite.Generator.` for a generator's tests,
+or `Suite.` when every test of the suite is there and the filter takes no other suite's test (a filter matches a
+part of a name: `Area.` would take `BoxArea.Volume`); a run for the untagged suites and one for each tag
+(`--tag slow`), each in as many command lines as it takes, up to 4 of 7,900 characters (cmd.exe takes 8,191);
+past that the suites whole, and past that "run them all". The tests a filter takes besides are named.
+On the game (as below, the server running): `tests Inserter::setHandPosition` 3 tests in 0.17 s;
+`tests Inserter::handHeight` 4, and 7,797 through a call of a virtual function, of which 256 name Inserter, in
+2.3 s; `tests Inserter::moveHandTo` none but through `UpdatableEntity::update`'s calls (7,788 tests and 13
+generators), of which 260 name Inserter (76 of the Inserter suite's 100), their filters in 3 runs, in 4.2 s; `tests Train::update` 6,214 tests and 12 generators through the
+trains' loop, which every test that updates the game runs, of which 267 name Train, in 4 runs, in 2.2 s;
+`tests MapPosition` 7,782 tests and 13 generators: run them all, in 4.7 s. What the compiler cannot tell is which
+objects a test makes: a coverage run with `--coverage-tests` (design.md 28) records which tests ran each place.
 
 **Answered by the compile server** (server.cpp, queryThroughServer; lsp.cpp, answerQuery and
 Lsp/Queries.hpp): a query is a request of kind 3 to the server of the project's folder and the cell's

@@ -205,6 +205,7 @@ reading its files. Ask it before grep and before reading whole files (`kpp query
 | where it is used; where a variable is written | `kpp query references Inserter::handHeight [--access write]` |
 | the functions that call it, or write it | `kpp query callers Inserter::moveHandTo`, `kpp query callers Inserter::handHeight --access write` |
 | a class's derived classes, a virtual function's overrides | `kpp query implementations UpdatableEntity::update` |
+| the tests that run it, and the test runner's arguments for just those | `kpp query tests Inserter::setHandPosition` |
 | a file's declarations | `kpp query outline src/Entity/Inserter.kpp` |
 | the program's errors now, without a build | `kpp query check` |
 

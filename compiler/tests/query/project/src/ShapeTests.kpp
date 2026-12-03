@@ -1,0 +1,54 @@
+// The tests query's tests: one reaches a shape's area only through a virtual call, one names the shape through its
+// suite's helper, a suite is tagged, a generator adds tests, and BoxArea's name ends with Area's.
+i32 unitSquare = geometry::Square(1).area();
+
+suite Area
+{
+  i32 squareArea(i32 side)
+  {
+    geometry::Square square(side);
+    ShapeList shapes;
+    shapes.push_back(&square);
+    return totalArea(shapes);
+  }
+
+  test OfASquare
+  {
+    check(squareArea(2) == 4);
+  }
+
+  test OfNoShapes
+  {
+    check(totalArea(ShapeList()) == 0);
+  }
+}
+
+suite BoxArea
+{
+  test Volume
+  {
+    Box box;
+    check(box.volume() == 6);
+  }
+}
+
+suite SlowArea tags slow
+{
+  test OfACircle
+  {
+    geometry::Circle circle(1);
+    ShapeList shapes;
+    shapes.push_back(&circle);
+    check(totalArea(shapes) == 3);
+  }
+}
+
+suite Growing
+{
+  generate EachSide
+  {
+    std::Vector<i32> sides{1, 2};
+    for (i32 side : sides)
+      this.addTest(std::toString("side ", side), [side] { check(geometry::Square(side).sideLength() == side); });
+  }
+}

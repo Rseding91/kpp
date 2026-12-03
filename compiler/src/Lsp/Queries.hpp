@@ -70,6 +70,13 @@ const std::vector<QueryTool>& queryTools()
     {"implementations",
      "A class's derived classes at every depth, or a virtual member function's overrides in them, each with its place.",
      {{"name", "string", name, true, true}, {"line", "integer", line}}},
+    {"tests",
+     "The tests that run a declaration's code as far as the compiler can tell: those whose code uses it, or calls a function that "
+     "does, at any depth, each with its place and the functions between (by suite when more than limit), then the test runner's "
+     "arguments that run them. Those that reach it only through a call of a virtual function, which runs it only for some objects, "
+     "are counted apart; of them, and of tests too many to list, those whose code or suite names its class are listed as the "
+     "likeliest.",
+     {{"name", "string", name, true, true}, {"line", "integer", line}, {"limit", "integer", "At most this many tests listed, else their suites (default 50)"}}},
     {"outline",
      "A file's declarations, nested as they are: each with its line, kind and declaration.",
      {{"path", "string", "The file's path: from the project's folder, or absolute", true, true}}},
@@ -141,6 +148,15 @@ struct Queries
 
   // ---- names ----
 
+  // A test's or a generator's name as written, from what follows the parser's prefix: `NAME__<16 hex digits>_<count>`
+  // (testSuffix) is NAME, which may hold `__` itself.
+  static std::string writtenTestName(const std::string& rest)
+  {
+    size_t last = rest.rfind('_');
+    size_t mark = last != std::string::npos && last >= 18 ? last - 18 : std::string::npos;
+    return mark != std::string::npos && rest.compare(mark, 2, "__") == 0 ? rest.substr(0, mark) : rest;
+  }
+
   // A qualified name the parser wrote (parseTest, parseGenerate, a suite's namespace; a --tests build's renamed main) as
   // the code that made it writes it: a test's function or its fixture's body `test SUITE::NAME`, a generator's body
   // `generate SUITE::NAME`, a suite's namespace SUITE, the program's main `main`. Any other name as it is.
@@ -148,13 +164,6 @@ struct Queries
   {
     if (name.find("__kpp_") == std::string::npos)
       return name;
-    // `NAME__<16 hex digits>_<count>` (testSuffix): NAME, which may hold `__` itself
-    auto written = [](const std::string& rest)
-    {
-      size_t last = rest.rfind('_');
-      size_t mark = last != std::string::npos && last >= 18 ? last - 18 : std::string::npos;
-      return mark != std::string::npos && rest.compare(mark, 2, "__") == 0 ? rest.substr(0, mark) : rest;
-    };
     std::vector<std::string> parts;
     for (size_t from = 0;;)
     {
@@ -173,12 +182,12 @@ struct Queries
       else if (part.compare(0, 12, "__kpp_suite_") == 0)
         part = part.substr(12);
       else if (part.compare(0, 11, "__kpp_test_") == 0)
-        word = "test", part = written(part.substr(11));
+        word = "test", part = writtenTestName(part.substr(11));
       else if (part.compare(0, 14, "__kpp_fixture_") == 0 || part.compare(0, 16, "__kpp_generator_") == 0)
       {
         bool fixture = part[6] == 'f';
         word = fixture ? "test" : "generate";
-        part = written(part.substr(fixture ? 14 : 16));
+        part = writtenTestName(part.substr(fixture ? 14 : 16));
         if (i + 1 < parts.size() && (parts[i + 1] == "__kpp_body" || parts[i + 1] == "__kpp_generate"))
           ++i;
       }
@@ -1106,6 +1115,559 @@ struct Queries
       out += "\nnote: " + nameParts(withoutWord(name)).back() + " appears in " + std::to_string(n) + (n == 1 ? " place" : " places") +
              " where the compiler resolved nothing (references lists " + (n == 1 ? "it)" : "them)");
     return out + this->errorsNote();
+  }
+
+  // ---- tests ----
+
+  // A function the parser wrote for a test or a generator (parseTest: the test's function, its fixture's class and
+  // members, the body among them; parseGenerate: its class and members) as the test runner names it: the test's title
+  // as an answer shows it (`test Stacking::Empty`, `generate Saves::EachSave`), its suite (empty outside one) and its
+  // name. False for any other declaration.
+  struct TestName
+  {
+    std::string title, suite, name;
+    bool generator = false;
+  };
+
+  bool testNamed(Decl* d, TestName& out)
+  {
+    std::string raw = this->server.qualifiedNameShown(this->program, d);
+    if (raw.find("__kpp_") == std::string::npos)
+      return false;
+    std::vector<std::string> parts;
+    for (size_t from = 0;;)
+    {
+      size_t colons = raw.find("::", from);
+      parts.push_back(raw.substr(from, colons == std::string::npos ? std::string::npos : colons - from));
+      if (colons == std::string::npos)
+        break;
+      from = colons + 2;
+    }
+    std::string prefix;
+    for (const std::string& part : parts)
+    {
+      prefix += (prefix.empty() ? "" : "::") + part;
+      if (part.compare(0, 12, "__kpp_suite_") == 0)
+        out.suite = part.substr(12);
+      else if (part.find("_registered_") != std::string::npos)
+        return false;
+      else if (part.compare(0, 11, "__kpp_test_") == 0 || part.compare(0, 14, "__kpp_fixture_") == 0)
+      {
+        bool fixture = part[6] == 'f';
+        out.name = writtenTestName(part.substr(fixture ? 14 : 11));
+        out.title = shownName(fixture ? prefix + "::__kpp_body" : prefix);
+        return true;
+      }
+      else if (part.compare(0, 16, "__kpp_generator_") == 0 || part.compare(0, 15, "__kpp_generate_") == 0)
+      {
+        // (the generator's class, or the function that builds it and runs its body)
+        std::string suffix = part.substr(part[13] == 'o' ? 16 : 15);
+        out.name = writtenTestName(suffix);
+        out.title = shownName(prefix.substr(0, prefix.size() - part.size()) + "__kpp_generator_" + suffix + "::__kpp_generate");
+        out.generator = true;
+        return true;
+      }
+    }
+    return false;
+  }
+
+  // The tags of the suites so named (`suite Vanilla tags vanilla`: the runner runs a tagged suite only under --tag), as
+  // their heads write them.
+  std::map<std::string, std::vector<std::string>> suiteTags;
+  bool suiteTagsKnown = false;
+
+  const std::vector<std::string>& tagsOf(const std::string& suite)
+  {
+    if (!this->suiteTagsKnown)
+    {
+      this->suiteTagsKnown = true;
+      const SymbolTable& symbols = *this->program.symbols;
+      for (const ParsedFile* f : this->program.files)
+      {
+        if (!f->tokens)
+          continue;
+        const std::vector<Token>& tokens = *f->tokens;
+        auto word = [&](size_t k) { return k < tokens.size() && tokens[k].getKind() == TokenKind::Identifier ? std::string(symbols.name(tokens[k].id)) : std::string(); };
+        for (const ParsedFile::TestSuite& s : f->testSuites)
+        {
+          std::vector<std::string>& tags = this->suiteTags[std::string(symbols.name(s.name))];
+          // `suite Name [depends A, B] [tags t, u] {`
+          size_t k = size_t(s.token) + 1;
+          if (word(k) == "depends")
+            do
+              k += 2;
+            while (k < tokens.size() && tokens[k].is(P::Comma));
+          if (word(k) == "tags")
+            do
+            {
+              if (std::string tag = word(++k); !tag.empty() && std::find(tags.begin(), tags.end(), tag) == tags.end())
+                tags.push_back(tag);
+              ++k;
+            } while (k < tokens.size() && tokens[k].is(P::Comma));
+        }
+      }
+    }
+    static const std::vector<std::string> none;
+    auto it = this->suiteTags.find(suite);
+    return it == this->suiteTags.end() ? none : it->second;
+  }
+
+  // Every test of the program by its title (from its own declarations: a test's function, a fixture's class, a
+  // generator's class): what a filter of the tests query's may select besides the tests it is for.
+  std::map<std::string, TestName> programTests;
+  bool programTestsKnown = false;
+
+  const std::map<std::string, TestName>& knowTests()
+  {
+    if (this->programTestsKnown)
+      return this->programTests;
+    this->programTestsKnown = true;
+    std::function<void(Span<Decl*>)> walk = [&](Span<Decl*> decls)
+    {
+      for (Decl* d : decls)
+      {
+        if (d->kind == NodeKind::NamespaceDecl)
+        {
+          walk(static_cast<NamespaceDecl*>(d)->decls);
+          continue;
+        }
+        if (d->kind != NodeKind::FunctionDecl && d->kind != NodeKind::ClassDecl)
+          continue;
+        std::string own = declarationName(d, *this->program.symbols);
+        if (own.compare(0, 6, "__kpp_") != 0 || own.find("_registered_") != std::string::npos)
+          continue;
+        if (TestName test; this->testNamed(d, test))
+          this->programTests.emplace(test.title, test);
+      }
+    };
+    for (const ParsedFile* f : this->program.files)
+      if (f->tokens && !f->path.empty() && f->path[0] != '<' && !isGeneratedSource(f->path))
+        walk(f->decls);
+    return this->programTests;
+  }
+
+  // The name the test runner gives a test, which its --filter matches a part of: `Suite.Name`, `FILE > name` outside a
+  // suite (here without its file, which no filter of the tests query's holds), a generator's tests' `Suite.Generator.`
+  // and their own names.
+  static std::string runnerName(const TestName& test)
+  {
+    return test.suite.empty() ? "> " + test.name : test.suite + "." + test.name + (test.generator ? "." : "");
+  }
+
+  // The tests whose code uses a declaration, or calls a function that does, at any depth (a use in a member's
+  // initializer is its class's constructors'), stopping at a test, a fixture's test or a generator. A call of what a
+  // virtual function overrides runs it only for some objects, so a test that reaches it only through such calls is
+  // apart: of the game's tests, those that run its update loop reach every entity's update. Then the runner's
+  // arguments that run them.
+  std::string tests(const std::string& name, int64_t line, size_t limit, std::string& error)
+  {
+    std::vector<Decl*> found = this->atLine(this->lookup(name, error), line, name, error);
+    if (found.empty())
+      return std::string();
+    this->server.knowReferences(this->program);
+    GlobalScope& global = this->global();
+    // Each declaration reached: the one it uses that reached it (null for those named), how many calls of virtual
+    // functions stand between, and of those the nearest to what was named: the virtual function called and the override
+    // that call runs.
+    struct Step
+    {
+      Decl* by = nullptr;
+      size_t virtualCalls = 0;
+      Decl* virtualFunction = nullptr;
+      Decl* runs = nullptr;
+    };
+    std::unordered_map<Decl*, Step> steps;
+    // (breadth first, those with the fewest virtual calls first: a call through what a function overrides weighs 1)
+    std::deque<std::pair<Decl*, size_t>> pending;
+    for (Decl* d : found)
+      if (Decl* c = this->server.canonical(global, d); steps.emplace(c, Step{}).second)
+        pending.push_back({c, 0});
+    struct Reached
+    {
+      TestName test;
+      Decl* decl;
+      size_t virtualCalls;
+      std::string path;
+      size_t line;
+    };
+    std::map<std::string, Reached> reached; // by title
+    size_t functions = 0;
+    // The uses in a global's initializer, which runs before the tests (or takes a function to call later), with no
+    // virtual call between: the first's place and what it uses (a type's name there builds nothing: not counted).
+    size_t startupUses = 0;
+    std::string startupPlace;
+    Decl* startupUsed = nullptr;
+    auto reach = [&](Decl* next, Decl* by, Decl* virtualFunction)
+    {
+      next = this->server.canonical(global, next);
+      Step at = steps[by];
+      Step step{by, at.virtualCalls + (virtualFunction ? 1 : 0), at.virtualFunction ? at.virtualFunction : virtualFunction,
+                at.virtualFunction ? at.runs : virtualFunction ? by : nullptr};
+      auto [it, added] = steps.try_emplace(next, step);
+      if (!added)
+      {
+        if (it->second.virtualCalls <= step.virtualCalls)
+          return;
+        it->second = step;
+      }
+      if (TestName test; this->testNamed(next, test))
+      {
+        Reached r{test, next, step.virtualCalls, this->pathOf(next->file), hasTokens(next) ? this->lineOf(next->file, placeToken(next)) : 0};
+        if (auto [known, fresh] = reached.try_emplace(r.test.title, r); !fresh && r.virtualCalls < known->second.virtualCalls)
+          known->second = r;
+        return;
+      }
+      functions += added;
+      if (virtualFunction)
+        pending.push_back({next, step.virtualCalls});
+      else
+        pending.push_front({next, step.virtualCalls});
+    };
+    while (!pending.empty())
+    {
+      auto [d, calls] = pending.front();
+      pending.pop_front();
+      if (steps[d].virtualCalls < calls)
+        continue; // (reached again since, through fewer)
+      // Its uses, and those of what it overrides, whose calls run it only for its class's objects.
+      for (Decl* member : this->server.overrideFamily(this->program, d, Family::Upward))
+        for (const auto& [f, token] : this->server.usesOf(this->program, member, false, Family::Alone))
+        {
+          if (!f->tokens || f->path.empty() || f->path[0] == '<' || isGeneratedSource(f->path))
+            continue; // (the test runner's code calls what every test may)
+          Decl* virtualFunction = member == d ? nullptr : member;
+          if (FunctionDecl* function = enclosingFunction(f->decls, token))
+          {
+            reach(function, d, virtualFunction);
+            continue;
+          }
+          Decl* type = enclosingType(this->program.global, f->decls, token, nullptr);
+          if (!type)
+          {
+            if (!virtualFunction && steps[d].virtualCalls == 0 && d->kind != NodeKind::ClassDecl && d->kind != NodeKind::EnumDecl && !startupUses++)
+              startupPlace = this->pathOf(f) + ":" + std::to_string(this->lineOf(f, token)), startupUsed = d;
+            continue;
+          }
+          // (a member's initializer: what builds the class runs it)
+          bool constructors = false;
+          if (type->kind == NodeKind::ClassDecl)
+            for (Decl* m : static_cast<ClassDecl*>(type)->members)
+              if (m->kind == NodeKind::FunctionDecl && (m->flags & DF_Constructor))
+              {
+                reach(m, d, virtualFunction);
+                constructors = true;
+              }
+          if (!constructors)
+            reach(type, d, virtualFunction);
+        }
+    }
+    std::vector<const Reached*> direct, throughVirtual;
+    for (const auto& [title, r] : reached)
+      (r.virtualCalls ? throughVirtual : direct).push_back(&r);
+    auto byPlace = [](const Reached* a, const Reached* b) { return std::tie(a->path, a->line, a->test.title) < std::tie(b->path, b->line, b->test.title); };
+    std::sort(direct.begin(), direct.end(), byPlace);
+    std::sort(throughVirtual.begin(), throughVirtual.end(), byPlace);
+    auto counted = [](const std::vector<const Reached*>& rows)
+    {
+      size_t generators = 0;
+      for (const Reached* r : rows)
+        generators += r->test.generator;
+      size_t tests = rows.size() - generators;
+      std::string text = tests ? std::to_string(tests) + (tests == 1 ? " test" : " tests") : std::string();
+      if (generators)
+        text += (tests ? " and " : "") + std::to_string(generators) + (generators == 1 ? " generator" : " generators");
+      return text;
+    };
+    std::string out;
+    if (reached.empty())
+      out = "no test reaches " + name +
+            (functions ? "; " + std::to_string(functions) + (functions == 1 ? " function uses" : " functions use") + " it, at any depth" : std::string());
+    else if (!direct.empty())
+      out = counted(direct) + (direct.size() == 1 ? " reaches " : " reach ") + name +
+            (throughVirtual.empty() ? std::string() : "; " + counted(throughVirtual) + " more only through calls of virtual functions");
+    else
+      out = counted(throughVirtual) + (throughVirtual.size() == 1 ? " reaches " : " reach ") + name +
+            " only through calls of virtual functions, which run it only for some objects";
+    // Each test, or when they are more than limit, their suites.
+    auto list = [&](const std::vector<const Reached*>& rows)
+    {
+      if (rows.size() > limit)
+      {
+        out += this->bySuite(rows, limit);
+        return;
+      }
+      for (const Reached* r : rows)
+      {
+        // The functions from the test to the declaration, the test's first.
+        std::vector<std::string> chain;
+        for (Decl* step = steps[r->decl].by; step && steps[step].by; step = steps[step].by)
+          chain.push_back(this->qualified(step));
+        if (chain.size() > 4)
+          chain.erase(chain.begin() + 2, chain.end() - 1), chain.insert(chain.begin() + 2, "...");
+        std::string through;
+        for (const std::string& c : chain)
+          through += (through.empty() ? "" : ", ") + c;
+        const std::vector<std::string>& tags = this->tagsOf(r->test.suite);
+        std::string notes = through.empty() ? "" : "through " + through;
+        if (!tags.empty())
+          notes += std::string(notes.empty() ? "" : "; ") + (tags.size() == 1 ? "tag " : "tags ") + tags[0] + (tags.size() > 1 ? ", ..." : "");
+        out += "\n" + r->test.title + "  " + r->path + ":" + std::to_string(r->line) + (notes.empty() ? "" : "  (" + notes + ")");
+      }
+    };
+    list(direct);
+    if (!throughVirtual.empty())
+    {
+      // By the virtual call nearest to the declaration: the function called, and its override that reaches it.
+      std::map<std::pair<Decl*, Decl*>, size_t> calls;
+      for (const Reached* r : throughVirtual)
+        ++calls[{steps[r->decl].virtualFunction, steps[r->decl].runs}];
+      std::vector<std::pair<size_t, std::string>> rows;
+      for (const auto& [call, count] : calls)
+        rows.push_back({count, this->qualified(call.first) + " running " + this->qualified(call.second)});
+      std::sort(rows.begin(), rows.end(), [](const auto& a, const auto& b) { return a.first != b.first ? a.first > b.first : a.second < b.second; });
+      out += direct.empty() ? "\nthe virtual call nearest to it:"
+                            : "\nthe " + std::to_string(throughVirtual.size()) + " more reach it through a call of a virtual function, which runs it only for some objects; the call nearest to it:";
+      for (size_t k = 0; k < rows.size() && k < 5; ++k)
+        out += std::string(k ? "; " : " ") + rows[k].second + " (" + std::to_string(rows[k].first) + (rows[k].first == 1 ? " test)" : " tests)");
+      if (rows.size() > 5)
+        out += "; " + std::to_string(rows.size() - 5) + " more";
+    }
+    // Code reached by every test that runs the game's loop runs for the objects there are: of the tests too many to
+    // list and those through a virtual call, those whose code, or their suite's that they call, names the class of what
+    // was named (a member's, a class itself) or of the override the virtual call runs, or one derived from it, are the
+    // likeliest to run it.
+    std::vector<const Reached*> considered = direct.size() > limit ? direct : std::vector<const Reached*>();
+    considered.insert(considered.end(), throughVirtual.begin(), throughVirtual.end());
+    Decl* own = nullptr;
+    if (Decl* d = this->server.canonical(global, found[0]); d->kind == NodeKind::ClassDecl)
+      own = d;
+    else if (Decl* cls = global.owningClass(d))
+      own = this->server.canonical(global, cls);
+    std::map<Decl*, std::set<std::string>> naming; // by class
+    std::vector<const Reached*> likely;
+    std::vector<std::string> classes;
+    for (const Reached* r : considered)
+    {
+      Decl* cls = own;
+      if (r->virtualCalls)
+        if (Decl* runs = global.owningClass(steps[r->decl].runs))
+          cls = this->server.canonical(global, runs);
+      if (!cls)
+        continue;
+      auto [known, fresh] = naming.try_emplace(cls);
+      if (fresh)
+        known->second = this->testsNaming(cls);
+      if (!known->second.count(r->test.title))
+        continue;
+      likely.push_back(r);
+      if (std::string shown = this->qualified(cls); std::find(classes.begin(), classes.end(), shown) == classes.end())
+        classes.push_back(shown);
+    }
+    std::sort(likely.begin(), likely.end(), byPlace);
+    if (!likely.empty())
+    {
+      std::string named;
+      for (size_t k = 0; k < classes.size() && k < 3; ++k)
+        named += (k ? ", " : "") + classes[k];
+      if (classes.size() > 3)
+        named += ", ...";
+      out += "\nof the " + std::to_string(considered.size()) + (direct.size() > limit ? "" : " through a virtual call") + ", " + std::to_string(likely.size()) + (likely.size() == 1 ? " names " : " name ") + named +
+             " in their code or their suite's, the likeliest to run it:";
+      list(likely);
+    }
+    else if (direct.empty())
+      list(throughVirtual);
+    // The runner's arguments: for those listed one by one and the likeliest, else for all.
+    std::vector<const Reached*> run = direct.size() > limit ? std::vector<const Reached*>() : direct;
+    run.insert(run.end(), likely.begin(), likely.end());
+    if (run.empty())
+      run = direct.empty() ? throughVirtual : direct;
+    if (!run.empty())
+      out += this->runnerArguments(run);
+    if (startupUses)
+      out += "\nnote: " + (startupUses == 1 ? std::string("a global's initializer uses") : std::to_string(startupUses) + " globals' initializers use") +
+             (startupUsed == this->server.canonical(global, found[0]) ? " it" : " what reaches it") + ", before the tests run (" +
+             (startupUses == 1 ? "" : "the first: ") + this->qualified(startupUsed) + ", " + startupPlace + ")";
+    if (size_t n = this->unresolvedNames(found).size())
+      out += "\nnote: " + nameParts(withoutWord(name)).back() + " appears in " + std::to_string(n) + (n == 1 ? " place" : " places") +
+             " where the compiler resolved nothing (references lists " + (n == 1 ? "it)" : "them)");
+    return out + this->errorsNote();
+  }
+
+  // The tests whose code names a class or one derived from it, or calls a function of their suite's that does.
+  std::set<std::string> testsNaming(Decl* cls)
+  {
+    std::set<std::string> titles;
+    std::vector<Decl*> classes{cls};
+    for (ClassDecl* derived : this->server.derivedOf(this->program, cls))
+      classes.push_back(this->server.canonical(this->global(), derived));
+    std::set<Decl*> helpers;
+    for (Decl* c : classes)
+      for (const auto& [f, token] : this->server.usesOf(this->program, c, false, Family::Alone))
+      {
+        if (!f->tokens || f->path.empty() || f->path[0] == '<' || isGeneratedSource(f->path))
+          continue;
+        FunctionDecl* function = enclosingFunction(f->decls, token);
+        if (!function)
+          continue;
+        Decl* user = this->server.canonical(this->global(), function);
+        if (TestName test; this->testNamed(user, test))
+          titles.insert(test.title);
+        else if (this->server.qualifiedNameShown(this->program, user).find("__kpp_suite_") != std::string::npos)
+          helpers.insert(user);
+      }
+    for (Decl* helper : helpers)
+      for (const auto& [f, token] : this->server.usesOf(this->program, helper, false, Family::Alone))
+        if (FunctionDecl* function = f->tokens ? enclosingFunction(f->decls, token) : nullptr)
+          if (TestName test; this->testNamed(this->server.canonical(this->global(), function), test))
+            titles.insert(test.title);
+    return titles;
+  }
+
+  // Tests too many to list, by suite: each suite's count of them and of its tests, the most first, and those outside
+  // suites.
+  template<class Reached>
+  std::string bySuite(const std::vector<const Reached*>& chosen, size_t limit)
+  {
+    std::map<std::string, size_t> suiteTests, counts;
+    for (const auto& [title, test] : this->knowTests())
+      ++suiteTests[test.suite];
+    for (const Reached* r : chosen)
+      ++counts[r->test.suite];
+    std::vector<std::pair<size_t, std::string>> rows;
+    for (const auto& [suite, count] : counts)
+      if (!suite.empty())
+        rows.push_back({count, suite});
+    std::sort(rows.begin(), rows.end(), [](const auto& a, const auto& b) { return a.first != b.first ? a.first > b.first : a.second < b.second; });
+    std::string out = "\nby suite, of their tests (" + std::to_string(rows.size()) + (rows.size() == 1 ? " suite" : " suites") + "):";
+    size_t shown = std::min(rows.size(), std::max<size_t>(limit / 5, 1)); // (a suite's row says more than a test's)
+    for (size_t k = 0; k < shown; ++k)
+      out += std::string(k ? ", " : " ") + rows[k].second + " " + std::to_string(rows[k].first) + " of " + std::to_string(suiteTests[rows[k].second]);
+    if (rows.size() > shown)
+      out += ", ... " + std::to_string(rows.size() - shown) + " more (limit shows more)";
+    if (size_t outside = counts.count("") ? counts[""] : 0)
+      out += "\noutside suites: " + std::to_string(outside) + " of " + std::to_string(suiteTests[""]) + " tests";
+    return out;
+  }
+
+  // The test runner's arguments that run these tests: a --filter of each one's name, or of its suite's when it takes
+  // the whole suite; a run for the untagged suites and one for each tag (a run takes the untagged suites, or those
+  // tagged so). A filter matches a part of a name (`Combinator.` would take ArithmeticCombinator's tests), so a suite's
+  // filter that takes others' tests is its tests' filters instead, and the tests the filters take besides are named.
+  template<class Reached>
+  std::string runnerArguments(const std::vector<const Reached*>& chosen)
+  {
+    const std::map<std::string, TestName>& all = this->knowTests();
+    std::map<std::string, size_t> suiteTests, suiteChosen;
+    for (const auto& [title, test] : all)
+      if (!test.suite.empty())
+        ++suiteTests[test.suite];
+    std::set<std::string> titles;
+    for (const Reached* r : chosen)
+    {
+      titles.insert(r->test.title);
+      if (!r->test.suite.empty())
+        ++suiteChosen[r->test.suite];
+    }
+    auto runOf = [&](const TestName& test)
+    {
+      const std::vector<std::string>& tags = this->tagsOf(test.suite);
+      return tags.empty() ? std::string() : tags[0];
+    };
+    // The tests a run's filter takes that are not chosen (a run of a tag takes the suites tagged so, among others).
+    auto takesBesides = [&](const std::string& tag, const std::string& filter, std::vector<std::string>* names)
+    {
+      bool any = false;
+      for (const auto& [title, test] : all)
+      {
+        if (titles.count(title))
+          continue;
+        const std::vector<std::string>& tags = this->tagsOf(test.suite);
+        if (tag.empty() ? !tags.empty() : std::find(tags.begin(), tags.end(), tag) == tags.end())
+          continue;
+        if (runnerName(test).find(filter) == std::string::npos)
+          continue;
+        any = true;
+        if (!names)
+          break;
+        if (std::find(names->begin(), names->end(), title) == names->end())
+          names->push_back(title);
+      }
+      return any;
+    };
+    std::map<std::string, bool> wholeSuite;
+    std::map<std::string, std::vector<std::string>> runs; // by tag, "" the untagged
+    for (const Reached* r : chosen)
+    {
+      const TestName& test = r->test;
+      std::string tag = runOf(test), filter = runnerName(test);
+      if (!test.suite.empty() && suiteTests[test.suite] > 1 && suiteChosen[test.suite] >= suiteTests[test.suite])
+      {
+        auto [known, fresh] = wholeSuite.try_emplace(test.suite, false);
+        if (fresh)
+          known->second = !takesBesides(tag, test.suite + ".", nullptr);
+        if (known->second)
+          filter = test.suite + ".";
+      }
+      std::vector<std::string>& run = runs[tag];
+      if (std::find(run.begin(), run.end(), filter) == run.end())
+        run.push_back(filter);
+    }
+    // Each run's arguments: those of a tag's in as many command lines as they need, at most 4 (cmd.exe takes 8,191
+    // characters); else their suites whole, more tests than they are and fewer than all; else all.
+    std::vector<std::string> lines;
+    std::vector<std::string> besides;
+    for (auto& [tag, filters] : runs)
+    {
+      auto split = [&](const std::vector<std::string>& these)
+      {
+        std::vector<std::string> parts{std::string()};
+        for (const std::string& filter : these)
+        {
+          std::string argument = "--filter " + (filter.find(' ') == std::string::npos ? filter : "\"" + filter + "\"");
+          if (!parts.back().empty() && parts.back().size() + argument.size() > 7900)
+            parts.push_back(std::string());
+          parts.back() += (parts.back().empty() ? (tag.empty() ? "" : "--tag " + tag + " ") : " ") + argument;
+        }
+        return parts;
+      };
+      std::vector<std::string> parts = split(filters);
+      if (parts.size() > 4)
+      {
+        std::vector<std::string> suites;
+        for (const Reached* r : chosen)
+          if (std::string filter = r->test.suite.empty() ? runnerName(r->test) : r->test.suite + "."; runOf(r->test) == tag && std::find(suites.begin(), suites.end(), filter) == suites.end())
+            suites.push_back(filter);
+        filters = suites;
+        parts = split(filters);
+      }
+      if (parts.size() > 4)
+      {
+        lines.push_back((tag.empty() ? "" : "--tag " + tag + ": ") + std::to_string(filters.size()) + " filters, more than 4 command lines hold: run them all");
+        continue;
+      }
+      lines.insert(lines.end(), parts.begin(), parts.end());
+      for (const std::string& filter : filters)
+        takesBesides(tag, filter, &besides);
+    }
+    std::string out = "\nthe runner's arguments that run them";
+    if (lines.size() == 1)
+      out += ": " + lines[0];
+    else
+    {
+      out += ", in " + std::to_string(lines.size()) + " runs:";
+      for (const std::string& line : lines)
+        out += "\n  " + line;
+    }
+    if (!besides.empty())
+    {
+      out += "\nnote: a filter matches a part of a name, so they run " + std::to_string(besides.size()) + (besides.size() == 1 ? " test" : " tests") + " besides: ";
+      for (size_t k = 0; k < besides.size() && k < 5; ++k)
+        out += (k ? ", " : "") + besides[k];
+      if (besides.size() > 5)
+        out += ", ...";
+    }
+    return out;
   }
 
   // The first line of the comment right above a line (its `//` lines, a `/* */` block), else line itself.

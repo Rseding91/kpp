@@ -1132,6 +1132,10 @@ namespace
     std::string message;
   };
 
+  // Which of a virtual function's family (overrideFamily) a question takes: the whole of it (references'), the function
+  // and what it overrides (whose calls can run it), or the function alone.
+  enum class Family : uint8_t { Whole, Upward, Alone };
+
   struct Server
   {
     // The cells checked before (a target and a configuration of build.kpp's), each with the build it
@@ -2991,9 +2995,9 @@ namespace
     }
 
     // The places that name d (a canonical declaration), as references lists them: its own uses and, with
-    // withDeclarations, its declarations; a virtual function's family's; a class's creators' calls; a constructor's
-    // constructions, an operator function's operators, a conversion operator's conversions.
-    std::vector<std::pair<const ParsedFile*, uint32_t>> usesOf(const KeptProgram& program, Decl* d, bool withDeclarations)
+    // withDeclarations, its declarations; a virtual function's family's (overrideFamily: which); a class's creators'
+    // calls; a constructor's constructions, an operator function's operators, a conversion operator's conversions.
+    std::vector<std::pair<const ParsedFile*, uint32_t>> usesOf(const KeptProgram& program, Decl* d, bool withDeclarations, Family which = Family::Whole)
     {
       std::vector<std::pair<const ParsedFile*, uint32_t>> result;
       knowReferences(program);
@@ -3001,7 +3005,7 @@ namespace
       // member types into its creator's parameters, at the same place)
       std::set<std::pair<const ParsedFile*, uint32_t>> listed;
       // A virtual function's are also those of what it overrides and of what overrides it (overrideFamily).
-      std::vector<Decl*> family = overrideFamily(program, d);
+      std::vector<Decl*> family = overrideFamily(program, d, which);
       std::vector<std::pair<const ParsedFile*, uint32_t>> named;
       auto add = [&](Decl* member, bool declarations)
       {
@@ -3519,11 +3523,12 @@ namespace
 
     // What references list for a virtual function, kovarex's rule (2026-11-09): the function, what it
     // overrides (a call through those can run it) and what overrides it. A sibling's override and an
-    // overload are not. Anything else: itself alone.
-    std::vector<Decl*> overrideFamily(const KeptProgram& program, Decl* d)
+    // overload are not. Anything else: itself alone. Family::Upward: the function and what it overrides (whose calls can
+    // run it), Family::Alone: the function alone.
+    std::vector<Decl*> overrideFamily(const KeptProgram& program, Decl* d, Family which = Family::Whole)
     {
       std::vector<Decl*> family{d};
-      if (d->kind != NodeKind::FunctionDecl || (d->flags & (DF_Constructor | DF_Static)))
+      if (which == Family::Alone || d->kind != NodeKind::FunctionDecl || (d->flags & (DF_Constructor | DF_Static)))
         return family;
       auto* f = static_cast<FunctionDecl*>(d);
       if (f->name.parts.empty() || f->name.last().special == 1 || f->name.last().special == 3)
@@ -3565,7 +3570,7 @@ namespace
             }
         }
       }
-      if (!overrides && !(d->flags & (DF_Virtual | DF_Override)))
+      if (which == Family::Upward || (!overrides && !(d->flags & (DF_Virtual | DF_Override))))
         return family; // (a function of a base's name that is not virtual hides it)
       for (ClassDecl* x : derivedOf(program, cls))
         for (Decl* m : x->members)
@@ -5710,7 +5715,7 @@ int answerQuery(CompileFunction compile, const std::string& self, const std::vec
   {
     answered = true;
     Queries q{server, program, folder};
-    size_t limit = size_t(std::max<int64_t>(1, number("limit", tool == "find" ? 50 : tool == "body" ? 400 : 200)));
+    size_t limit = size_t(std::max<int64_t>(1, number("limit", tool == "find" || tool == "tests" ? 50 : tool == "body" ? 400 : 200)));
     if (tool == "find")
       answer = q.find(text("query"), limit, error);
     else if (tool == "declaration")
@@ -5725,6 +5730,8 @@ int answerQuery(CompileFunction compile, const std::string& self, const std::vec
       answer = q.body(text("name"), number("line", 0), limit, error);
     else if (tool == "implementations")
       answer = q.implementations(text("name"), number("line", 0), error);
+    else if (tool == "tests")
+      answer = q.tests(text("name"), number("line", 0), limit, error);
     else if (tool == "outline")
       answer = q.outline(text("path"), error);
   });

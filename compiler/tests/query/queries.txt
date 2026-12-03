@@ -2,7 +2,7 @@
 # The program: shapes in a namespace (a virtual function overridden, one defined outside its class, a final class whose
 # two bases are on lines of their own), a struct with overloads and comments of each kind, an enum class with a member
 # function, a test, a suite with a fixture's test, a template no code uses and a use in code the debug configuration
-# does not compile; a class whose fields are read and written, and a global.
+# does not compile; a class whose fields are read and written, and a global; the shapes' tests (ShapeTests.kpp).
 check
 find Box::
 find geometry::
@@ -53,6 +53,16 @@ body main --limit 4
 implementations geometry::Shape
 implementations Shape::grow
 implementations Box::grow
+# The tests that reach a declaration and the runner's arguments that run them: through a suite's helper, a tag's run, a
+# suite whose filter would take another's test (Area., BoxArea.Volume), a generator, a fixture, a test outside suites;
+# through a virtual call only (those that name the class first), a global's initializer.
+tests totalArea
+tests geometry::Square::area
+tests geometry::Square::sideLength
+tests Shelf::Shelf
+tests Box::grow --line 14
+tests Box::stacked
+tests Nothing
 outline src/BoxTests.kpp
 outline src/Color.kpp
 outline src/missing.kpp

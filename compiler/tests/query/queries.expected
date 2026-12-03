@@ -236,7 +236,8 @@ main  src/main.kpp:28
 note: grow appears in 2 places where the compiler resolved nothing (references lists them)
 
 > callers geometry::Shape::area
-1 function uses geometry::Shape::area
+2 functions use geometry::Shape::area
+(file scope)  src/ShapeTests.kpp:3
 totalArea  src/main.kpp:7
 
 > callers Stock::boxes
@@ -309,6 +310,46 @@ geometry::Square::grow  src/geometry/Square.kpp:17
 > implementations Box::grow
 0 overrides of Box::grow (void grow(), src/Box.kpp:11): not virtual (a function of its name in a derived class hides it)
 0 overrides of Box::grow (void grow(i32 by), src/Box.kpp:14): not virtual (a function of its name in a derived class hides it)
+
+> tests totalArea
+3 tests reach totalArea
+test Area::OfASquare  src/ShapeTests.kpp:15  (through Area::squareArea)
+test Area::OfNoShapes  src/ShapeTests.kpp:20
+test SlowArea::OfACircle  src/ShapeTests.kpp:37  (tag slow)
+the runner's arguments that run them, in 2 runs:
+  --filter Area.OfASquare --filter Area.OfNoShapes
+  --tag slow --filter SlowArea.OfACircle
+
+> tests geometry::Square::area
+3 tests reach geometry::Square::area only through calls of virtual functions, which run it only for some objects
+the virtual call nearest to it: geometry::Shape::area running geometry::Square::area (3 tests)
+of the 3 through a virtual call, 1 names geometry::Square in their code or their suite's, the likeliest to run it:
+test Area::OfASquare  src/ShapeTests.kpp:15  (through Area::squareArea, totalArea)
+the runner's arguments that run them: --filter Area.OfASquare
+note: a global's initializer uses it, before the tests run (geometry::Square::area, src/ShapeTests.kpp:3)
+
+> tests geometry::Square::sideLength
+1 generator reaches geometry::Square::sideLength
+generate Growing::EachSide  src/ShapeTests.kpp:48
+the runner's arguments that run them: --filter Growing.EachSide.
+
+> tests Shelf::Shelf
+1 test reaches Shelf::Shelf
+test Stacking::StartsWithBoxes  src/BoxTests.kpp:19
+the runner's arguments that run them: --filter Stacking.StartsWithBoxes
+
+> tests Box::grow --line 14
+1 test reaches Box::grow
+test BoxGrows  src/BoxTests.kpp:1
+the runner's arguments that run them: --filter "> BoxGrows"
+note: grow appears in 2 places where the compiler resolved nothing (references lists them)
+
+> tests Box::stacked
+no test reaches Box::stacked; 1 function uses it, at any depth
+
+> tests Nothing
+nothing is named Nothing
+[exit 1]
 
 > outline src/BoxTests.kpp
 src/BoxTests.kpp: 6 declarations
@@ -407,6 +448,7 @@ usage: kpp query [--target T] [--configuration C] [--set NAME=VALUE] [--no-serve
   callers NAME [--line N] [--limit N] [--access read|write]
   body NAME [--line N] [--limit N]
   implementations NAME [--line N]
+  tests NAME [--line N] [--limit N]
   outline FILE
   check
 [exit 2]
@@ -427,6 +469,7 @@ usage: kpp query [--target T] [--configuration C] [--set NAME=VALUE] [--no-serve
   callers NAME [--line N] [--limit N] [--access read|write]
   body NAME [--line N] [--limit N]
   implementations NAME [--line N]
+  tests NAME [--line N] [--limit N]
   outline FILE
   check
 [exit 2]
