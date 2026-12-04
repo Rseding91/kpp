@@ -2173,6 +2173,11 @@ rules come as the libraries need them; ogg needed three:
     libraries and vorbis convert as before; opus's c-imports.kpp gains the import. Test: cppinput
     `c_msvc_intrin0_header/` (converted for both platforms and merged; with the import left out, its
     windows-gnu build fails as opus's did).
+    So are clang's and GCC's x86 headers (mmintrin.h ... immintrin.h, x86intrin.h; 2026-12-04, for OpenTTD:
+    viewport_sprite_sorter_sse4.cpp includes "smmintrin.h", its blitters <emmintrin.h>), which were dropped the
+    same way, so the sorter's LOAD_128, a macro of _mm_load_si128, named nothing declared; one that a C library's
+    build found as a system header is still imported by its name. Test: cppinput
+    `x86_intrinsic_headers_import_intrin_h` (its program runs SSE2 and SSE4.1 operations).
   - opus's own decisions (c-libraries/opus): undefined.txt answers its 103 #if names, each checked with
     clang's -dM (and -dD for the fallbacks: the first #define of each is opus's own, but glibc's
     __GNUC_PREREQ, which means the same). source-edits.txt makes two of Windows' macros Linux's, which

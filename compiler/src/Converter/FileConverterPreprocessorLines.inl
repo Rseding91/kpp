@@ -914,6 +914,16 @@
           // next one, which MinGW-w64 has none of, and off Windows the import of intrin.h takes immintrin.h).
           if (base == "intrin0.h")
             base = "intrin.h";
+          // So are clang's and GCC's x86 intrinsic headers, by either spelling of the include (OpenTTD's
+          // viewport_sprite_sorter_sse4.cpp writes "smmintrin.h", which C++ finds among the system's headers, its
+          // blitters <emmintrin.h>): they were removed as headers the conversion did not know, which left their _mm_
+          // functions undeclared, and intrin.h is the import a merge of platforms writes in x86's file of its own. (A C
+          // library's build that found one as a system header imports it by its name, below.)
+          static const std::set<std::string> x86IntrinsicHeaders = {"mmintrin.h", "xmmintrin.h", "emmintrin.h", "pmmintrin.h",
+                                                                    "tmmintrin.h", "smmintrin.h", "nmmintrin.h", "wmmintrin.h",
+                                                                    "ammintrin.h", "immintrin.h", "x86intrin.h"};
+          if (x86IntrinsicHeaders.count(base))
+            base = "intrin.h";
           // C libraries the game uses, by their include path prefix, and OpenTTD's liblzma (lzma.h).
           // (stb_rect_pack, jc_voronoi and sdf are header-only C libraries whose implementations the
           // game compiles in its own .cpp files; OpenSSL is the sysroot's, which curl's TLS code and
