@@ -10938,6 +10938,21 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
     }
     // Constructor call, functional cast, callable variable...
     const Ty* t = typeOfResolvedName(l, n->name.last(), n);
+    // A callable variable named through a class template's instance (`Table<i32>::twice(x)`, `Table<i32>::functor(x)`):
+    // of the type that instance gives it, as the name alone is (resolveName), not under the arguments of the instance the
+    // call is written in, which are another's in a member of Table<i64>. Until 2026-12-04 that call went through an
+    // i64(*)(i64) to Table<i32>'s function of i32, and through Twice<i64>::operator() on Table<i32>'s Twice<i32>, silently.
+    if (d && d->kind == NodeKind::VariableDecl && !(d->flags & DF_Typedef) && (n->name.parts.size() > 1 || n->name.typeQualifier) &&
+        l.found == Found::Member && l.foundIn && l.foundIn->kind == ScopeKind::Class)
+      if (Subst qualifier = impl.qualifierSubst(n->name, ctx(), 0, l.foundIn); !qualifier.pairs.empty())
+      {
+        if (activeSubst)
+          for (const Subst::Pair& p : activeSubst->pairs)
+            if (!qualifier.find(p.param))
+              qualifier.pairs.push_back(p); // (a parameter the qualifier does not bind keeps the instance's argument)
+        if (const Ty* typed = impl.declaredTypeOf(d, &qualifier, 0); typed && typed->isKnown() && !impl.containsAuto(typed))
+          t = typed;
+      }
     record(n, t);
     if (!sets.empty())
       bindOverloadSetsToConstructor(sets, t, c->args);

@@ -1,0 +1,47 @@
+// spec: a call through a callable static member named through a class template's instance (`Table<i32>::twice(x)`) calls that instance's member, of the type that instance gives it, also where the call is written in another instance of the template: a pointer to function, one from a lambda, a functor object and an auto one of each kind; the same named in parentheses and through a local, the instance's own through This, and the calls outside any instance
+// found writing the spec of lambda constants in templates' instances (OpenTTD's widget table): in a member of Table<i64>, `Table<i32>::twice(x)` went through an i64(*)(i64) to Table<i32>'s function of i32 (printing 4294967254 for -42), and `Table<i32>::functor(x)` called Twice<i64>::operator() on Table<i32>'s Twice<i32> (-34 for -38), silently; in main the call through the pointer was "codegen does not support the type T (a template parameter) of CallExpr"
+template<typename T>
+T twiceOf(T x)
+{
+  return x * T(2) + T(sizeof(T));
+}
+
+template<typename T>
+struct Thrice
+{
+  T operator()(T x) const { return x * T(3) + T(sizeof(T)); }
+};
+
+template<typename T>
+struct Table
+{
+  static constexpr T (*twice)(T) = &twiceOf<T>;
+  static constexpr T (*fourTimes)(T) = [](T x) { return x * T(4) + T(sizeof(T)); };
+  static constexpr Thrice<T> thrice = Thrice<T>();
+  static constexpr auto autoThrice = Thrice<T>();
+  static constexpr auto autoTwice = &twiceOf<T>;
+
+  static i64 direct(i32 x) { return Table<i32>::twice(x); }
+  static i64 parenthesized(i32 x) { return (Table<i32>::twice)(x); }
+
+  static i64 throughLocal(i32 x)
+  {
+    auto f = Table<i32>::twice;
+    return f(x);
+  }
+
+  static i64 own(i64 x) { return This::twice(x); }
+  static i64 fromLambda(i32 x) { return Table<i32>::fourTimes(x); }
+  static i64 functor(i32 x) { return Table<i32>::thrice(x); }
+  static i64 autoFunctor(i32 x) { return Table<i32>::autoThrice(x); }
+  static i64 autoPointer(i32 x) { return Table<i32>::autoTwice(x); }
+};
+
+i32 main()
+{
+  using Wide = Table<i64>;
+  std::println(Wide::direct(-21), " ", Wide::parenthesized(-21), " ", Wide::throughLocal(-21), " ", Wide::own(-21));
+  std::println(Wide::fromLambda(-21), " ", Wide::functor(-21), " ", Wide::autoFunctor(-21), " ", Wide::autoPointer(-21));
+  std::println(Table<i32>::twice(-21), " ", Wide::twice(-21), " ", Table<i32>::thrice(-21), " ", Wide::autoThrice(-21));
+  return 0;
+}
