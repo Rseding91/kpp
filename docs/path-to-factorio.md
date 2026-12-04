@@ -5329,7 +5329,11 @@ names in the alternatives' types, now also inside template arguments (`Pair<::En
 For OpenTTD (2026-11-30): `typedef std::variant<...> V;` is an alias as `using V = ...;` is, and a construction in
 place in braces, `V{std::in_place_type<T>, args...}`, is `V{V::T, args...}` as one in parentheses is, also in a
 macro's expansion (table/settings.h's NSD, its 427 settings), by the text: the union by its name as written, T as the
-variant spells it.
+variant spells it. An alternative named as a parameter of a template around the variant (`std::variant<Titer1, Titer2>
+iter;` in a class template: OpenTTD's TileIteratorWrapper, given two parameters for its pack by the fork's patch) is
+named `Titer1Alternative` (2026-12-04): inside the union its alternatives' names come first, and a template parameter has
+no qualified name to write in their place, so it was written `::Titer1`, "'Titer1' is not declared" (cppinput
+variant_member_of_template_parameters).
 
 static_assert became a real check on master 89058a6 (the headline now includes kpp\Lua: 23,548).
 Until then the game's 470 static_asserts were parsed and never evaluated, so the step adds lines

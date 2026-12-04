@@ -187,11 +187,12 @@
   }
 
   void collectVariants(Span<Decl*> decls, const std::string& prefix, const std::vector<Token>& tk, std::string_view text,
-                       const SymbolTable& symbols, Variants& out);
+                       const SymbolTable& symbols, Variants& out, const std::set<std::string>& templateNames = {});
   // A function body's block-local aliases (`using VariantType = std::variant<...>;` in a test):
-  // the union is declared in the block, named as written, unqualified.
+  // the union is declared in the block, named as written, unqualified. (templateNames: the parameters of the templates
+  // around the body, collectVariants')
   void collectLocalVariants(Stmt* s, const std::vector<Token>& tk, std::string_view text, const SymbolTable& symbols, Variants& out,
-                            std::set<std::string> localClasses)
+                            std::set<std::string> localClasses, const std::set<std::string>& templateNames)
   {
     if (!s)
       return;
@@ -205,13 +206,13 @@
             for (Decl* d : static_cast<DeclStmt*>(inner)->decls)
               if (d->kind == NodeKind::ClassDecl && !static_cast<ClassDecl*>(d)->name.empty())
                 localClasses.insert(nameText(static_cast<ClassDecl*>(d)->name, symbols));
-          collectLocalVariants(inner, tk, text, symbols, out, localClasses);
+          collectLocalVariants(inner, tk, text, symbols, out, localClasses, templateNames);
         }
         break;
       case NodeKind::DeclStmt:
       {
         size_t before = out.all.size();
-        collectVariants(static_cast<DeclStmt*>(s)->decls, "", tk, text, symbols, out);
+        collectVariants(static_cast<DeclStmt*>(s)->decls, "", tk, text, symbols, out, templateNames);
         for (size_t i = before; i < out.all.size(); ++i)
         {
           out.all[i].qualified = out.all[i].unionName;
@@ -220,22 +221,32 @@
         break;
       }
       case NodeKind::IfStmt:
-        collectLocalVariants(static_cast<IfStmt*>(s)->then, tk, text, symbols, out, localClasses);
-        collectLocalVariants(static_cast<IfStmt*>(s)->else_, tk, text, symbols, out, localClasses);
+        collectLocalVariants(static_cast<IfStmt*>(s)->then, tk, text, symbols, out, localClasses, templateNames);
+        collectLocalVariants(static_cast<IfStmt*>(s)->else_, tk, text, symbols, out, localClasses, templateNames);
         break;
-      case NodeKind::ForStmt: collectLocalVariants(static_cast<ForStmt*>(s)->body, tk, text, symbols, out, localClasses); break;
-      case NodeKind::RangeForStmt: collectLocalVariants(static_cast<RangeForStmt*>(s)->body, tk, text, symbols, out, localClasses); break;
-      case NodeKind::WhileStmt: collectLocalVariants(static_cast<WhileStmt*>(s)->body, tk, text, symbols, out, localClasses); break;
-      case NodeKind::DoStmt: collectLocalVariants(static_cast<DoStmt*>(s)->body, tk, text, symbols, out, localClasses); break;
-      case NodeKind::SwitchStmt: collectLocalVariants(static_cast<SwitchStmt*>(s)->body, tk, text, symbols, out, localClasses); break;
+      case NodeKind::ForStmt: collectLocalVariants(static_cast<ForStmt*>(s)->body, tk, text, symbols, out, localClasses, templateNames); break;
+      case NodeKind::RangeForStmt: collectLocalVariants(static_cast<RangeForStmt*>(s)->body, tk, text, symbols, out, localClasses, templateNames); break;
+      case NodeKind::WhileStmt: collectLocalVariants(static_cast<WhileStmt*>(s)->body, tk, text, symbols, out, localClasses, templateNames); break;
+      case NodeKind::DoStmt: collectLocalVariants(static_cast<DoStmt*>(s)->body, tk, text, symbols, out, localClasses, templateNames); break;
+      case NodeKind::SwitchStmt: collectLocalVariants(static_cast<SwitchStmt*>(s)->body, tk, text, symbols, out, localClasses, templateNames); break;
       default: break;
     }
   }
 
+  // A declaration's template parameters' names beside those of the templates around it (collectVariants' templateNames).
+  std::set<std::string> withTemplateNames(const std::set<std::string>& around, const Decl* d, const SymbolTable& symbols)
+  {
+    std::set<std::string> names = around;
+    for (Decl* p : d->templateParams)
+      if (p && p->kind == NodeKind::TemplateParamDecl && static_cast<TemplateParamDecl*>(p)->name != UINT32_MAX)
+        names.insert(std::string(symbols.name(static_cast<TemplateParamDecl*>(p)->name)));
+    return names;
+  }
+
   // Records the program's std::variant aliases and members (prefix: the enclosing scopes and `::`),
-  // and the block-local aliases of its functions' bodies.
+  // and the block-local aliases of its functions' bodies. templateNames: the parameters of the templates around decls.
   void collectVariants(Span<Decl*> decls, const std::string& prefix, const std::vector<Token>& tk, std::string_view text,
-                       const SymbolTable& symbols, Variants& out)
+                       const SymbolTable& symbols, Variants& out, const std::set<std::string>& templateNames)
   {
     for (Decl* d : decls)
     {
@@ -243,19 +254,20 @@
       std::string unionName;
       if (d->kind == NodeKind::FunctionDecl && static_cast<FunctionDecl*>(d)->body)
       {
-        collectLocalVariants(static_cast<FunctionDecl*>(d)->body, tk, text, symbols, out, {});
+        collectLocalVariants(static_cast<FunctionDecl*>(d)->body, tk, text, symbols, out, {}, withTemplateNames(templateNames, d, symbols));
         continue;
       }
       if (d->kind == NodeKind::NamespaceDecl)
       {
         auto* n = static_cast<NamespaceDecl*>(d);
         std::string name = !n->nested.empty() ? nameText(n->nested, symbols) : n->name == UINT32_MAX ? std::string() : std::string(symbols.name(n->name));
-        collectVariants(n->decls, prefix + name + "::", tk, text, symbols, out);
+        collectVariants(n->decls, prefix + name + "::", tk, text, symbols, out, templateNames);
         continue;
       }
       if (d->kind == NodeKind::ClassDecl && static_cast<ClassDecl*>(d)->isDefinition && !static_cast<ClassDecl*>(d)->name.empty())
       {
-        collectVariants(static_cast<ClassDecl*>(d)->members, prefix + nameText(static_cast<ClassDecl*>(d)->name, symbols) + "::", tk, text, symbols, out);
+        collectVariants(static_cast<ClassDecl*>(d)->members, prefix + nameText(static_cast<ClassDecl*>(d)->name, symbols) + "::", tk, text, symbols, out,
+                        withTemplateNames(templateNames, d, symbols));
         continue;
       }
       if (d->kind == NodeKind::UsingAliasDecl && isStdVariant(static_cast<UsingAliasDecl*>(d)->type, symbols))
@@ -295,6 +307,18 @@
       info.unionName = unionName;
       info.qualified = "::" + prefix + unionName;
       info.alternatives = variantAlternatives(args, tk, text);
+      // An alternative named as a parameter of a template around it (`std::variant<Titer1, Titer2> iter;` in a class
+      // template, OpenTTD's TileIteratorWrapper of two iterator types) has `Alternative` after the name: inside the union
+      // its alternatives' names come first, and a template parameter has no qualified name, so its type would name the
+      // alternative (it was written `::Titer1`, a global that does not exist: "'Titer1' is not declared").
+      for (VariantAlternative& a : info.alternatives)
+        if (templateNames.count(a.name))
+        {
+          std::string base = a.name + "Alternative";
+          a.name = base;
+          for (int n = 2; std::count_if(info.alternatives.begin(), info.alternatives.end(), [&](const VariantAlternative& o) { return o.name == a.name; }) > 1; ++n)
+            a.name = base + std::to_string(n);
+        }
       out.byDecl[d] = out.all.size();
       out.all.push_back(std::move(info));
     }

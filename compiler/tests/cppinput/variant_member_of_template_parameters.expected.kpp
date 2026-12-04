@@ -1,0 +1,119 @@
+// A std::Variant member whose alternatives are its class template's parameters (OpenTTD's TileIteratorWrapper, which
+// the fork's kpp/patches/variant-packs.patch gives two iterator types): each such alternative is named after its
+// parameter with Alternative after it. It was named as the parameter, and inside the union an alternative's name comes
+// first, so its type was written `::Ta`, a global of that name: "'Ta' is not declared". A parameter in another
+// alternative's type (`std::Vector<T>`) is the parameter too.
+
+template <typename T>
+concept Steppable = requires(const T s) { { *s } -> std::SameAs<i32>; };
+
+struct Up {
+	i32 v = 0;
+	i32 operator*() const { return this->v; }
+	Up &operator++() { ++this->v; return *this; }
+	bool operator==(const Up &) const = default;
+};
+
+struct Down {
+	i32 v = 10;
+	i32 operator*() const { return this->v; }
+	Down &operator++() { --this->v; return *this; }
+	bool operator==(const Down &) const = default;
+};
+
+template <Steppable Ta, Steppable Tb>
+class Either {
+public:
+	implicit Either(const Steppable auto &s) : s(s) {}
+	bool operator==(const Either &other) const { return this->s == other.s; }
+	i32 operator*() const { return [](auto&& visitor, auto&& value) -> decltype(auto) { switch (value) { case ::Either::SVariant::TaAlternative: return visitor(value[::Either::SVariant::TaAlternative]); case ::Either::SVariant::TbAlternative: return visitor(value[::Either::SVariant::TbAlternative]); } }(deref{}, this->s); }
+	Either &operator++() { [](auto&& visitor, auto&& value) -> decltype(auto) { switch (value) { case ::Either::SVariant::TaAlternative: return visitor(value[::Either::SVariant::TaAlternative]); case ::Either::SVariant::TbAlternative: return visitor(value[::Either::SVariant::TbAlternative]); } }(inc{}, this->s); return *this; }
+	bool HoldsFirst() const { return ((this->s) == ::Either::SVariant::TaAlternative); }
+
+private:
+	union enum SVariant
+	{
+	  { {TaAlternative, Ta}, {TbAlternative, Tb} }
+	  template<typename Other> requires (std::isSame<Other, SVariant>)
+	  bool operator==(const Other& other) const
+	  {
+	    for constexpr (auto a : alternatives(SVariant))
+	      if (*this == a.tag)
+	        return other == a.tag && (*this)[a] == other[a];
+	    return false;
+	  }
+	  template<typename T>
+	  T& get() { for constexpr (auto a : alternatives(SVariant)) if constexpr (std::isSame<a.type, T>) return (*this)[a]; }
+	  template<typename T>
+	  const T& get() const { for constexpr (auto a : alternatives(SVariant)) if constexpr (std::isSame<a.type, T>) return (*this)[a]; }
+	  template<typename T>
+	  bool holds() const { for constexpr (auto a : alternatives(SVariant)) if constexpr (std::isSame<a.type, T>) return *this == a.tag; return false; }
+	  template<typename T>
+	  T* getIf() { for constexpr (auto a : alternatives(SVariant)) if constexpr (std::isSame<a.type, T>) return *this == a.tag ? &(*this)[a] : nullptr; return nullptr; }
+	  template<typename T>
+	  const T* getIf() const { for constexpr (auto a : alternatives(SVariant)) if constexpr (std::isSame<a.type, T>) return *this == a.tag ? &(*this)[a] : nullptr; return nullptr; }
+	  template<typename T, typename... Args>
+	  T& emplace(Args&&... args) { for constexpr (auto a : alternatives(SVariant)) if constexpr (std::isSame<a.type, T>) { this->~SVariant(); new (this) SVariant(a.tag, T(std::forward<Args>(args)...)); return (*this)[a]; } }
+	  usize index() const { return usize(this->tag()); }
+	  static constexpr i32 size = 2;
+	  template<i32 I>
+	  std::VariantAlternative<I, SVariant>& get() & { for constexpr (auto a : alternatives(SVariant)) if constexpr (i32(a.tag) == I) return (*this)[a]; }
+	  template<i32 I>
+	  const std::VariantAlternative<I, SVariant>& get() const& { for constexpr (auto a : alternatives(SVariant)) if constexpr (i32(a.tag) == I) return (*this)[a]; }
+	  template<i32 I>
+	  std::VariantAlternative<I, SVariant>&& get() && { for constexpr (auto a : alternatives(SVariant)) if constexpr (i32(a.tag) == I) return std::move((*this)[a]); }
+	};
+	SVariant s;
+	struct deref { i32 operator()(const auto &s) { return *s; } };
+	struct inc { void operator()(auto &s) { ++s; } };
+};
+
+template <typename T>
+struct OneOrMany {
+	union enum ItemsVariant
+	{
+	  { {TAlternative, T}, {VectorT, std::Vector<T>} }
+	  template<typename Other> requires (std::isSame<Other, ItemsVariant>)
+	  bool operator==(const Other& other) const
+	  {
+	    for constexpr (auto a : alternatives(ItemsVariant))
+	      if (*this == a.tag)
+	        return other == a.tag && (*this)[a] == other[a];
+	    return false;
+	  }
+	  template<typename T>
+	  T& get() { for constexpr (auto a : alternatives(ItemsVariant)) if constexpr (std::isSame<a.type, T>) return (*this)[a]; }
+	  template<typename T>
+	  const T& get() const { for constexpr (auto a : alternatives(ItemsVariant)) if constexpr (std::isSame<a.type, T>) return (*this)[a]; }
+	  template<typename T>
+	  bool holds() const { for constexpr (auto a : alternatives(ItemsVariant)) if constexpr (std::isSame<a.type, T>) return *this == a.tag; return false; }
+	  template<typename T>
+	  T* getIf() { for constexpr (auto a : alternatives(ItemsVariant)) if constexpr (std::isSame<a.type, T>) return *this == a.tag ? &(*this)[a] : nullptr; return nullptr; }
+	  template<typename T>
+	  const T* getIf() const { for constexpr (auto a : alternatives(ItemsVariant)) if constexpr (std::isSame<a.type, T>) return *this == a.tag ? &(*this)[a] : nullptr; return nullptr; }
+	  template<typename T, typename... Args>
+	  T& emplace(Args&&... args) { for constexpr (auto a : alternatives(ItemsVariant)) if constexpr (std::isSame<a.type, T>) { this->~ItemsVariant(); new (this) ItemsVariant(a.tag, T(std::forward<Args>(args)...)); return (*this)[a]; } }
+	  usize index() const { return usize(this->tag()); }
+	  static constexpr i32 size = 2;
+	  template<i32 I>
+	  std::VariantAlternative<I, ItemsVariant>& get() & { for constexpr (auto a : alternatives(ItemsVariant)) if constexpr (i32(a.tag) == I) return (*this)[a]; }
+	  template<i32 I>
+	  const std::VariantAlternative<I, ItemsVariant>& get() const& { for constexpr (auto a : alternatives(ItemsVariant)) if constexpr (i32(a.tag) == I) return (*this)[a]; }
+	  template<i32 I>
+	  std::VariantAlternative<I, ItemsVariant>&& get() && { for constexpr (auto a : alternatives(ItemsVariant)) if constexpr (i32(a.tag) == I) return std::move((*this)[a]); }
+	};
+	ItemsVariant items;
+	usize Count() const { return ((this->items) == ::OneOrMany::ItemsVariant::TAlternative) ? 1 : (this->items)[::OneOrMany::ItemsVariant::VectorT].size(); }
+};
+
+i32 main()
+{
+	Either<Up, Down> a{Up{}};
+	Either<Up, Down> b{Down{}};
+	++a;
+	++a;
+	++b;
+	OneOrMany<i32> one{5};
+	OneOrMany<i32> many{std::Vector<i32>{1, 2, 3}};
+	return *a == 2 && *b == 9 && !(a == b) && a.HoldsFirst() && !b.HoldsFirst() && one.Count() == 1 && many.Count() == 3 ? 0 : 1;
+}
