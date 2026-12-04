@@ -171,6 +171,15 @@ IndexSequence (an error), and `IndexSequence<...>::size()` is an i32 (2026-12-01
 string.md): from_chars and to_chars of a floating value and chars_format are not in the library (a converted call to
 them is an error).
 
+std::bind and std::placeholders are not in the library. The converter writes a bind as a lambda that does what its
+call wrapper does (2026-12-04, OpenTTD's gfxinit.cpp, `QueueOnMainThread(std::bind(&RealChangeBlitter,
+replacement_blitter.name))`, until then "'std::bind' is not declared"): `[bound0 = f, bound1 = a, ...](auto&& arg1, ...,
+auto&&...) mutable -> decltype(auto) { return std::invoke(bound0, bound1, ..., std::forward<decltype(arg1)>(arg1), ...);
+}`, the callable and the bound arguments copied where the bind is and given to it as lvalues, a call's arguments where
+std::placeholders::_1, _2, ... stand, its other arguments not used (cppinput std_bind_is_a_lambda). A bind whose
+arguments hold another bind, std::ref or std::cref (which bind gives as references) or a placeholder inside an
+expression stays as written, an error.
+
 Any (std::any, any.md; 2026-12-01) has no constructor of `in_place_type<T>` and no emplace or makeAny of an
 initializer list: `makeAny<T>(args...)` and `emplace<T>(args...)` make the value in place (a converted
 `std::any(std::in_place_type<T>, ...)` is an error, "'std::in_place_type' is not declared").

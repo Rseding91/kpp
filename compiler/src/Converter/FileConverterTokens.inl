@@ -2936,6 +2936,126 @@
       replace(toks[name].offset, toks[name].length, "removeIf");
       counts.add("a std::list's remove_if written removeIf");
     }
+    // std::bind(f, args...) is a lambda, since kpp's library has no std::bind: `[bound0 = f, bound1 = a, ...](auto&& arg1,
+    // ..., auto&&...) mutable -> decltype(auto) { return std::invoke(bound0, bound1, ..., std::forward<decltype(arg1)>(arg1),
+    // ...); }`. As bind does, the callable and the bound arguments are copied where the bind is and given to it as lvalues,
+    // a call's arguments go where std::placeholders::_1, _2, ... stand, and the call's other arguments are not used
+    // (OpenTTD's gfxinit.cpp: `QueueOnMainThread(std::bind(&RealChangeBlitter, replacement_blitter.name))`, until
+    // 2026-12-04 "'std::bind' is not declared"). A bind whose arguments hold another bind, a std::ref or std::cref (which bind
+    // gives as references) or a placeholder inside an expression stays as written, an error.
+    void stdBind(CallExpr* call)
+    {
+      if (in.c || call->args.empty() || call->callee->kind != NodeKind::NameExpr)
+        return;
+      const QualifiedName& name = static_cast<NameExpr*>(call->callee)->name;
+      if (name.parts.size() != 2 || name.parts[0].symbol == UINT32_MAX || name.parts[1].symbol == UINT32_MAX || name.parts[1].hasTemplateArgs ||
+          symbols.name(name.parts[0].symbol) != "std" || symbols.name(name.parts[1].symbol) != "bind")
+        return;
+      // A placeholder's number (`std::placeholders::_2`, `placeholders::_2`, `_2`), or 0.
+      auto placeholder = [&](Expr* e) -> int {
+        if (!e || e->kind != NodeKind::NameExpr)
+          return 0;
+        const QualifiedName& n = static_cast<NameExpr*>(e)->name;
+        if (n.parts.empty() || n.last().symbol == UINT32_MAX || n.last().hasTemplateArgs)
+          return 0;
+        for (size_t i = 0; i + 1 < n.parts.size(); ++i)
+          if (n.parts[i].symbol == UINT32_MAX || (symbols.name(n.parts[i].symbol) != "std" && symbols.name(n.parts[i].symbol) != "placeholders"))
+            return 0;
+        std::string_view s = symbols.name(n.last().symbol);
+        if (s.size() < 2 || s[0] != '_' || s[1] < '1' || s[1] > '9' || s.find_first_not_of("0123456789", 1) != std::string_view::npos)
+          return 0;
+        return std::stoi(std::string(s.substr(1)));
+      };
+      // Whether an expression holds what bind treats otherwise than as a value: another bind, std::ref, std::cref, a
+      // placeholder.
+      auto special = [&](Expr* e) {
+        bool found = false;
+        uint32_t first = firstTokenOf(e);
+        for (uint32_t k = first; k < toks.size() && !found; ++k)
+        {
+          if (toks[k].is(P::Comma) || toks[k].is(P::RParen) || toks[k].is(P::RBracket) || toks[k].is(P::RBrace))
+            break; // (a top-level argument's end; an inner list's commas are skipped below)
+          if (toks[k].is(P::LParen) || toks[k].is(P::LBracket) || toks[k].is(P::LBrace))
+          {
+            int depth = 0;
+            for (; k < toks.size(); ++k)
+            {
+              if (toks[k].is(P::LParen) || toks[k].is(P::LBracket) || toks[k].is(P::LBrace))
+                ++depth;
+              else if ((toks[k].is(P::RParen) || toks[k].is(P::RBracket) || toks[k].is(P::RBrace)) && --depth == 0)
+                break;
+              else if (toks[k].getKind() == TokenKind::Identifier)
+              {
+                std::string_view s = spelling(k);
+                found = found || s == "bind" || s == "ref" || s == "cref" || s == "placeholders" ||
+                        (s.size() >= 2 && s[0] == '_' && s[1] >= '1' && s[1] <= '9' && s.find_first_not_of("0123456789", 1) == std::string_view::npos);
+              }
+            }
+            continue;
+          }
+          if (toks[k].getKind() == TokenKind::Identifier)
+          {
+            std::string_view s = spelling(k);
+            found = s == "bind" || s == "ref" || s == "cref" || s == "placeholders" ||
+                    (s.size() >= 2 && s[0] == '_' && s[1] >= '1' && s[1] <= '9' && s.find_first_not_of("0123456789", 1) == std::string_view::npos);
+          }
+        }
+        return found;
+      };
+      uint32_t first = firstTokenOf(call->callee);
+      uint32_t open = first;
+      while (open < toks.size() && !toks[open].is(P::LParen))
+        ++open;
+      uint32_t close = open;
+      for (int depth = 0; close < toks.size(); ++close)
+        if (toks[close].is(P::LParen) || toks[close].is(P::LBracket) || toks[close].is(P::LBrace))
+          ++depth;
+        else if ((toks[close].is(P::RParen) || toks[close].is(P::RBracket) || toks[close].is(P::RBrace)) && --depth == 0)
+          break;
+      if (close >= toks.size() || !toks[close].is(P::RParen))
+        return;
+      // Each argument's first token, and the comma before it (none before the callable).
+      std::vector<int> number(call->args.size(), 0);
+      int highest = 0;
+      for (size_t i = 0; i < call->args.size(); ++i)
+      {
+        uint32_t at = firstTokenOf(call->args[i]);
+        if (at <= open || at >= close || (i > 0 && !toks[at - 1].is(P::Comma)) || (i == 0 && at != open + 1))
+          return;
+        number[i] = placeholder(call->args[i]);
+        if (i == 0 ? number[i] != 0 || special(call->args[i]) : number[i] == 0 && special(call->args[i]))
+        {
+          counts.add("std::bind left as written: another bind, std::ref or std::cref, or a placeholder in an expression");
+          return;
+        }
+        highest = std::max(highest, number[i]);
+      }
+      replace(toks[first].offset, toks[open].offset + toks[open].length - toks[first].offset, "[bound0 = ");
+      std::string invoked = "bound0";
+      for (size_t i = 1; i < call->args.size(); ++i)
+      {
+        uint32_t at = firstTokenOf(call->args[i]);
+        if (number[i])
+        {
+          // (the placeholder and the comma before it: a call's argument, no capture)
+          uint32_t end = at;
+          while (end < close && !toks[end].is(P::Comma))
+            ++end;
+          remove(toks[at - 1].offset, toks[end].offset - toks[at - 1].offset);
+          invoked += ", std::forward<decltype(arg" + std::to_string(number[i]) + ")>(arg" + std::to_string(number[i]) + ")";
+          continue;
+        }
+        replace(toks[at - 1].offset, toks[at].offset - toks[at - 1].offset, ", bound" + std::to_string(i) + " = "); // (and the space after the comma)
+        invoked += ", bound" + std::to_string(i);
+      }
+      // (a placeholder's parameter is named where the bind uses it, `auto&&` alone where only a later one is: a call's
+      // argument the callable is not given)
+      std::string parameters;
+      for (int n = 1; n <= highest; ++n)
+        parameters += std::find(number.begin(), number.end(), n) != number.end() ? "auto&& arg" + std::to_string(n) + ", " : "auto&&, ";
+      replace(toks[close].offset, toks[close].length, "](" + parameters + "auto&&...) mutable -> decltype(auto) { return std::invoke(" + invoked + "); }");
+      counts.add("std::bind written as a lambda");
+    }
     bool rewritePrintfCall(CallExpr* call)
     {
       if (call->args.empty())

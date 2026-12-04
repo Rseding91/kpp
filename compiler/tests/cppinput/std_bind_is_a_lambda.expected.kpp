@@ -1,0 +1,29 @@
+// std::bind(f, args...) is a lambda, since kpp's library has no std::bind: the callable and the bound arguments are
+// copied where the bind is, each a capture of its own, and given to the callable as lvalues by std::invoke, a call's
+// arguments in place of std::placeholders::_1, _2, ..., and a call's arguments no placeholder names are not used, as
+// bind does (OpenTTD's gfxinit.cpp: `QueueOnMainThread(std::bind(&RealChangeBlitter, replacement_blitter.name))`; it
+// was "'std::bind' is not declared"). A bind of another bind, of std::ref or std::cref stays as written.
+
+private std::String _changed;
+
+private void Change(std::StringView name) { _changed = std::String(name); }
+private i32 Digits(i32 a, i32 b, i32 c) { return a * 100 + b * 10 + c; }
+
+struct Counter {
+	i32 total = 0;
+	i32 Add(i32 x) { this->total += x; return this->total; }
+};
+
+i32 main()
+{
+	std::String name = "32bpp-anim";
+	std::Function<void()> queued = [bound0 = &Change, bound1 = std::StringView{name}](auto&&...) mutable -> decltype(auto) { return std::invoke(bound0, bound1); };
+	queued();
+	auto digits = [bound0 = Digits, bound1 = 1](auto&& arg1, auto&& arg2, auto&&...) mutable -> decltype(auto) { return std::invoke(bound0, bound1, std::forward<decltype(arg2)>(arg2), std::forward<decltype(arg1)>(arg1)); };
+	Counter counter;
+	auto add = [bound0 = &Counter::Add, bound1 = &counter](auto&& arg1, auto&&...) mutable -> decltype(auto) { return std::invoke(bound0, bound1, std::forward<decltype(arg1)>(arg1)); };
+	add(5);
+	add(7, 99);
+	auto second = [bound0 = Digits, bound1 = 4, bound2 = 5](auto&&, auto&& arg2, auto&&...) mutable -> decltype(auto) { return std::invoke(bound0, bound1, bound2, std::forward<decltype(arg2)>(arg2)); };
+	return _changed == "32bpp-anim" && digits(3, 2) == 123 && counter.total == 12 && second(8, 6) == 456 ? 0 : 1;
+}
