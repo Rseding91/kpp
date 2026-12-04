@@ -1,11 +1,13 @@
-// spec: a flexible array member is the last data member of a struct with another before it (the struct's own or a base's: an empty base is none), not in a union; a struct with one is no base and no member held by value of another (its elements would overlap what follows): each an error, as C has it, never a layout where elements and members overlap
+// spec: a flexible array member is the last data member of a struct with another before it (the struct's own or a base's: an empty base is none); a struct with one is no base and no member held by value of another (its elements would overlap what follows); in a union an array without a length stands beside another member (language/zero_length_array_in_a_union), not alone, which C++ makes a union of no size, and a union member's length that is no constant the compiler could evaluate is no zero length: each an error, never a layout where elements and members overlap or a length taken for 0
 // factorio: the C libraries' conversion (libraries\re2, SDL3): checked with language/flexible_array_member
-// error: flexible_array_member_placement_is_error.kpp:46: error: the layout of NotLast: the member data (`int data[]`) is a flexible array member before another data member
-// error: flexible_array_member_placement_is_error.kpp:51: error: the layout of Alone: the member data (`int data[]`) is a flexible array member with no data member before it
-// error: flexible_array_member_placement_is_error.kpp:56: error: the layout of InUnion: the member data (`int data[]`) is an array without a length in a union
-// error: flexible_array_member_placement_is_error.kpp:61: error: the layout of Derived: the base Flexible has a flexible array member
-// error: flexible_array_member_placement_is_error.kpp:66: error: the layout of Holder: the member inner (`Flexible inner`) holds Flexible, which has a flexible array member
-// error: flexible_array_member_placement_is_error.kpp:71: error: the layout of AfterEmptyBase: the member data (`int data[]`) is a flexible array member with no data member before it
+// error: flexible_array_member_placement_is_error.kpp:52: error: the layout of NotLast: the member data (`int data[]`) is a flexible array member before another data member
+// error: flexible_array_member_placement_is_error.kpp:57: error: the layout of Alone: the member data (`int data[]`) is a flexible array member with no data member before it
+// error: flexible_array_member_placement_is_error.kpp:62: error: the layout of OnlyData: the member data (`int data[]`) is an array without a length alone in a union
+// error: flexible_array_member_placement_is_error.kpp:67: error: the layout of UnknownLength: the member data (`char data[opaqueLength("abc")]`) is an array whose length is no constant the compiler could evaluate
+// error: flexible_array_member_placement_is_error.kpp:72: error: the layout of Derived: the base Flexible has a flexible array member
+// error: flexible_array_member_placement_is_error.kpp:77: error: the layout of Holder: the member inner (`Flexible inner`) holds Flexible, which has a flexible array member
+// error: flexible_array_member_placement_is_error.kpp:82: error: the layout of AfterEmptyBase: the member data (`int data[]`) is a flexible array member with no data member before it
+extern "C" size_t opaqueLength(const char* text); // a C function: no body the compiler could run
 struct NotLast
 {
   int data[];
@@ -15,10 +17,14 @@ struct Alone
 {
   int data[];
 };
-union InUnion
+union OnlyData
+{
+  int data[];
+};
+union UnknownLength
 {
   int count;
-  int data[];
+  char data[opaqueLength("abc")];
 };
 struct Flexible
 {
@@ -51,9 +57,14 @@ int alone()
   Alone a;
   return 0;
 }
-int inUnion()
+int onlyData()
 {
-  InUnion u;
+  OnlyData u;
+  return 0;
+}
+int unknownLength()
+{
+  UnknownLength u;
   return 0;
 }
 int derived()
@@ -73,5 +84,5 @@ int afterEmptyBase()
 }
 int main()
 {
-  return notLast() + alone() + inUnion() + derived() + holder() + afterEmptyBase();
+  return notLast() + alone() + onlyData() + unknownLength() + derived() + holder() + afterEmptyBase();
 }

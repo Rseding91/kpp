@@ -622,8 +622,8 @@ builds win less unless machine code is cached per function.
     do (section 9), so where clang has them for a base with no tail padding (spec
     language/flexible_array_member_after_a_bases_data). Errors (C's and clang's): one before another
     data member, alone (no data before it, the struct's or a base's: an empty base is none), in a
-    union, in a base, or held by value in another class; `sizeof` of the member, a range-for over it
-    and a value for it in an aggregate's braces (it has no length). The struct is default-constructed, and
+    base, or held by value in another class; `sizeof` of the member, a range-for over it and a value
+    for it in an aggregate's braces (it has no length). The struct is default-constructed, and
     destroyed, as its other members say: the array has no elements of its own, so nothing of it is constructed
     or destroyed, of a class type too (`std::Atomic<Bucket*> buckets[];`), as clang has it in C++: they are made
     by whoever puts them there; isDefaultConstructible, isTriviallyDefaultConstructible and
@@ -632,6 +632,15 @@ builds win less unless machine code is cached per function.
     language/flexible_array_member, flexible_array_member_placement_is_error,
     flexible_array_member_without_length_is_error, flexible_array_member_of_a_class_type_default_constructed
     and flexible_array_member_default_construction.
+    In a union, an array without a length, `T data[0]` (the zero-length array clang, g++ and MSVC take in a
+    union) or `T data[]` (clang's), stands beside the union's other members: it adds no size of its own, its
+    alignment counts, and its elements are the union's storage from its start and what follows the union
+    (Unreal's FNameEntry reads and writes its names through `uint8 NameData[0]`); sizeof of a `[0]` one is 0
+    and a range-for over it takes no element, as C++'s zero-length array. Alone in a union it is an error (C++
+    makes that union one of no size, where every kpp object has one), and so is a member length that is no
+    constant the compiler could evaluate, never taken for 0 (kovarex, 2026-12-04, asked 2026-12-01; until then
+    every such array in a union was an error, where an imported C header's was laid out). Spec
+    language/zero_length_array_in_a_union.
   - **alloca.** `alloca` (imported with malloc.h) and `_alloca` allocate stack memory, aligned to 16,
     that lasts until the calling function returns, in a loop or an ended block too. A compile-time
     evaluation that reaches either is no constant. Spec language/alloca.
@@ -8030,14 +8039,6 @@ and before a body's `{` it keeps that brace on its own line under `braces = end-
   symbols tagged with the file, as a private template's instances are), or the difference kept and the
   converter leaving such operators global. Pending
   kpp/private_operator_of_a_global_class_in_an_instance_made_in_its_file.
-
-- **A zero-length array in a union** (Unreal thread, asked 2026-12-01; flexible array members above): Unreal's
-  FNameEntry reads and writes its names through `uint8 NameData[0]` in a union, which clang, g++ and MSVC take
-  (a `[0]` member adds no size and its elements are the union's storage), and kpp lays out in an imported C
-  header but refuses in kpp source, "an array without a length in a union" (87 of Core's code generation errors
-  in the cloud). Options: kpp takes it in a union as clang lays it out (commit 5e138f43, reverted on 2026-12-02
-  so that the rest of pull request #107 could land without the answer), the Unreal fork edits FNameEntry instead,
-  or the error stays.
 
 ## Roadmap
 
