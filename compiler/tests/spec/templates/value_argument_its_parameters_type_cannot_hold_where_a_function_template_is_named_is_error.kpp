@@ -1,0 +1,33 @@
+// spec: a function template's explicit value argument its parameter's type cannot hold is an error wherever the template is named with it, as in a call (templates/value_argument_its_parameters_type_cannot_hold_is_error): `f<256>` as a value, `Fn byTarget = f<300>;` of a function pointer type, `&f<257>`, `&Holder<u8>::get<258>` of a member function template and `callIt(f<259>)` passed on, each of a `template<u8 N>`, where `f<255>` is taken. clang and g++ refuse the five
+// found 2026-12-04 beside that snippet: until then each value was converted without a word, as a cast converts it (`byValue()` was 0, `byTarget()` 44)
+// error: value_argument_its_parameters_type_cannot_hold_where_a_function_template_is_named_is_error.kpp:26: error: a template argument narrows 256 to uint8, f's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant
+// error: value_argument_its_parameters_type_cannot_hold_where_a_function_template_is_named_is_error.kpp:27: error: a template argument narrows 300 to uint8, f's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant
+// error: value_argument_its_parameters_type_cannot_hold_where_a_function_template_is_named_is_error.kpp:28: error: a template argument narrows 257 to uint8, f's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant
+// error: value_argument_its_parameters_type_cannot_hold_where_a_function_template_is_named_is_error.kpp:29: error: a template argument narrows 258 to uint8, get's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant
+// error: value_argument_its_parameters_type_cannot_hold_where_a_function_template_is_named_is_error.kpp:31: error: a template argument narrows 259 to uint8, f's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant
+template<u8 N>
+u64 f() { return u64(N); }
+
+template<class T>
+struct Holder
+{
+  template<u8 N>
+  u64 get() const { return u64(N) + u64(sizeof(T)); }
+};
+
+using Fn = u64 (*)();
+
+template<class F>
+u64 callIt(F fn) { return fn(); }
+
+i32 main()
+{
+  auto fine = f<255>;
+  auto byValue = f<256>;
+  Fn byTarget = f<300>;
+  auto byAddress = &f<257>;
+  u64 (Holder<u8>::*member)() const = &Holder<u8>::get<258>;
+  Holder<u8> holder;
+  std::println(fine(), byValue(), byTarget(), byAddress(), (holder.*member)(), callIt(f<259>));
+  return 0;
+}

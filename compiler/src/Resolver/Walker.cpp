@@ -3174,6 +3174,7 @@ auto GlobalScope::Impl::Walker::resolveTypeName(NamedType* t) -> void
     for (Node* arg : part.templateArgs)
       walkNode(arg);
   checkTemplateArgumentCount(t, l);
+  checkValueArgumentsFit(t, l);
   checkClassConstraints(t, l);
   checkSpecializationTie(t, l);
   if (!inGenericTemplate())
@@ -3279,6 +3280,7 @@ auto GlobalScope::Impl::Walker::checkQualifierTies(const QualifiedName& name, ui
     qualifier.name = name;
     qualifier.name.parts.count = uint32_t(i + 1);
     Lookup l = lookupHere(qualifier.name);
+    checkValueArgumentsFit(&qualifier, l); // `Small<300>::value()`
     checkClassConstraints(&qualifier, l); // `C<double>::v()`, `S<double>::Inner::w()`
     checkSpecializationTie(&qualifier, l);
   }
@@ -3437,6 +3439,73 @@ auto GlobalScope::Impl::Walker::checkTemplateArgumentCount(NamedType* t, const L
   bool one = takes == "1" || takes == "at least 1";
   impl.reportCheckerError(file, t->token, impl.debugName(last.symbol) + " takes " + takes + " template argument" + (one ? "" : "s") + ", " +
                                               std::to_string(given) + " given");
+}
+
+auto GlobalScope::Impl::Walker::checkValueArgumentsFit(NamedType* t, const Lookup& found) -> void
+{
+  const NamePart& last = t->name.last();
+  if (!last.hasTemplateArgs || !found.decl || !file || file->isImported || (inGenericTemplate() && !activeSubst))
+    return;
+  // The template as checkTemplateArgumentCount has it: an alias's own name in its type is what is around the alias, and a
+  // class template's parameters are its primary's.
+  Lookup l = found;
+  bool alias = l.decl->kind == NodeKind::UsingAliasDecl || (l.decl->kind == NodeKind::VariableDecl && (l.decl->flags & DF_Typedef));
+  if (alias && t->name.parts.size() == 1 &&
+      (t->elaborated || (l.decl->kind == NodeKind::UsingAliasDecl ? static_cast<UsingAliasDecl*>(l.decl)->type : static_cast<VariableDecl*>(l.decl)->type) == t))
+    l = impl.lookupPastAlias(l.decl, t->name.parts[0].symbol, 0);
+  if (!l.decl)
+    return;
+  Decl* def = l.decl->kind == NodeKind::ClassDecl && l.scope && l.scope->owner && l.scope->kind == ScopeKind::Class ? l.scope->owner : l.decl;
+  if (def->kind == NodeKind::ClassDecl && l.overloads)
+    if (Decl* primary = impl.primaryOf(*l.overloads))
+      def = primary;
+  if (def->kind != NodeKind::ClassDecl && def->kind != NodeKind::UsingAliasDecl)
+    return;
+  Span<Decl*> params = def->kind == NodeKind::ClassDecl ? impl.effectiveParams(def) : def->templateParams;
+  size_t first = def->kind == NodeKind::ClassDecl ? impl.enclosingParamCount(def) : 0; // (an enclosing class template's: not written here)
+  if (std::none_of(params.begin() + std::min(first, params.size()), params.end(),
+                   [](Decl* p) { return !static_cast<TemplateParamDecl*>(p)->isType && static_cast<TemplateParamDecl*>(p)->valueType; }))
+    return;
+  // Each written argument as templateArgument makes it, before normalizeValueArgs converts it to its parameter's type
+  // (the arguments before it bound, converted, as a later parameter's type may name them: `Constant<u8, 300>`).
+  std::vector<const Ty*> args(first, nullptr);
+  Subst earlier;
+  for (Node* written : last.templateArgs)
+  {
+    if (!written || params.size() <= first)
+      return;
+    size_t at = std::min(args.size(), params.size() - 1);
+    auto* p = static_cast<TemplateParamDecl*>(params[at]);
+    if (at < args.size() && !p->isPack)
+      return; // (one too many: checkTemplateArgumentCount's)
+    bool expansion = written->kind == NodeKind::PackType;
+    if (expansion && !p->isPack)
+      return; // (an expansion's elements before other parameters: which parameter each is for is told once they are known)
+    const Ty* a = impl.templateArgument(written, p, ctx(), 0, earlier.pairs.empty() ? nullptr : &earlier);
+    const Ty* of = !p->isType && p->valueType && a && (a->kind == TyKind::Value || a->kind == TyKind::Pack) && !a->decl
+                       ? impl.valueParamType(params, at, Span<const Ty* const>{args.data(), uint32_t(args.size())}, def, 0)
+                       : nullptr;
+    // (an expansion into the last parameter, a pack, in an instance: `Bytes<V...>` with V 1 and 300, each element)
+    for (const Ty* e : a && a->kind == TyKind::Pack ? a->args : Span<const Ty*>{&a, 1})
+      if (std::string narrows = impl.valueNarrowing(e, of); !narrows.empty())
+      {
+        reportCheck(written->token, valueNarrowingMessage(narrows, p, impl.debugName(last.symbol)));
+        break;
+      }
+    if (expansion)
+      return;
+    const Ty* bound = of ? impl.valueArgumentAs(a, of) : a;
+    args.push_back(bound);
+    if (!p->isPack)
+      earlier.pairs.push_back({p, bound});
+  }
+}
+
+auto GlobalScope::Impl::Walker::valueNarrowingMessage(const std::string& narrows, const TemplateParamDecl* p, const std::string& owner) -> std::string
+{
+  std::string param = p && p->name != UINT32_MAX ? std::string(symbols.name(p->name)) : std::string("parameter");
+  return "a template argument narrows " + narrows + ", " + (owner.empty() ? param : owner + "'s " + param) +
+         " ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant";
 }
 
 auto GlobalScope::Impl::Walker::hiddenObjectType(VariableDecl* v) -> const Ty*
@@ -5889,6 +5958,7 @@ auto GlobalScope::Impl::Walker::pickOverload(Decl* primary, const std::vector<En
   // the list names (`typeIndex<T, Tail...>` with Tail known), and no pack to take the rest,
   // is not one, nor one whose parameter is of another kind than its argument. An overload set
   // among the arguments: only a candidate that takes one of its functions (takesCallSets).
+  Narrowing firstNarrowing;
   std::function<bool(FunctionDecl*, Subst&)> bind = [&](FunctionDecl* f, Subst& s)
   {
     if (!takesCallSets(f, s))
@@ -5899,15 +5969,27 @@ auto GlobalScope::Impl::Walker::pickOverload(Decl* primary, const std::vector<En
       return !f->templateParams.empty() || (f->flags & DF_Constructor);
     size_t n = f->templateParams.size();
     size_t before = s.pairs.size();
-    size_t given = bindExplicitArgs(f, *namePart, callArgs, s);
+    Narrowing narrowed;
+    size_t given = bindExplicitArgs(f, *namePart, callArgs, s, true, &narrowed);
     if (given > n && !(n && static_cast<TemplateParamDecl*>(f->templateParams[n - 1])->isPack))
       return false;
     for (size_t i = before; i < s.pairs.size(); ++i)
       if (!argumentKindFits(s.pairs[i].type, static_cast<TemplateParamDecl*>(s.pairs[i].param)))
         return false; // `create<Abs>` names no `template<VoronoiType TYPE> create`
+    // A value its parameter's type cannot hold makes the substitution fail ([temp.deduct] 2.2): `f<256>()` names no
+    // `template<u8 N> f` (until 2026-12-04 it was f<0>, silently); with no other candidate, the error says why.
+    if (!narrowed.message.empty())
+    {
+      if (firstNarrowing.message.empty())
+        firstNarrowing = narrowed;
+      return false;
+    }
     return true;
   };
-  return answer(impl.chooseAmong(candidates, argTypes, classSubst, objectTy, ambiguous, &bind, nulls, tied, bitFields, perCandidate, &chosen));
+  FunctionDecl* picked = answer(impl.chooseAmong(candidates, argTypes, classSubst, objectTy, ambiguous, &bind, nulls, tied, bitFields, perCandidate, &chosen));
+  if (!picked && !ambiguous && !firstNarrowing.message.empty())
+    reportCheck(firstNarrowing.token, firstNarrowing.message);
+  return picked;
 }
 
 auto GlobalScope::Impl::Walker::packParamIn(Node* n, int depth) -> Decl*
@@ -6015,8 +6097,29 @@ auto GlobalScope::Impl::Walker::argTypesOf(const Span<Expr*>& args, std::vector<
 }
 
 auto GlobalScope::Impl::Walker::bindExplicitArgs(Span<Decl*> templateParams, const NamePart& namePart, Span<Expr*> args, Subst& s, bool emptyPackWithoutArgs,
-                                                Decl* owner) -> size_t
+                                                Decl* owner, Narrowing* narrowing) -> size_t
 {
+  // A value its parameter's type cannot hold, before normalizeValueSubst converts it: at the argument written for that
+  // parameter where the list is one argument per parameter up to it, else at the list's first. Given to the caller that
+  // asks (pickOverload's candidate is then none), else reported: `&f<256>`, `Fn p = f<300>;`, `l.operator()<260>()`.
+  auto checkNarrowing = [&]
+  {
+    size_t at = 0;
+    std::string narrows = narrowing && !narrowing->message.empty() ? std::string() : impl.valueSubstNarrowing(templateParams, s, 0, at);
+    if (narrows.empty())
+      return;
+    Node* written = namePart.templateArgs.empty() ? nullptr : namePart.templateArgs[0];
+    for (size_t i = 0; i < namePart.templateArgs.size() && namePart.templateArgs[i] && namePart.templateArgs[i]->kind != NodeKind::PackType; ++i)
+      if (i == at)
+        written = namePart.templateArgs[i];
+    uint32_t symbol = owner && owner->kind == NodeKind::FunctionDecl ? impl.functionSymbol(static_cast<FunctionDecl*>(owner)->name) : UINT32_MAX;
+    Narrowing found{written ? written->token : 0, valueNarrowingMessage(narrows, static_cast<TemplateParamDecl*>(templateParams[at]),
+                                                                        symbol == UINT32_MAX ? std::string() : std::string(symbols.name(symbol)))};
+    if (narrowing)
+      *narrowing = std::move(found);
+    else
+      reportCheck(found.token, found.message);
+  };
   size_t n = templateParams.size(), named = 0;
   std::vector<const Ty*> given;
   // A parameter pack takes the written arguments from its position on, wherever it is
@@ -6068,6 +6171,7 @@ auto GlobalScope::Impl::Walker::bindExplicitArgs(Span<Decl*> templateParams, con
     {
       std::vector<const Ty*> rest(given.begin() + i, given.end());
       s.pairs.push_back({param, types.pack(Span<const Ty*>{rest.data(), uint32_t(rest.size())})});
+      checkNarrowing();
       impl.normalizeValueSubst(templateParams, s, 0);
       return named;
     }
@@ -6081,13 +6185,15 @@ auto GlobalScope::Impl::Walker::bindExplicitArgs(Span<Decl*> templateParams, con
   }
   // A value in its parameter's type where that names an earlier parameter (`typed<u8, 1>()` of `template<class T, T V>`:
   // V a u8, as decltype(V) says; until 2026-12-01 the literal's int, silently).
+  checkNarrowing();
   impl.normalizeValueSubst(templateParams, s, 0);
   return named;
 }
 
-auto GlobalScope::Impl::Walker::bindExplicitArgs(FunctionDecl* f, const NamePart& namePart, Span<Expr*> args, Subst& s, bool emptyPackWithoutArgs) -> size_t
+auto GlobalScope::Impl::Walker::bindExplicitArgs(FunctionDecl* f, const NamePart& namePart, Span<Expr*> args, Subst& s, bool emptyPackWithoutArgs,
+                                                Narrowing* narrowing) -> size_t
 {
-  return bindExplicitArgs(f->templateParams, namePart, args, s, emptyPackWithoutArgs, f);
+  return bindExplicitArgs(f->templateParams, namePart, args, s, emptyPackWithoutArgs, f, narrowing);
 }
 
 auto GlobalScope::Impl::Walker::argumentKindFits(const Ty* t, const TemplateParamDecl* p) -> bool

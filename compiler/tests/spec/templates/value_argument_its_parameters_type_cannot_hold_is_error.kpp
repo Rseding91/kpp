@@ -1,17 +1,38 @@
-// spec: a value template argument is a converted constant expression of its parameter's type ([temp.arg.nontype] 2), which allows no narrowing conversion ([expr.const] 10): a value that type cannot hold is an error, written (`Small<300>` of `template<u8 N>`, `f<256>()` of a u8 N, `g<-1>()` of a u32 N) or substituted (`Small<n>` in get<300>'s instance, n an i32), where a value it holds is taken (`Small<255>`, get<44>'s `Small<n>`). clang and g++ refuse each of the four
-// pending: the value is converted without a word, as a cast converts it: `Small<300>::value()` is 44, `f<256>()` 0, `g<-1>()` 4294967295 and `get<300>()` 44. Found 2026-12-04 beside templates/explicit_value_argument_converted_to_the_class_templates_parameter_type
-// error: value_argument_its_parameters_type_cannot_hold_is_error.kpp:24: error: a template argument narrows the int32 300 to uint8, Small's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant
-// error: value_argument_its_parameters_type_cannot_hold_is_error.kpp:24: error: a template argument narrows the int32 256 to uint8, f's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant
-// error: value_argument_its_parameters_type_cannot_hold_is_error.kpp:24: error: a template argument narrows the int32 -1 to uint32, g's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant
-// error: value_argument_its_parameters_type_cannot_hold_is_error.kpp:14: error: a template argument narrows the int32 300 to uint8, Small's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant (in n = 300)
+// spec: a value template argument is a converted constant expression of its parameter's type ([temp.arg.nontype] 2), which allows no narrowing conversion ([expr.const] 10): a value that type cannot hold is an error where it is written, a class template's (`Small<300>` of `template<u8 N>`), an alias template's (`SmallOf<300>`), one whose type is an earlier argument (`Constant<u8, 300>` of `template<class T, T V>`), a pack's element (`Bytes<1, 300>` of `template<u8... I>`), a bool's other than 0 and 1 (`Flag<2>`) and a function template's (`f<256>()` of a u8 N, `g<-1>()` of a u32 N); a value the type holds is taken (`Small<255>`, `Bytes<1, 255>`, `Flag<1>`). clang and g++ refuse the same seven
+// found 2026-12-04 beside templates/explicit_value_argument_converted_to_the_class_templates_parameter_type: until then each value was converted without a word, as a cast converts it (`Small<300>::value()` was 44, `f<256>()` 0, `g<-1>()` 4294967295, `Flag<2>` Flag<true>)
+// error: value_argument_its_parameters_type_cannot_hold_is_error.kpp:46: error: a template argument narrows 300 to uint8, Small's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant
+// error: value_argument_its_parameters_type_cannot_hold_is_error.kpp:47: error: a template argument narrows 300 to uint8, SmallOf's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant
+// error: value_argument_its_parameters_type_cannot_hold_is_error.kpp:48: error: a template argument narrows 300 to uint8, Constant's V ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant
+// error: value_argument_its_parameters_type_cannot_hold_is_error.kpp:49: error: a template argument narrows 300 to uint8, Bytes's I ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant
+// error: value_argument_its_parameters_type_cannot_hold_is_error.kpp:50: error: a template argument narrows 2 to bool, Flag's B ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant
+// error: value_argument_its_parameters_type_cannot_hold_is_error.kpp:51: error: a template argument narrows 256 to uint8, f's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant
+// error: value_argument_its_parameters_type_cannot_hold_is_error.kpp:52: error: a template argument narrows -1 to uint32, g's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant
 template<u8 N>
 struct Small
 {
   static i32 value() { return i32(N); }
 };
 
-template<i32 n>
-i32 get() { return Small<n>::value(); }
+template<u8 N>
+using SmallOf = Small<N>;
+
+template<class T, T V>
+struct Constant
+{
+  static T value() { return V; }
+};
+
+template<u8... I>
+struct Bytes
+{
+  static i32 count() { return i32(sizeof...(I)); }
+};
+
+template<bool B>
+struct Flag
+{
+  static i32 value() { return B ? 1 : 0; }
+};
 
 template<u8 N>
 i32 f() { return i32(N); }
@@ -21,6 +42,14 @@ u64 g() { return u64(N); }
 
 i32 main()
 {
-  std::println(Small<300>::value(), " ", f<256>(), " ", g<-1>(), " ", get<300>(), " ", Small<255>::value(), " ", get<44>());
+  i32 fine = Small<255>::value() + Bytes<1, 255>::count() + Flag<1>::value();
+  i32 a = Small<300>::value();
+  i32 b = SmallOf<300>::value();
+  u8 c = Constant<u8, 300>::value();
+  i32 d = Bytes<1, 300>::count();
+  i32 e = Flag<2>::value();
+  i32 h = f<256>();
+  u64 k = g<-1>();
+  std::println(fine, a, b, c, d, e, h, k);
   return 0;
 }

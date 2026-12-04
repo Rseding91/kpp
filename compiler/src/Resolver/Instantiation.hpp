@@ -112,6 +112,18 @@
   // Value a converted to type of, where of is known: a float's value by its bits in of's width, an
   // integer's as of's (a bool's 0 or 1); a function's address, or an argument of no value, as it is.
   const Ty* valueArgumentAs(const Ty* a, const Ty* of);
+  // The type of the constant parameter params[at] of def, read with args, the arguments before it, bound and by their
+  // names (normalizeValueArgs'); of a function template's or variable template's with the arguments s binds
+  // (normalizeValueSubst's). Either may be unknown or still name a parameter.
+  const Ty* valueParamType(Span<Decl*> params, size_t at, Span<const Ty* const> args, Decl* def, int depth);
+  const Ty* valueParamTypeIn(Span<Decl*> params, size_t at, const Subst& s, int depth);
+  // A value argument is a converted constant expression of its parameter's type ([temp.arg.nontype] 2), which allows no
+  // narrowing conversion ([expr.const] 10): what converting value a to of narrows ("300 to uint8": an integer of has no
+  // value for, a bool's other than 0 and 1, a floating value for an integral type), or nothing.
+  std::string valueNarrowing(const Ty* a, const Ty* of);
+  // The first value s binds for params that its parameter's type cannot hold, as valueNarrowing says it, its parameter's
+  // index in at; or nothing.
+  std::string valueSubstNarrowing(Span<Decl*> params, const Subst& s, int depth, size_t& at);
 
   // Whether class type t (scope cls) is, or derives from, the class instance `base` exactly,
   // through any of its bases as their arguments make them.

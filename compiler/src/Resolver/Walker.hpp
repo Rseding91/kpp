@@ -525,6 +525,13 @@
     // compile error, as in C++ (the extra argument was dropped silently).
     void checkTemplateArgumentCount(NamedType* t, const Lookup& found);
 
+    // `Small<300>` of `template<u8 N>`: a value argument its parameter's type cannot hold (Impl::valueNarrowing), written
+    // or, in an instance, substituted (`Small<n>` with n 300), an error as C++'s narrowing in a converted constant
+    // expression is; a class template's or an alias template's (a function template's: bindExplicitArgs' narrowing).
+    void checkValueArgumentsFit(NamedType* t, const Lookup& found);
+    // The message of such an argument of the parameter p of owner (a template's name, or empty).
+    std::string valueNarrowingMessage(const std::string& narrows, const TemplateParamDecl* p, const std::string& owner);
+
     // `InfiniteRectangle<double>` with `template<ConvertibleToBool T> class InfiniteRectangle`: a
     // class template's constrained parameter checked for the arguments written, as C++ checks it
     // where the specialization is named ([temp.names] 8); one its argument does not satisfy is a
@@ -843,9 +850,17 @@
     // gives one argument per element of the pack, none for an empty one. Returns how many
     // arguments the list names: an expansion still dependent counts as none, since it may name
     // none. owner: the function the parameters are of, whose classes' arguments s binds.
+    // A value argument its parameter's type cannot hold (`f<256>()` of `template<u8 N>`) is an error, its message
+    // checkValueArgumentsFit's; where narrowing is given, it is returned there instead (pickOverload: no candidate).
+    struct Narrowing
+    {
+      uint32_t token = 0;
+      std::string message;
+    };
     size_t bindExplicitArgs(Span<Decl*> templateParams, const NamePart& namePart, Span<Expr*> args, Subst& s, bool emptyPackWithoutArgs = true,
-                            Decl* owner = nullptr);
-    size_t bindExplicitArgs(FunctionDecl* f, const NamePart& namePart, Span<Expr*> args, Subst& s, bool emptyPackWithoutArgs = true);
+                            Decl* owner = nullptr, Narrowing* narrowing = nullptr);
+    size_t bindExplicitArgs(FunctionDecl* f, const NamePart& namePart, Span<Expr*> args, Subst& s, bool emptyPackWithoutArgs = true,
+                            Narrowing* narrowing = nullptr);
 
     // Whether an explicit template argument is of its parameter's kind: a type for a type
     // parameter, a constant for a constant one. One not known yet, or dependent on the

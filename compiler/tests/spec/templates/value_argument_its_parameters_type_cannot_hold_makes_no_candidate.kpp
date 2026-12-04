@@ -1,0 +1,12 @@
+// spec: a candidate whose explicit value argument its parameter's type cannot hold is no candidate (the substitution fails, [temp.deduct] 2.2, a narrowing being no converted constant expression): `pick<300>()` and `pick<-1>()` beside `template<u8 N> pick` and `template<i32 N> pick` call the i32 one, as clang and g++ do (`32 32`); alone, such a call is an error (templates/value_argument_its_parameters_type_cannot_hold_is_error)
+template<u8 N>
+i32 pick() { return 8; }
+
+template<i32 N>
+i32 pick() { return 32; }
+
+i32 main()
+{
+  std::println(pick<300>(), " ", pick<-1>());
+  return 0;
+}

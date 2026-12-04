@@ -1,0 +1,27 @@
+// spec: a value template argument substituted in a template's instance is checked as a written one (templates/value_argument_its_parameters_type_cannot_hold_is_error): `Small<n>` in get<300>'s instance, n an i32, is an error, a narrowing of 300 to Small's u8 N, and so is `Bytes<V...>` in countOf<1, 300>'s, the pack's 300 for Bytes's u8 pack I, as clang refuses both where it instantiates them, and g++ 13 the pack's (it takes get<300>'s as Small<44>); get<44>'s and countOf<1, 2>'s are not
+// found 2026-12-04 beside templates/explicit_value_argument_converted_to_the_class_templates_parameter_type: until then `get<300>()` was 44, Small<44>'s value, silently
+// error: value_argument_substituted_its_parameters_type_cannot_hold_is_error.kpp:18: error: a template argument narrows 300 to uint8, Small's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant (in n = 300)
+// error: value_argument_substituted_its_parameters_type_cannot_hold_is_error.kpp:21: error: a template argument narrows 300 to uint8, Bytes's I ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant (in V = 1, 300)
+template<u8 N>
+struct Small
+{
+  static i32 value() { return i32(N); }
+};
+
+template<u8... I>
+struct Bytes
+{
+  static i32 count() { return i32(sizeof...(I)); }
+};
+
+template<i32 n>
+i32 get() { return Small<n>::value(); }
+
+template<i32... V>
+i32 countOf() { return Bytes<V...>::count(); }
+
+i32 main()
+{
+  std::println(get<44>(), " ", get<300>(), " ", countOf<1, 2>(), " ", countOf<1, 300>());
+  return 0;
+}

@@ -431,19 +431,88 @@ auto GlobalScope::Impl::normalizeValueArgs(Span<Decl*> params, std::vector<const
     const Ty* a = args[i];
     if (p->isType || !p->valueType || !a || a->kind != TyKind::Value || a->decl)
       continue; // a function as a constant keeps its own type
-    // The parameters before it by name, as its type may name them alone (`template<class T, Mode Mode>`: Mode the
-    // enumeration, not the parameter itself).
-    LocalStack own;
-    Subst s;
-    for (size_t k = 0; k < at; ++k)
-    {
-      own.push(static_cast<TemplateParamDecl*>(params[k])->name, params[k]);
-      s.pairs.push_back({params[k], args[k]});
-    }
-    TypeContext vctx{lexicalScopeOf(def), &own, s.pairs.empty() ? nullptr : &s, def->file ? def->file->tokens : nullptr,
-                     def->file ? def->file->text : std::string_view()};
-    args[i] = valueArgumentAs(a, types.unqualified(convertType(p->valueType, vctx, depth + 1)));
+    args[i] = valueArgumentAs(a, valueParamType(params, at, Span<const Ty* const>{args.data(), uint32_t(args.size())}, def, depth));
   }
+}
+
+auto GlobalScope::Impl::valueParamType(Span<Decl*> params, size_t at, Span<const Ty* const> args, Decl* def, int depth) -> const Ty*
+{
+  // The parameters before it by name, as its type may name them alone (`template<class T, Mode Mode>`: Mode the
+  // enumeration, not the parameter itself).
+  LocalStack own;
+  Subst s;
+  for (size_t k = 0; k < at && k < args.size(); ++k)
+  {
+    own.push(static_cast<TemplateParamDecl*>(params[k])->name, params[k]);
+    s.pairs.push_back({params[k], args[k]});
+  }
+  TypeContext vctx{lexicalScopeOf(def), &own, s.pairs.empty() ? nullptr : &s, def->file ? def->file->tokens : nullptr,
+                   def->file ? def->file->text : std::string_view()};
+  return types.unqualified(convertType(static_cast<TemplateParamDecl*>(params[at])->valueType, vctx, depth + 1));
+}
+
+auto GlobalScope::Impl::valueParamTypeIn(Span<Decl*> params, size_t at, const Subst& s, int depth) -> const Ty*
+{
+  auto* p = static_cast<TemplateParamDecl*>(params[at]);
+  LocalStack own; // (the parameters before it, as normalizeValueArgs has them)
+  for (size_t k = 0; k < at; ++k)
+    own.push(static_cast<TemplateParamDecl*>(params[k])->name, params[k]);
+  TypeContext vctx{lexicalScopeOf(p), &own, &s, p->file ? p->file->tokens : nullptr, p->file ? p->file->text : std::string_view()};
+  return types.unqualified(convertType(p->valueType, vctx, depth + 1));
+}
+
+auto GlobalScope::Impl::valueNarrowing(const Ty* a, const Ty* of) -> std::string
+{
+  if (!a || a->kind != TyKind::Value || a->decl || a->isObjectValue() || !a->inner || !of || !of->isKnown() || types.isDependent(of))
+    return {};
+  const Ty* from = types.unqualified(a->inner);
+  of = types.unqualified(of);
+  if (of->kind != TyKind::Bool && of->kind != TyKind::Char && of->kind != TyKind::Int)
+    return {}; // (a floating parameter takes its argument's value: valueArgumentAs)
+  if (from->kind == TyKind::Float)
+    return types.toString(a, &symbols) + " to " + types.toString(of, &symbols); // (never a converted constant expression's conversion)
+  if (from->kind != TyKind::Bool && from->kind != TyKind::Char && from->kind != TyKind::Int)
+    return {}; // (an enumerator: its own rules')
+  // The value as written: a literal is typed by the parameter's type (templateArgument), its value kept whole, so
+  // `Small<300>` of `template<u8 N>` is a u8 of 300 until converted, and `-1` for a u32 one a u32 of -1.
+  bool negative = from->kind != TyKind::Bool && a->value < 0 && (!from->isUnsigned || from->bits < 64);
+  uint64_t magnitude = negative ? 0 - uint64_t(a->value) : uint64_t(a->value);
+  bool fits = false;
+  if (of->kind == TyKind::Bool)
+    fits = !negative && magnitude <= 1;
+  else if (of->isUnsigned)
+    fits = !negative && (of->bits >= 64 || magnitude < (uint64_t(1) << of->bits));
+  else
+    fits = of->bits >= 64 ? (negative || magnitude <= uint64_t(INT64_MAX)) : magnitude <= (uint64_t(1) << (of->bits - 1)) - (negative ? 0 : 1);
+  if (fits)
+    return {};
+  return (negative ? std::to_string(a->value) : std::to_string(magnitude)) + " to " + types.toString(of, &symbols);
+}
+
+auto GlobalScope::Impl::valueSubstNarrowing(Span<Decl*> params, const Subst& s, int depth, size_t& at) -> std::string
+{
+  for (size_t i = 0; i < params.size(); ++i)
+  {
+    auto* p = static_cast<TemplateParamDecl*>(params[i]);
+    if (p->isType || !p->valueType)
+      continue;
+    const Ty* a = nullptr;
+    for (const Subst::Pair& pair : s.pairs)
+      if (pair.param == p)
+        a = pair.type; // (the last, as normalizeValueSubst takes it)
+    if (!a || !(a->kind == TyKind::Pack || (a->kind == TyKind::Value && !a->decl)))
+      continue;
+    const Ty* of = valueParamTypeIn(params, i, s, depth);
+    if (!of || !of->isKnown() || types.isDependent(of) || of->kind == TyKind::Pack)
+      continue;
+    for (const Ty* e : a->kind == TyKind::Pack ? a->args : Span<const Ty*>{&a, 1})
+      if (std::string narrows = valueNarrowing(e, of); !narrows.empty())
+      {
+        at = i;
+        return narrows;
+      }
+  }
+  return {};
 }
 
 auto GlobalScope::Impl::normalizeValueSubst(Span<Decl*> params, Subst& s, int depth) -> void
@@ -460,11 +529,7 @@ auto GlobalScope::Impl::normalizeValueSubst(Span<Decl*> params, Subst& s, int de
     const Ty* a = bound ? bound->type : nullptr;
     if (!a || !(a->kind == TyKind::Pack || (a->kind == TyKind::Value && !a->decl)))
       continue;
-    LocalStack own; // (the parameters before it, as normalizeValueArgs has them)
-    for (size_t k = 0; k < i; ++k)
-      own.push(static_cast<TemplateParamDecl*>(params[k])->name, params[k]);
-    TypeContext vctx{lexicalScopeOf(p), &own, &s, p->file ? p->file->tokens : nullptr, p->file ? p->file->text : std::string_view()};
-    const Ty* of = types.unqualified(convertType(p->valueType, vctx, depth + 1));
+    const Ty* of = valueParamTypeIn(params, i, s, depth);
     if (!of || !of->isKnown() || types.isDependent(of) || of->kind == TyKind::Pack)
       continue;
     if (a->kind != TyKind::Pack)
@@ -1044,13 +1109,18 @@ auto GlobalScope::Impl::templateArgument(Node* arg, Decl* param, const TypeConte
   }
   if (v->kind != ConstValue::Kind::Int)
     return types.unknown(); // an object, a pointer into an array the evaluation made: never a number
-  // Converted to the parameter's type (`Bits<300>` for a uint8_t parameter is 44); for an auto
-  // parameter, or none in sight, the value's own type.
+  // Converted to the parameter's type; for an auto parameter, or none in sight, the value's own type. A value the
+  // parameter's type cannot hold stays as it is, its own type's, which the checker reports where it is written
+  // (Walker::checkValueArgumentsFit, bindExplicitArgs: a narrowing, which C++ refuses in a converted constant expression):
+  // until 2026-12-04 `Bits<300>` for a u8 parameter was Bits<44>, silently.
   const Ty* of = nullptr;
   if (param && param->kind == NodeKind::TemplateParamDecl)
     if (auto* p = static_cast<TemplateParamDecl*>(param); !p->isType && p->valueType)
       of = convertType(p->valueType, TypeContext{lexicalScopeOf(param), nullptr, nullptr}, depth + 1);
   const Ty* u = of ? types.unqualified(types.stripRef(of)) : nullptr;
+  if (u && v->type && v->type->isArithmetic() && u->isArithmetic())
+    if (const Ty* own = types.valueType(types.unqualified(v->type), v->i); !valueNarrowing(own, u).empty())
+      return own;
   if (u && (u->isArithmetic() || u->kind == TyKind::Enum))
     v = constArith().convert(*v, u);
   else if (!u || !u->isKnown() || u->kind == TyKind::Auto)
