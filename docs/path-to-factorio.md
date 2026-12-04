@@ -1732,7 +1732,11 @@ reports an entry that matches no test). The first: MapDeserialiser/SaveLoadStdVa
 serialiser's save and load of generic std::variants, which typed unions replace (design.md 8.5).
 Besides, an iterator type's `X::value_type` (and `reference`, `pointer`, `difference_type`,
 `iterator_category`) is converted to `IteratorTraits<X>::value_type`, since a Vector's iterator is a
-pointer (CreatableEntityTypeIterator's `ListIterator::value_type`).
+pointer (CreatableEntityTypeIterator's `ListIterator::value_type`). So is, since 2026-12-04, an iterator
+class's of a parameter of its template, the iterator it wraps (a class template with a member `iterator_category`:
+OpenTTD's AlternatingIterator<Titer>, `using value_type = Titer::value_type;`, which its tests instantiate with a
+std::span's iterator; a pointer's `value_type` named no type there (`<unknown>`), and code generation stopped at
+std::ranges::equal of its AlternatingView; cppinput iterator_class_member_types_of_its_parameter).
 
 The tally on ded1074 (convert.cmd's whole conversion, tests.cmd, suites.py, crashes.py): of 554
 suites, 428 get to their summary line, with 3742 tests of which 3557 pass and 185 fail; 126 stop.

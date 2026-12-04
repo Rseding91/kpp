@@ -4071,11 +4071,12 @@
         // `X::value_type` (reference, pointer, difference_type, iterator_category) of an iterator type
         // X is IteratorTraits<X>'s, as std::iterator_traits gives them: CreatableEntityTypeIterator's
         // `using value_type = ListIterator::value_type;` with ListIterator a std::vector's const_iterator,
-        // a pointer in kpp.
+        // a pointer in kpp; and an iterator class's of the iterator it wraps, a parameter of its template
+        // (OpenTTD's AlternatingIterator<Titer>).
         static const std::set<std::string_view> iteratorMemberTypes = {"value_type", "reference", "pointer", "difference_type", "iterator_category"};
         if (t.getKind() == TokenKind::Identifier && i + 2 < toks.size() && toks[i + 1].is(P::ColonColon) && iteratorMemberTypes.count(spelling(i + 2)) &&
             !toks[i + 3].is(P::ColonColon) && !(i > 0 && (toks[i - 1].is(P::ColonColon) || toks[i - 1].is(P::Dot) || toks[i - 1].is(P::Arrow))) &&
-            namesIteratorType(std::string(spelling(i))))
+            (iteratorClassParameterAt(i) || namesIteratorType(std::string(spelling(i)))))
         {
           insert(t.offset, "std::IteratorTraits<");
           insert(endOffset(i), ">");

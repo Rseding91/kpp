@@ -759,6 +759,44 @@
       auto endsWith = [&](std::string_view suffix) { return name.size() >= suffix.size() && name.compare(name.size() - suffix.size(), suffix.size(), suffix) == 0; };
       return endsWith("It") || endsWith("Iter") || endsWith("Iterator");
     }
+    // The type parameters of the iterator classes' templates (a class that declares an iterator_category), each
+    // with the tokens of its class: the iterator the class wraps, whose member types are IteratorTraits's
+    // (namesIteratorType's, by any name: OpenTTD's AlternatingIterator<Titer>, over a std::span's iterators).
+    struct IteratorClassParameter
+    {
+      uint32_t name, from, to;
+    };
+    std::vector<IteratorClassParameter> iteratorClassParameters;
+    void collectIteratorClassParameters()
+    {
+      forEachNode(in.parsed->decls, [&](Node* n)
+      {
+        if (n->kind != NodeKind::ClassDecl || static_cast<ClassDecl*>(n)->templateParams.empty())
+          return;
+        auto* c = static_cast<ClassDecl*>(n);
+        bool iterator = false;
+        for (Decl* m : c->members)
+        {
+          uint32_t name = m->kind == NodeKind::UsingAliasDecl ? static_cast<UsingAliasDecl*>(m)->name
+                          : m->kind == NodeKind::VariableDecl && (m->flags & DF_Typedef) && !static_cast<VariableDecl*>(m)->name.empty()
+                            ? static_cast<VariableDecl*>(m)->name.last().symbol
+                            : UINT32_MAX;
+          iterator = iterator || (name != UINT32_MAX && symbols.name(name) == "iterator_category");
+        }
+        if (iterator)
+          for (Decl* p : c->templateParams)
+            if (static_cast<TemplateParamDecl*>(p)->isType && !static_cast<TemplateParamDecl*>(p)->isPack)
+              iteratorClassParameters.push_back({static_cast<TemplateParamDecl*>(p)->name, c->token, c->endToken});
+      });
+    }
+    // Whether the name at token i is a type parameter of the iterator class around it.
+    bool iteratorClassParameterAt(uint32_t i) const
+    {
+      for (const IteratorClassParameter& p : iteratorClassParameters)
+        if (p.from < i && i < p.to && p.name != UINT32_MAX && symbols.name(p.name) == spelling(i))
+          return true;
+      return false;
+    }
     // A fixture test's body (UnitTest++'s TEST_FIXTURE, whose expansion ends with the
     // `Fixture##Name##Helper::Run()` of a class deriving from the fixture): the parse does not see it
     // (a macro's use with a block), so the names it uses of the fixture's members get their `this->`
@@ -1282,6 +1320,7 @@
       collectDirectiveRanges();
       forEachNode(in.parsed->decls, [&](Node* n) { if (n->kind == NodeKind::NameExpr) nameExprTokens.insert(n->token); });
       seedHeaderMacros();
+      collectIteratorClassParameters();
       convertPreprocessor();
       if (in.c)
         cCollectMacroPacked(in.parsed->decls);
