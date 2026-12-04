@@ -1529,6 +1529,25 @@ auto codegen::Emitter::sseMore(const std::string& name, CallExpr* c) -> std::opt
     }
     return asInt(call2("llvm.x86." + operation, v4i, v4i, a, b), v4i);
   }
+  // --- SSE4.1's tests of bits under a mask (ptest) ---
+  if (name == "_mm_testz_si128" || name == "_mm_testc_si128" || name == "_mm_testnzc_si128" || name == "_mm_test_all_zeros" ||
+      name == "_mm_test_mix_ones_zeros" || name == "_mm_test_all_ones")
+  {
+    // 1 where a & b is all zero (testz, its zero flag), where ~a & b is (testc, its carry), where neither is (testnzc);
+    // smmintrin.h's macros are the same tests: _mm_test_all_ones(v) the carry of v and all ones. OpenTTD's
+    // viewport_sprite_sorter_sse4.cpp: clang's body of _mm_testz_si128 calls a builtin of its own ("a call that did not
+    // resolve").
+    bool ones = name == "_mm_test_all_ones";
+    need(ones ? 1 : 2);
+    sseExtension("sse4.1");
+    std::string test = name == "_mm_testz_si128" || name == "_mm_test_all_zeros" ? "ptestz"
+                       : name == "_mm_testc_si128" || ones                     ? "ptestc"
+                                                                               : "ptestnzc";
+    std::string a = arg(0, v2i64);
+    std::string b = ones ? std::string("<i64 -1, i64 -1>") : arg(1, v2i64);
+    std::string i = sseIntrinsic("llvm.x86.sse41." + test, "i32", ll(v2i64) + ", " + ll(v2i64));
+    return Value{sseCall(i, "i32", ll(v2i64) + " " + a + ", " + ll(v2i64) + " " + b), types.intType(32)};
+  }
   // --- SSE4.2's string comparisons ---
   if (name.size() == 12 && (name.starts_with("_mm_cmpistr") || name.starts_with("_mm_cmpestr")) &&
       std::string_view("imacosz").find(name[11]) != std::string_view::npos)

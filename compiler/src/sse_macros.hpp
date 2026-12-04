@@ -32,6 +32,8 @@ inline const Ty* sseMacroResult(std::string_view name, TypeTable& types)
   if (name == "_mm_extract_epi16" || name == "_mm_extract_epi8" || name == "_mm_extract_epi32" || name == "_mm_extract_ps" ||
       name == "_MM_SHUFFLE" || name == "_MM_SHUFFLE2")
     return types.intType(32);
+  if (name == "_mm_test_all_zeros" || name == "_mm_test_mix_ones_zeros" || name == "_mm_test_all_ones")
+    return types.intType(32); // (int): SSE4.1's ptest, _mm_testz_si128's and the others' flags
   if (name.size() == 12 && (name.starts_with("_mm_cmpistr") || name.starts_with("_mm_cmpestr")) &&
       std::string_view("iacosz").find(name[11]) != std::string_view::npos)
     return types.intType(32); // (int): the index of a match, or a flag of the comparison

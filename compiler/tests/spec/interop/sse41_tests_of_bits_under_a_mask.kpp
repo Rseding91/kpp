@@ -1,0 +1,36 @@
+// spec: SSE4.1's tests of a register's bits under a mask (ptest): _mm_testz_si128(a, b) is 1 where a & b is all zero, _mm_testc_si128(a, b) where ~a & b is, _mm_testnzc_si128(a, b) where neither is, and smmintrin.h's macros the same tests (_mm_test_all_zeros, _mm_test_mix_ones_zeros, and _mm_test_all_ones(v): 1 where every bit of v is set); the instruction is the function's own whatever the target's baseline, as MSVC compiles it anywhere; the expected output is clang's for the same program in C++ (-msse4.1)
+// found converting OpenTTD: viewport_sprite_sorter_sse4.cpp's ViewportSortParentSpritesSSE41 tests whether two sprites' bounds overlap with _mm_testz_si128, whose body in clang's smmintrin.h calls a builtin of its own ("a call that did not resolve")
+// arch: x86_64 (x86's SSE: intrin.h, which another processor's C headers refuse)
+extern "C" import "intrin.h";
+
+void test(__m128i a, __m128i b)
+{
+  std::println(_mm_testz_si128(a, b), " ", _mm_testc_si128(a, b), " ", _mm_testnzc_si128(a, b), " ", _mm_test_all_zeros(a, b), " ",
+               _mm_test_mix_ones_zeros(a, b), " ", _mm_test_all_ones(a));
+}
+
+int main()
+{
+  __m128i none = _mm_setzero_si128();
+  __m128i all = _mm_set1_epi32(-1);
+  __m128i low = _mm_setr_epi32(-1, -1, 0, 0);
+  __m128i high = _mm_setr_epi32(0, 0, -1, -1);
+  __m128i top = _mm_setr_epi32(0, 0, 0, -2147483647 - 1); // the highest bit alone
+  test(none, none);
+  test(all, none);
+  test(none, all);
+  test(low, high);
+  test(low, all);
+  test(all, low);
+  test(high, top);
+  test(top, high);
+  test(_mm_setr_epi32(-1, -1, -1, 2147483647), all);
+  // the sprite sorter's test: lanes 0 to 2 of a comparison
+  __m128i mask = _mm_setr_epi8(-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, 0, 0, 0, 0);
+  __m128i less = _mm_cmplt_epi32(_mm_setr_epi32(1, 2, 3, 4), _mm_setr_epi32(1, 5, 3, 0));
+  if (!_mm_testz_si128(mask, less))
+    std::println("lane 1 is less");
+  if (_mm_testz_si128(mask, _mm_cmplt_epi32(_mm_setr_epi32(1, 2, 3, 4), _mm_setr_epi32(0, 0, 0, 9))))
+    std::println("no lane of 0 to 2 is less");
+  return 0;
+}

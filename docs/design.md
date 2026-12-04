@@ -650,8 +650,11 @@ builds win less unless machine code is cached per function.
     (`__popcnt`, `_rotl8`) are declared by the import of intrin.h. Specs interop/msvc_intrinsics,
     interop/sse_scalar_conversions.
     An operation whose instruction is in an extension beyond the target's baseline (x86-64's SSE2):
-    SSSE3's `_mm_shuffle_epi8`, SSE4.1's rounding and `_mm_packus_epi32`, AES-NI's, SHA's and WAITPKG's
-    `_tpause`, compiles the function that uses it for that extension (its definition's target features),
+    SSSE3's `_mm_shuffle_epi8`, SSE4.1's rounding, `_mm_packus_epi32` and ptest (`_mm_testz_si128`,
+    `_mm_testc_si128`, `_mm_testnzc_si128` and the macros clang writes with them, `_mm_test_all_zeros`,
+    `_mm_test_mix_ones_zeros`, `_mm_test_all_ones`: 2026-12-04, OpenTTD's viewport sprite sorter; until then the
+    imported header's body, a call of a builtin kpp has not, did not resolve; interop/sse41_tests_of_bits_under_a_mask),
+    AES-NI's, SHA's and WAITPKG's `_tpause`, compiles the function that uses it for that extension (its definition's target features),
     as MSVC compiles an intrinsic in any function and clang one under `__attribute__((target(...)))`;
     such a function is then not always inlined, since LLVM would inline it into a caller compiled for the
     baseline, which has no such instruction. Calling it on a processor without the extension is the
