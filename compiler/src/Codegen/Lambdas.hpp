@@ -174,6 +174,18 @@
     // once per lambda.
     std::string lambdaThunk(const Ty* t, const Ty* fnTy, Node* at);
 
+    // The call operator of a (non-generic) lambda written outside any function, which no code makes the closure of: a
+    // constant's lambda used as a pointer to function (a constexpr table's, the interpreter's constPointerTo). Emitted
+    // once, at its first use, owning itself, as the function the pointer calls (lambdaThunk) does. One written in a
+    // template (a class template's static member's initializer) under instance, the arguments of the instance that made
+    // its closure (the interpreter's ConstTarget::args): false, and nothing emitted, when none are known.
+    bool emitOwnCallOperator(const Ty* t, const std::vector<std::pair<Decl*, const Ty*>>& instance, Node* at);
+
+    // The call operator of a (non-generic) lambda written in the function being emitted, as the function's making of its
+    // closure emits it (makeClosure): a constant's lambda used as a pointer to function where no code makes the closure (a
+    // static constexpr local's of a function template's instance). False when it is written elsewhere.
+    bool emitCallOperatorWrittenHere(const Ty* t);
+
     // Calls a closure value with arguments.
     // The call operator of generic lambda t for its own arguments, one per set of them: named by
     // those arguments and the parameter types they give (a template parameter no parameter

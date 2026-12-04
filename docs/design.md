@@ -5932,7 +5932,19 @@ The smallest language that is still kpp, as the target of the first code generat
   overload resolution, isConvertible and the code generator alike (2026-11-30; until then the type checker converted
   every closure to every pointer to function, and the code generator gave a `[=]` taking nothing a pointer and read a
   reference result as the number: language/lambda_converts_to_a_pointer_to_its_own_function_only,
-  language/lambda_with_a_capture_list_as_a_function_pointer_is_error). A closure's traits and its destructor's exception specification
+  language/lambda_with_a_capture_list_as_a_function_pointer_is_error). That pointer is a constant, as C++17 makes the
+  conversion constexpr: it initializes a constant, a constant table's element or a static constexpr member, a call through it
+  in a constant expression runs the lambda's body, and the code generator writes it as the address of the lambda's thunk,
+  emitting the call operator of a lambda that no function's code holds (one in a namespace-scope constant, or in a class
+  template's static member under the arguments of the instance that made it) where the address is written (2026-12-04,
+  OpenTTD's network_gui.cpp: `NWidgetFunction([]() -> std::unique_ptr<NWidgetBase> { ... })` in a constexpr table of
+  NWidgetParts, until then "the constexpr variable _nested_network_game_widgets is no constant";
+  language/lambda_as_function_pointer_in_a_constant, templates/lambda_of_an_instance_as_function_pointer_in_a_constant). A
+  lambda written in a function has its call operator in that function's code, which a template's instance has only where
+  something uses the instance: a static or a global holding the pointer to one written in another instance's function (the
+  game's `static const FuncWrapper` locals of LuaBinder<T>::callOf<method>()) is set at run time, and a constexpr global or
+  static member is an error that says so (templates/constexpr_pointer_to_a_lambda_of_an_instance, pending). A closure's
+  traits and its destructor's exception specification
   come from what it holds by value as the code generator lays it out (GlobalScope::closureValueParts,
   the same capture analysis, which the layout checks against): with a lambda-capture (`[=]` taking
   nothing included) no default constructor and a deleted copy assignment ([expr.prim.lambda.closure]

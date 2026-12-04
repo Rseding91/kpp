@@ -1,0 +1,158 @@
+// spec: a lambda with nothing in its brackets written in a template's instance is a constant as a pointer to function too, its call operator under that instance's arguments: a class template's static constexpr member's, and one instance's member naming another instance's; a function template's static constexpr local's. One written in a function of another instance (a member function template of a class template returning one by if constexpr, a function template, a plain class's member template, one of a parameter pack, one made in a lambda's body) has its call operator in that function's code alone, which no constant reaches: the static locals and const globals holding one are initialized at run time
+// found checking the game with the lambda constants of OpenTTD's widget table: its `static const LuaBinder<T>::FuncWrapper` locals of LuaBinder<T>::callOf<method>() folded to the lambda, whose call operator nothing emitted ("the call operator of a lambda written in a function never emitted is used, but it was never emitted")
+struct State
+{
+  std::String log;
+};
+
+i32 push(State& s, i32 v)
+{
+  s.log << "i" << v << " ";
+  return 1;
+}
+
+i32 push(State& s, bool v)
+{
+  s.log << "b" << v << " ";
+  return 1;
+}
+
+enum class Kind : u8 { Raw, Read, Write };
+
+template<typename M>
+struct Accessor;
+
+template<typename C>
+struct Accessor<i32 (C::*)(State&)>
+{
+  static constexpr Kind kind = Kind::Raw;
+};
+
+template<typename C, typename R>
+struct Accessor<R (C::*)() const>
+{
+  static constexpr Kind kind = Kind::Read;
+};
+
+template<typename C, typename V>
+struct Accessor<void (C::*)(V)>
+{
+  static constexpr Kind kind = Kind::Write;
+  using Value = V;
+};
+
+template<typename T>
+struct Binder
+{
+  using Call = i32 (*)(T*, State&);
+
+  template<auto method>
+  static Call callOf()
+  {
+    using A = Accessor<decltype(method)>;
+    if constexpr (A::kind == Kind::Raw)
+      return [](T* object, State& s) -> i32 { return (object->*method)(s); };
+    else if constexpr (A::kind == Kind::Read)
+      return [](T* object, State& s) -> i32 { return push(s, (object->*method)()); };
+    else
+      return [](T* object, State& s) -> i32
+      {
+        (object->*method)(A::Value(5));
+        s.log << "w ";
+        return 0;
+      };
+  }
+};
+
+struct Widget
+{
+  i32 raw(State& s)
+  {
+    s.log << "raw ";
+    return 2;
+  }
+
+  i32 count() const { return this.n; }
+  bool visible() const { return true; }
+  void setCount(i32 v) { this.n = v; }
+
+  i32 n = 3;
+};
+
+struct Wrapper
+{
+  Wrapper(Binder<Widget>::Call call) : call(call) {}
+
+  Binder<Widget>::Call call = nullptr;
+};
+
+template<typename T>
+using Unary = T (*)(T);
+
+template<typename T>
+T applyTwice(T x)
+{
+  static constexpr Unary<T> step = [](T y) { return y * T(2) + T(sizeof(T)); };
+  return step(step(x));
+}
+
+template<typename T>
+struct Table
+{
+  static constexpr Unary<T> twice = [](T x) { return x * T(2) + T(sizeof(T)); };
+  static constexpr Unary<i32> small = Table<i32>::twice;
+};
+
+template<typename T>
+Unary<T> doubler()
+{
+  return [](T x) { return x * T(2); };
+}
+
+const Unary<i32> doubled = doubler<i32>();
+
+struct Registry
+{
+  template<i32 N>
+  static Unary<i32> adder()
+  {
+    return [](i32 x) { return x + N; };
+  }
+};
+
+const Unary<i32> addFive = Registry::adder<5>();
+
+using Count = usize (*)();
+
+template<typename... Ts>
+Count counter()
+{
+  return []() -> usize { return sizeof...(Ts); };
+}
+
+const Count three = counter<i8, i16, i32>();
+
+template<typename T>
+Unary<T> fromInner()
+{
+  auto outer = []() -> Unary<T> { return [](T y) { return y + T(sizeof(T)); }; };
+  return outer();
+}
+
+i32 main()
+{
+  static const Wrapper raw(Binder<Widget>::callOf<&Widget::raw>());
+  static const Wrapper count(Binder<Widget>::callOf<&Widget::count>());
+  static const Wrapper visible(Binder<Widget>::callOf<&Widget::visible>());
+  static const Wrapper setCount(Binder<Widget>::callOf<&Widget::setCount>());
+  static const Unary<i64> inner = fromInner<i64>();
+  Widget w;
+  State s;
+  i32 total = raw.call(&w, s) + count.call(&w, s) + visible.call(&w, s) + setCount.call(&w, s) + count.call(&w, s);
+  Unary<i32> small = Table<i64>::small;
+  Unary<i64> twice = Table<i64>::twice;
+  std::println(s.log, total);
+  std::println(applyTwice<i32>(1), " ", applyTwice<i64>(1), " ", small(21), " ", twice(3));
+  std::println(doubled(4), " ", addFive(2), " ", three(), " ", inner(1));
+  return 0;
+}

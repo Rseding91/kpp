@@ -615,6 +615,25 @@ auto GlobalScope::Impl::constPointerTo(const ConstValue& v, const Ty* t) -> std:
   const Ty* vt = v.type ? types.unqualified(types.stripRef(v.type)) : nullptr;
   if (v.isPointer() && vt && vt->kind == TyKind::Pointer && vt->inner && types.unqualified(vt->inner) == want)
     return ConstValue::pointer(t, v.parts, v.i);
+  // A lambda with nothing in its brackets as a pointer to function ([expr.prim.lambda.closure] 8, a constant since C++17):
+  // the address of the function the code generator makes of it (lambdaThunk), a target of no declaration owned by the
+  // closure type, with the arguments of the template instance that made the closure, if one did (constClosure). Until
+  // 2026-12-04 no constant: OpenTTD's widget table, `NWidgetFunction([]() -> ... { ... })` in a constexpr array of
+  // NWidgetPart.
+  if (v.isObject() && vt && vt->kind == TyKind::Lambda && want->kind == TyKind::Function)
+  {
+    LambdaExpr* l = lambdaOf(vt);
+    if (!l || !l->captures.empty() || l->defaultCapture)
+      return std::nullopt;
+    ConstTarget function;
+    function.owner = vt;
+    {
+      std::lock_guard lock(closureInstanceMutex);
+      if (auto it = closureInstanceArgs.find(vt); it != closureInstanceArgs.end())
+        function.args = it->second;
+    }
+    return ConstValue::address(t, std::move(function));
+  }
   if (v.isAddress() && vt && vt->kind == TyKind::Pointer && vt->inner)
   {
     // `const Point* p = &origin;`, `void* p = &x;`, `Base* b = &derived;` (the base's part)
@@ -7081,8 +7100,21 @@ auto GlobalScope::Impl::constClosure(LambdaExpr* l, const Ty* type, const TypeCo
   // under them (its parameters' and result's, `N<int>*` for `N<T>*`), which a call from elsewhere
   // takes (constCallClosure: stableSort calling the comparator, where they are not in scope).
   if (ctx.subst && !ctx.subst->empty())
+  {
     if (const Ty* typed = substitute(t, *ctx.subst); typed && typed->kind == TyKind::Lambda)
       t = typed;
+    // One written outside any function with nothing in its brackets may become a pointer to function (constPointerTo): the
+    // arguments of the instance it is made in, under which the code generator emits its call operator, as no function's
+    // code does (emitOwnCallOperator: a class template's static constexpr member's lambda).
+    if (l->ownFunction && l->captures.empty() && !l->defaultCapture)
+    {
+      std::vector<std::pair<Decl*, const Ty*>> instance;
+      for (const Subst::Pair& p : ctx.subst->pairs)
+        instance.push_back({p.param, p.type});
+      std::lock_guard lock(closureInstanceMutex);
+      closureInstanceArgs.try_emplace(t, std::move(instance));
+    }
+  }
   return ConstValue::object(t, std::move(parts));
 }
 
@@ -7359,6 +7391,10 @@ auto GlobalScope::Impl::constCallLambda(LambdaExpr* l, CallExpr* c, const TypeCo
 
 auto GlobalScope::Impl::constCallThrough(const ConstValue& fn, CallExpr* c, const TypeContext& ctx, int depth) -> std::optional<ConstValue>
 {
+  // (a lambda's function, constPointerTo's: its call operator, on a closure that holds nothing)
+  if (fn.isAddress() && !fn.target->decl && !fn.target->storage && fn.target->owner && fn.target->owner->kind == TyKind::Lambda)
+    if (LambdaExpr* l = lambdaOf(fn.target->owner))
+      return constCallClosure(l, ConstValue::object(fn.target->owner, {}), c, ctx, depth, nullptr);
   if (!fn.isAddress() || !fn.target->decl || fn.target->decl->kind != NodeKind::FunctionDecl)
     return std::nullopt;
   auto* f = static_cast<FunctionDecl*>(fn.target->decl);

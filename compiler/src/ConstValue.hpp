@@ -17,7 +17,7 @@
 //   chars with the terminating zero, the elements of a brace list given to an InitializerList):
 //   parts are that array's elements, i the element pointed at (parts.size() is one past the end).
 //   Pointers that share parts point into the same array, which is emitted once.
-// - Address: of a declaration, or of a part of a variable's value (ConstTarget).
+// - Address: of a declaration, or of a part of a variable's value, or a lambda's function (ConstTarget).
 // - MemberPointer: of a data member (lowered to its offset) or a member function (ConstTarget).
 // - Unset: no initializer gave a value; for static storage that is zero.
 // A brace list's value before it meets its type (an Object whose type is TypeTable::braceList's,

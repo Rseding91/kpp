@@ -1085,6 +1085,12 @@
   };
   std::mutex lambdaEnvMutex;
   std::unordered_map<const Ty*, LambdaEnv> lambdaEnvs; // keyed by the lambda's type (one per enclosing instantiation)
+  // A lambda written outside any function, with nothing in its brackets, that the interpreter made in a template's
+  // instance (constClosure: a class template's static member's initializer): the instance's arguments, by its closure
+  // type, which constPointerTo gives the address of its function (ConstTarget::args), so that the code generator emits
+  // its call operator under them (emitOwnCallOperator).
+  std::mutex closureInstanceMutex;
+  std::unordered_map<const Ty*, std::vector<std::pair<Decl*, const Ty*>>> closureInstanceArgs;
 
   // A closure type's call operator as a member function (closureCall, OverloadResolution.hpp): the
   // declaration, the one overload a member lookup of operator() gives, the closure type and its

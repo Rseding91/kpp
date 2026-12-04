@@ -1,0 +1,36 @@
+// spec: a constexpr pointer to the function of a lambda with nothing in its brackets that an instance of a function template makes is a constant ([expr.prim.lambda.closure] 8, constexpr since C++17), so a global initialized before it reads it: a function template's, a plain class's member template's and one of a parameter pack's
+// pending: each is "the constexpr variable doubled is no constant the compiler could evaluate: the function of a lambda written in an instance of a function template ..., whose call operator only that function's code emits": the instance's code emits the call operator, a constant's use reaches no such code, and one emitted on its own needs the compile server to emit it again when the template changes; found writing the spec of lambda constants in templates' instances, 2026-12-04; OpenTTD thread
+template<typename T>
+using Unary = T (*)(T);
+
+template<typename T>
+Unary<T> doubler()
+{
+  return [](T x) { return x * T(2); };
+}
+
+struct Registry
+{
+  template<i32 N>
+  static Unary<i32> adder()
+  {
+    return [](i32 x) { return x + N; };
+  }
+};
+
+template<typename... Ts>
+usize (*counter())()
+{
+  return []() -> usize { return sizeof...(Ts); };
+}
+
+i32 early = doubled(4) + addFive(1) + i32(three());
+constexpr Unary<i32> doubled = doubler<i32>();
+constexpr Unary<i32> addFive = Registry::adder<5>();
+constexpr usize (*three)() = counter<i8, i16, i32>();
+
+i32 main()
+{
+  std::println(early, " ", doubled(5), " ", addFive(2), " ", three());
+  return 0;
+}

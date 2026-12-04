@@ -331,6 +331,50 @@ auto codegen::Emitter::constantText(const ConstValue& v, const Ty* t, Node* at, 
         return std::string("null");
       if (v.kind == ConstValue::Kind::Pointer)
         return evaluatedArrayElement(v, t, at, depth);
+      // A lambda with nothing in its brackets as a pointer to function (the interpreter's constPointerTo): the function
+      // made of it, as its conversion at run time makes it (Values.cpp), and the call operator that function calls,
+      // which no making of the closure emitted (a constant's is made by no code). Written outside any function, emitted by
+      // this use, under the arguments of the template's instance that made the closure if it is in one (the
+      // interpreter's); in a function that is no template's, on demand, as a call of a closure made elsewhere has it
+      // (callClosure); in the function being emitted (its static constexpr local's), as its making of the closure would.
+      // One written in a function of another template instance (LuaBinder<T>::callOf<method>()'s, which the game's `static
+      // const FuncWrapper` locals hold), in a lambda's body or in a function of a local class has its call operator emitted
+      // by the code of that function alone, which no text of the constant reaches (a compile server's build would drop it
+      // as unreached): no constant, made at run time, and a constexpr one an error that says why.
+      if (v.kind == ConstValue::Kind::Address && v.target && !v.target->decl && !v.target->storage && v.target->owner &&
+          isLambda(v.target->owner) && t->inner && types.unqualified(t->inner)->kind == TyKind::Function)
+      {
+        const Ty* closure = types.unqualified(v.target->owner);
+        LambdaExpr* l = lambdaOf(closure);
+        bool emitted = true;
+        if (l && l->templateParams.empty() && !lambdaWriter(l) && l->ownFunction)
+          emitted = emitOwnCallOperator(closure, v.target->args, at);
+        else if (l && l->templateParams.empty())
+        {
+          if (!lambdaWriter(l) && !emitCallOperatorWrittenHere(closure))
+            emitted = false;
+          else
+          {
+            ClosureInfo info = closureFor(closure, at);
+            const Ty* callTy = types.function(closure->inner ? closure->inner : types.voidType(), closure->args, false);
+            {
+              auto lock = sharedLock();
+              sh.closureCalls.emplace(info.functionName, closure);
+            }
+            if (recordingRequests())
+              withoutFailing([&] { recordRequestDeclaration(info.functionName, declarationText(lambdaSignatureOf(callTy, at), info.functionName)); });
+            if (lambdaWriter(l))
+              emitCallOperatorOnDemand(closure, callTy, info.functionName);
+          }
+        }
+        if (!emitted)
+        {
+          notConstantWhy = "the function of a lambda written in an instance of a function template or of a class template's member "
+                           "function, in a lambda's body or in a function of a local class, whose call operator only that function's code emits";
+          return std::nullopt;
+        }
+        return lambdaThunk(closure, types.unqualified(t->inner), at);
+      }
       if (v.kind == ConstValue::Kind::Address && v.target)
         return addressConstant(*v.target, at);
       return std::nullopt;
@@ -631,7 +675,13 @@ auto codegen::Emitter::constantData(const Ty* t, Expr* value, VariableDecl* def,
     *evaluated = v.has_value();
   if (!v)
     return std::nullopt;
-  return constantText(*v, t, at);
+  std::optional<std::string> text = constantText(*v, t, at);
+  // A value that no constant can hold, for the reason constantText gives (a lambda's function whose call operator only the
+  // code of the function it is written in emits): no constant, an error where one is needed, never a variable built at
+  // startup, which a global initialized before it reads as null.
+  if (!text && evaluated && !notConstantWhy.empty())
+    *evaluated = false;
+  return text;
 }
 
 auto codegen::Emitter::referenceConstant(const Ty* t, Expr* value, VariableDecl* def, const TemplateArgs& args, Node* at) -> std::optional<std::string>

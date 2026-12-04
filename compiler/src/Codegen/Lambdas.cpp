@@ -1321,6 +1321,77 @@ auto codegen::Emitter::lambdaThunk(const Ty* t, const Ty* fnTy, Node* at) -> std
   return name;
 }
 
+auto codegen::Emitter::emitOwnCallOperator(const Ty* t, const std::vector<std::pair<Decl*, const Ty*>>& instance, Node* at) -> bool
+{
+  t = types.unqualified(t);
+  LambdaExpr* l = lambdaOf(t);
+  if (!l || !l->templateParams.empty())
+    return true;
+  // Written in a template: its body under the arguments of the instance that made the closure, never those of whatever
+  // is being emitted, which may be another instance's: `static constexpr i32 (*small)(i32) = Table<i32>::twice;` in
+  // Table<T>, emitted for Table<i64>, would take i64's sizeof for the T of Table<i32>'s lambda.
+  TemplateArgs args;
+  args.pairs.assign(instance.begin(), instance.end());
+  bool inTemplate = !args.empty() || (l->closure && global.isTemplateContext(l->closure));
+  if (inTemplate && args.empty())
+    return false;
+  {
+    auto lock = sharedLock();
+    if (!sh.closuresEmitted.insert(t).second)
+      return true;
+  }
+  ClosureInfo info = closureFor(t, at);
+  // Not the function or global being emitted's: what it inlines and the positions it holds are its own.
+  struct Restore
+  {
+    ~Restore()
+    {
+      e.owner = std::move(owner);
+      e.inlinedNow = std::move(inlined);
+      e.positionsNow = std::move(positions);
+      e.onDemandNow = std::move(onDemand);
+    }
+
+    Emitter& e;
+    std::string owner;
+    std::vector<const FunctionDecl*> inlined;
+    std::vector<std::pair<const ParsedFile*, uint32_t>> positions;
+    OnDemand onDemand;
+  } restore{*this, owner, std::move(inlinedNow), std::move(positionsNow), onDemandNow};
+  inlinedNow.clear();
+  positionsNow.clear();
+  owner.clear();
+  onDemandNow = OnDemand{};
+  NameHome home(*this, lambdaHome(l, info.functionName));
+  emitLambda(l, t, types.function(t->inner ? t->inner : types.voidType(), t->args, false), info.functionName, inTemplate ? &args : nullptr);
+  return true;
+}
+
+auto codegen::Emitter::emitCallOperatorWrittenHere(const Ty* t) -> bool
+{
+  t = types.unqualified(t);
+  LambdaExpr* l = lambdaOf(t);
+  Decl* writer = l && l->templateParams.empty() && l->closure ? l->closure->parent : nullptr;
+  if (!writer || (writer != currentFunction && writer != checkerChecked))
+    return false;
+  ClosureInfo info = closureFor(t, l);
+  {
+    auto lock = sharedLock();
+    ClosureWriter& recorded = sh.closureWriters[t];
+    if (recorded.writtenIn.empty())
+    {
+      recorded.writtenIn = currentFunctionName;
+      recorded.writtenInContext = currentContext;
+      recorded.enclosingClass = currentClassTy;
+    }
+    if (!sh.closuresEmitted.insert(t).second)
+      return true;
+  }
+  NameHome home(*this, lambdaHome(l, info.functionName));
+  emitLambda(l, t, types.function(t->inner ? t->inner : types.voidType(), t->args, false), info.functionName, nullptr);
+  return true;
+}
+
 auto codegen::Emitter::genericOperatorName(const Ty* t, const TemplateArgs& own, const Ty* callTy) -> std::string
 {
   std::string args, params;

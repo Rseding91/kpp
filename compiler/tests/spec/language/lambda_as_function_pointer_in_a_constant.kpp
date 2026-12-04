@@ -1,0 +1,44 @@
+// spec: a lambda with nothing in its brackets is a constant as a pointer to function ([expr.prim.lambda.closure] 8, constexpr since C++17): a constexpr variable's value, an element of a constexpr table that a constexpr function or a struct's members build, a static constexpr member's and a function's static constexpr local's; a constant expression may call through it, and the program does at run time
+// found converting OpenTTD: network_gui.cpp's widget table _nested_network_game_widgets, a constexpr array of NWidgetPart that has `NWidgetFunction([]() -> std::unique_ptr<NWidgetBase> { ... })` among its parts: "the constexpr variable _nested_network_game_widgets is no constant"
+using Make = i32();
+
+struct Part
+{
+  i32 kind = 0;
+  Make* make = nullptr;
+};
+
+constexpr Part function(Make* make) { return Part(1, make); }
+
+i32 seven() { return 7; }
+
+constexpr Make* direct = []() -> i32 { return 8; };
+
+constexpr std::InitializerList<Part> parts = {
+  function(seven),
+  function([]() -> i32 { return 9; }),
+  Part(2, [] { return 10; }),
+};
+
+constexpr i32 called = parts.begin()[1].make();
+static_assert(called == 9);
+
+struct Table
+{
+  static constexpr Make* entry = [] { return 11; };
+};
+
+i32 local()
+{
+  static constexpr Make* inFunction = [] { return 12; };
+  return inFunction();
+}
+
+int main()
+{
+  i32 sum = 0;
+  for (const Part& p : parts)
+    sum += p.make();
+  std::println(direct(), " ", sum, " ", called, " ", Table::entry(), " ", local());
+  return 0;
+}

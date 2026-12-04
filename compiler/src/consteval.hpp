@@ -22,9 +22,12 @@ struct ConstTarget
   Decl* decl = nullptr;
   // Address: the class template instance decl is a member of (`Table<int>::rows`, a member
   // function of `Box<float>`), null for a member of a class that is no template and for anything
-  // else. MemberPointer: the class it points into, always (`Point` of `&Point::y`).
+  // else. MemberPointer: the class it points into, always (`Point` of `&Point::y`). Address
+  // without a decl or storage: the closure type of a lambda with nothing in its brackets, whose
+  // function it is (a lambda as a pointer to function, the code generator's lambdaThunk).
   const Ty* owner = nullptr;
-  // A function template's own arguments (`&convert<int>`), parameter to argument.
+  // A function template's own arguments (`&convert<int>`), parameter to argument; the function of a lambda written
+  // outside any function, the arguments of the template instance that made its closure, none if no instance did.
   std::vector<std::pair<Decl*, const Ty*>> args;
   // Address of a variable: the part of its value it points at, as an Object's parts are indexed
   // (bases, then data members, or elements), outermost first; empty for the whole variable. The
