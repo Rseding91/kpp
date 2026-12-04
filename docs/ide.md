@@ -534,7 +534,12 @@ other declarations; a class's constructors and destructor count as the class), a
 (`Shape` in `Shape::area`, `Shape::count = 2` too, `this.Shape::area()`, `Shape::Alias::value` through an
 alias), a constructor's member initializer naming it (or naming a base of a base),
 the same names in template instances' copies; or a name resolved to something else, which is left
-alone. `This` is a keyword, not the class's name: renaming a class leaves each `This` as written,
+alone. A union enum class's alternative is one name with the creator the parser writes for it: renaming
+its tag (`Action::Tag::Move`, at the alternative or a use) or a call of its creator (`Action::Move(...)`)
+renames both, every creator call included, and the tag's references list the creator's calls (kovarex,
+2026-12-04: InputAction::RotateEntity renamed to Rotate had left its creator's calls as they were); a
+function of that name the union declares itself keeps its name (tests/lsp/unions.jsonl).
+`This` is a keyword, not the class's name: renaming a class leaves each `This` as written,
 and a rename started on it is refused ("rename Shape at its name"); through `This::count` the member
 renames as through `Shape::count`. A name the compiler did not resolve (a template's dependent name
 with no instance), a token that means the declaration in one instance and something else in another,

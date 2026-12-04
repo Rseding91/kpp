@@ -9,5 +9,14 @@
 {"jsonrpc":"2.0","id":2,"method":"textDocument/references","params":{"textDocument":{"uri":"$ROOT/actions.kpp"},"position":{"line":5,"character":10},"context":{"includeDeclaration":true}}}
 // Browsing: its declaration, the anonymous struct's member (once) and Browsing::Yes.
 {"jsonrpc":"2.0","id":3,"method":"textDocument/references","params":{"textDocument":{"uri":"$ROOT/actions.kpp"},"position":{"line":1,"character":12},"context":{"includeDeclaration":true}}}
+// Move's tag: its references include the calls of its creator (`Unit::Action::Move(...)`), as its rename renames them,
+// from the alternative's name and from a creator call alike (kovarex 2026-12-04: InputAction::RotateEntity renamed to
+// Rotate left its creator's calls named RotateEntity).
+{"jsonrpc":"2.0","id":5,"method":"textDocument/references","params":{"textDocument":{"uri":"$ROOT/actions.kpp"},"position":{"line":29,"character":34},"context":{"includeDeclaration":true}}}
+{"jsonrpc":"2.0","id":6,"method":"textDocument/rename","params":{"textDocument":{"uri":"$ROOT/actions.kpp"},"position":{"line":15,"character":8},"newName":"Go"}}
+{"jsonrpc":"2.0","id":7,"method":"textDocument/prepareRename","params":{"textDocument":{"uri":"$ROOT/actions.kpp"},"position":{"line":25,"character":37}}}
+{"jsonrpc":"2.0","id":8,"method":"textDocument/rename","params":{"textDocument":{"uri":"$ROOT/actions.kpp"},"position":{"line":25,"character":37},"newName":"Go"}}
+// Walk's: the calls of its creator (one in the union's own Walk), not of that Walk, a function of its own.
+{"jsonrpc":"2.0","id":9,"method":"textDocument/rename","params":{"textDocument":{"uri":"$ROOT/actions.kpp"},"position":{"line":26,"character":37},"newName":"Stroll"}}
 {"jsonrpc":"2.0","id":4,"method":"shutdown"}
 {"jsonrpc":"2.0","method":"exit"}

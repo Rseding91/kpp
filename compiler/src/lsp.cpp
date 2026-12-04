@@ -2145,52 +2145,71 @@ namespace
       return "using UnderlyingType = " + (type.empty() ? std::string("int") : type);
     }
 
+    // The alternative a union enum class's creator was written for (parser.cpp: at the alternative's name, design.md 8.5):
+    // its index in the union's tag, -1 for any other declaration (a function of that name the union declares itself too).
+    static int creatorIndex(const Decl* d)
+    {
+      if (d->kind != NodeKind::FunctionDecl || !d->parent || d->parent->kind != NodeKind::ClassDecl || !(d->flags & DF_Static))
+        return -1;
+      auto* u = static_cast<const ClassDecl*>(d->parent);
+      auto* tag = u->tagEnum && u->tagEnum->kind == NodeKind::EnumDecl ? static_cast<const EnumDecl*>(u->tagEnum) : nullptr;
+      if (!tag || !tag->isClass || static_cast<const FunctionDecl*>(d)->name.empty())
+        return -1;
+      uint32_t name = static_cast<const FunctionDecl*>(d)->name.last().symbol;
+      const std::vector<Token>* tokens = u->file ? u->file->tokens : nullptr;
+      for (size_t k = 0; k < tag->enumerators.size() && k < u->alternatives.size(); ++k)
+      {
+        auto* en = static_cast<const EnumeratorDecl*>(tag->enumerators[k]);
+        // (written at the alternative's name: the same place in the text, at another token)
+        if (en->name == name && tokens && d->token < tokens->size() && en->token < tokens->size() &&
+            (*tokens)[d->token].offset == (*tokens)[en->token].offset)
+          return int(k);
+      }
+      return -1;
+    }
+
+    // The tag's enumerator a union enum class's creator builds (`Action::Move(...)` is Action::Tag::Move's): the name
+    // the two share, which a rename and references treat as one. Null for any other declaration.
+    static Decl* creatorTag(const Decl* d)
+    {
+      int k = creatorIndex(d);
+      return k < 0 ? nullptr : static_cast<const EnumDecl*>(static_cast<const ClassDecl*>(d->parent)->tagEnum)->enumerators[k];
+    }
+
     // A union enum class's creator of an alternative (parser.cpp: written at the alternative's name, design.md
     // 8.5) as it would be written: `static Action Move(int)`, `static Action Stop()` for a void one. Empty for any
     // other declaration.
     std::string creatorText(const KeptProgram& program, const Decl* d)
     {
-      if (d->kind != NodeKind::FunctionDecl || !d->parent || d->parent->kind != NodeKind::ClassDecl || !(d->flags & DF_Static))
+      int k = creatorIndex(d);
+      if (k < 0)
         return {};
       auto* u = static_cast<const ClassDecl*>(d->parent);
-      auto* tag = u->tagEnum ? static_cast<const EnumDecl*>(u->tagEnum) : nullptr;
-      if (!tag || !tag->isClass || static_cast<const FunctionDecl*>(d)->name.empty())
-        return {};
       uint32_t name = static_cast<const FunctionDecl*>(d)->name.last().symbol;
-      for (size_t k = 0; k < tag->enumerators.size() && k < u->alternatives.size(); ++k)
+      std::string self = declarationName(u, *program.symbols), alternative(program.symbols->name(name));
+      auto* field = static_cast<const VariableDecl*>(u->alternatives[k]);
+      if (field->voidAlternative)
+        return "static " + self + " " + alternative + "()";
+      std::string type;
+      if (field->type && u->file && u->file->tokens && field->type->token < u->file->tokens->size())
       {
-        auto* en = static_cast<const EnumeratorDecl*>(tag->enumerators[k]);
-        // (written at the alternative's name: the same place in the text, at another token)
-        const std::vector<Token>* tokens = u->file ? u->file->tokens : nullptr;
-        if (en->name != name || !tokens || d->token >= tokens->size() || en->token >= tokens->size() ||
-            (*tokens)[d->token].offset != (*tokens)[en->token].offset)
-          continue;
-        std::string self = declarationName(u, *program.symbols), alternative(program.symbols->name(name));
-        auto* field = static_cast<const VariableDecl*>(u->alternatives[k]);
-        if (field->voidAlternative)
-          return "static " + self + " " + alternative + "()";
-        std::string type;
-        if (field->type && u->file && u->file->tokens && field->type->token < u->file->tokens->size())
+        const std::vector<Token>& tokens = *u->file->tokens;
+        int depth = 0;
+        for (uint32_t i = field->type->token; i < tokens.size() && i < field->type->token + 32; ++i)
         {
-          const std::vector<Token>& tokens = *u->file->tokens;
-          int depth = 0;
-          for (uint32_t i = field->type->token; i < tokens.size() && i < field->type->token + 32; ++i)
-          {
-            if (tokens[i].is(P::Less))
-              ++depth;
-            else if (tokens[i].is(P::Greater))
-              --depth;
-            else if (depth == 0 && (tokens[i].is(P::Comma) || tokens[i].is(P::RBrace)))
-              break;
-            std::string_view text = u->file->text.substr(tokens[i].offset, tokens[i].length);
-            if (!type.empty() && (std::isalnum((unsigned char)type.back()) || type.back() == '_') && (std::isalnum((unsigned char)text[0]) || text[0] == '_'))
-              type += ' ';
-            type += text;
-          }
+          if (tokens[i].is(P::Less))
+            ++depth;
+          else if (tokens[i].is(P::Greater))
+            --depth;
+          else if (depth == 0 && (tokens[i].is(P::Comma) || tokens[i].is(P::RBrace)))
+            break;
+          std::string_view text = u->file->text.substr(tokens[i].offset, tokens[i].length);
+          if (!type.empty() && (std::isalnum((unsigned char)type.back()) || type.back() == '_') && (std::isalnum((unsigned char)text[0]) || text[0] == '_'))
+            type += ' ';
+          type += text;
         }
-        return "static " + self + " " + alternative + "(" + type + ")";
       }
-      return {};
+      return "static " + self + " " + alternative + "(" + type + ")";
     }
 
     // The underlying type written after an enum's `:` (up to its `{` or inline(N)), empty when none is.
@@ -2951,6 +2970,10 @@ namespace
           if (fresh)
             it->second = canonical(*program.global, o.decl);
           cache.references[it->second].push_back({f, o.token});
+          // A call of a union enum class's creator is a use of its alternative's tag too (its declaration is the tag's own).
+          if (!o.declaration)
+            if (Decl* tag = creatorTag(it->second))
+              cache.references[tag].push_back({f, o.token});
         }
       cache.referencesKnown = true;
     }
@@ -4369,6 +4392,15 @@ namespace
     };
     using FilePlaces = std::map<const ParsedFile*, std::vector<uint32_t>, ByFileOrder>;
 
+    // What a rename at a use of d renames: its canonical declaration, and for a union enum class's creator the tag of
+    // its alternative, whose name it is (`Action::Move(...)` renames Action::Tag::Move and every creator call with it).
+    Decl* renameTarget(GlobalScope& global, Decl* d)
+    {
+      d = canonical(global, d);
+      Decl* tag = creatorTag(d);
+      return tag ? tag : d;
+    }
+
     // Why a declaration cannot be renamed; empty when it can.
     std::string notRenameable(const Decl* d)
     {
@@ -4415,6 +4447,9 @@ namespace
       auto meaning = [&](Decl* d) -> Decl*
       {
         d = canonical(global, d);
+        // A union enum class's creator is named by its alternative's tag (`Action::Move(...)`, Action::Tag::Move).
+        if (Decl* tag = creatorTag(d))
+          return tag;
         if (d->kind == NodeKind::FunctionDecl && (d->flags & (DF_Constructor | DF_Destructor)))
           if (Decl* cls = global.owningClass(d); cls && canonical(global, cls) == target)
             return target;
@@ -4627,7 +4662,7 @@ namespace
           error = "no name the compiler resolved is here";
           return;
         }
-        Decl* target = canonical(*program.global, o->decl);
+        Decl* target = renameTarget(*program.global, o->decl);
         const Token& t = (*file->tokens)[o->token];
         if (file->text.substr(t.offset, t.length) == "This")
         {
@@ -4719,7 +4754,7 @@ namespace
           error = "no name the compiler resolved is here";
           return;
         }
-        Decl* target = canonical(*program.global, o->decl);
+        Decl* target = renameTarget(*program.global, o->decl);
         if (const Token& t = (*file->tokens)[o->token]; file->text.substr(t.offset, t.length) == "This")
         {
           error = "cannot rename `This`: it is the keyword for the class the code is in; rename " + declarationName(target, *program.symbols) + " at its name";

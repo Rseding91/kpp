@@ -1791,7 +1791,7 @@ struct Queries
       return std::string();
     std::vector<Decl*> targets;
     for (Decl* d : found)
-      if (Decl* c = this->server.canonical(this->global(), d); std::find(targets.begin(), targets.end(), c) == targets.end())
+      if (Decl* c = this->server.renameTarget(this->global(), d); std::find(targets.begin(), targets.end(), c) == targets.end())
         targets.push_back(c);
     if (targets.size() > 1)
     {
