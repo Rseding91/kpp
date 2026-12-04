@@ -5368,13 +5368,27 @@ auto GlobalScope::Impl::substitute(const Ty* t, const Subst& s, int depth) -> co
         packPerArgument = packPerArgument && t->args.size() == params.size();
       }
       std::vector<const Ty*> args;
+      bool valueBound = false; // (a value where a parameter was, or a pack of them: normalized below)
       for (size_t i = 0; i < t->args.size(); ++i)
       {
         const Ty* sub = substitute(t->args[i], s, depth);
+        if (sub && sub != t->args[i] && sub->kind == TyKind::Value && !sub->decl)
+          valueBound = true;
+        else if (sub && sub != t->args[i] && sub->kind == TyKind::Pack)
+          for (const Ty* e : sub->args)
+            valueBound = valueBound || (e && e->kind == TyKind::Value && !e->decl);
         if (t->kind != TyKind::Pack && i >= first && !packPerArgument && spliceIfPack(sub, args))
           continue;
         args.push_back(sub);
       }
+      // A value bound to a parameter among a class's arguments takes the type of the class's own parameter, as a written
+      // argument does (normalizeValueArgs; [temp.arg.nontype] 2, a converted constant expression of that type):
+      // `std::Array<f32, size>` of `template<u32 size>` with size 4 is the std::Array<f32, 4> written elsewhere, its N a
+      // usize. Until 2026-12-04 the value kept its own type, another class printed alike, so `sum<4>(values, weights)`
+      // of a std::Array<f32, 4> resolved to nothing. (Deduction still takes a value of the parameter's own type only,
+      // [temp.deduct.type] 20: `sum(values, weights)` deduces no u32 size from a usize.)
+      if (valueBound && t->kind == TyKind::Class && t->decl && t->decl->kind == NodeKind::ClassDecl && !t->isBraceList())
+        normalizeValueArgs(effectiveParams(t->decl), args, t->decl, depth + 1);
       Span<const Ty*> span{args.data(), uint32_t(args.size())};
       if (t->kind == TyKind::Pack)
         return types.pack(span);

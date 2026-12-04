@@ -1,0 +1,40 @@
+// spec: a value argument given a function template explicitly is converted to the type of the class template parameter it is substituted for, in the function's parameter and return types too ([temp.arg.nontype] 2: a converted constant expression of that type): `std::Array<f32, size>` of `template<u32 size>` with size 4 is the `std::Array<f32, 4>` written elsewhere, its N a usize, so `sum<4>(values, weights)` takes one ([temp.deduct.type] 20's `f<1>(a)`; deduced, `sum(values, weights)` fails, a u32 being no usize) and `filled<4>(2.5f)` is one; a pack's values each (`Bytes<V...>` of `template<i32... V>` is Bytes<1, 2> of `template<u8... I>`). As clang and g++ print (`20 10 2.5 2`, `1 1`)
+// found 2026-12-04 naming the type of the game's braces: TestNoiseProgram's checkArrayOf<4> took `{40, 44, 50, 55}` (the braces made the parameter's class) but not `std::Array<f32, 4>{40, 44, 50, 55}`, as substitute kept the value's u32 among the class's arguments, another class printed alike: the call resolved to nothing, and `std::Array<f32, 4> four = filled<4>(2.5f);` was "a std::Array<float, 4> does not convert to std::Array<float, 4>"
+// factorio: the tests' TestNoiseProgram.cpp `template<uint32_t size> void checkArrayOf(const float* actual, std::array<float, size> expected)`, called `checkArrayOf<4>(..., {40, 44, 50, 55})`
+template<u32 size>
+f32 sum(const f32* actual, std::Array<f32, size> expected)
+{
+  f32 total = 0;
+  for (u32 i = 0; i < size; ++i)
+    total += actual[i] * expected[i];
+  return total;
+}
+
+template<u32 size>
+std::Array<f32, size> filled(f32 value)
+{
+  std::Array<f32, size> out;
+  for (u32 i = 0; i < size; ++i)
+    out[i] = value;
+  return out;
+}
+
+template<u8... I>
+struct Bytes
+{
+  static i32 count() { return i32(sizeof...(I)); }
+};
+
+template<i32... V>
+Bytes<V...> bytes() { return Bytes<V...>(); }
+
+int main()
+{
+  f32 values[4] = {1, 2, 3, 4};
+  std::Array<f32, 4> weights = {4, 3, 2, 1};
+  std::Array<f32, 4> four = filled<4>(2.5f);
+  Bytes<1, 2> two = bytes<1, 2>();
+  std::println(sum<4>(values, weights), " ", sum<4>(values, std::Array<f32, 4>{1, 1, 1, 1}), " ", four[3], " ", two.count());
+  std::println(std::isSame<decltype(filled<4>(1.5f)), std::Array<f32, 4>>, " ", std::isSame<decltype(bytes<1, 2>()), Bytes<1, 2>>);
+  return 0;
+}
