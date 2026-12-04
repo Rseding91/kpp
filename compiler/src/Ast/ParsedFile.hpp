@@ -77,6 +77,9 @@ struct ParsedFile
   // `(HANDLE) -1`, `(T) *p`, parsed as `(name) op x`, with the declaration it is in: a cast when the
   // name is a type, rewritten as one by the resolver's finishIndex.
   std::vector<std::pair<BinaryExpr*, Decl*>> castCandidates;
+  // Its lambdas with a template parameter list (`[]<u32 N>(...)`): their constant parameters of a named type told
+  // from type parameters by the resolver's finishIndex, as a function template's are (classifyTemplateParam).
+  std::vector<LambdaExpr*> templateLambdas;
   // Declarations that hold only some of a function's default arguments: a default before a parameter
   // without one, or any on an out-of-line definition (GlobalScope::mergeDefaultArguments).
   std::vector<FunctionDecl*> splitDefaults;

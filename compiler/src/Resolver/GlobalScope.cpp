@@ -103,6 +103,11 @@ void GlobalScope::indexFile(ParsedFile& file)
     std::lock_guard lock(impl->deferredMutex);
     impl->castFiles.push_back(&file);
   }
+  if (!file.templateLambdas.empty())
+  {
+    std::lock_guard lock(impl->deferredMutex);
+    impl->lambdaFiles.push_back(&file);
+  }
   if (!file.splitDefaults.empty())
   {
     std::lock_guard lock(impl->deferredMutex);
@@ -423,6 +428,12 @@ void GlobalScope::finishIndex()
       impl->castFromBinary(b, where);
   }
   impl->castFiles.clear();
+  // `[]<u32 N>`: a lambda's constant parameter of a named type, as a function template's (classifyLambdaTemplateParams).
+  std::stable_sort(impl->lambdaFiles.begin(), impl->lambdaFiles.end(), [](ParsedFile* a, ParsedFile* b) { return a->index < b->index; });
+  for (ParsedFile* file : impl->lambdaFiles)
+    for (LambdaExpr* l : file->templateLambdas)
+      impl->classifyLambdaTemplateParams(l);
+  impl->lambdaFiles.clear();
   // A later declaration of an extern "C" function with its parameter types is that function, with
   // C linkage; an overload (`float sqrtf2(float)` beside C's `double sqrtf2(double)`) is not.
   for (auto& [c, e] : impl->externCRedeclarations)
@@ -4058,6 +4069,8 @@ bool GlobalScope::indexClasses(const std::vector<ClassDecl*>& added)
   ++impl->indexVersion;
   for (ClassDecl* c : added)
     impl->indexDecl(c, containerScope(c->parent, impl->root));
+  for (ClassDecl* c : added)
+    impl->classifyLambdasIn(c); // (its lambdas' template parameters, as finishIndex tells a parsed file's)
   std::vector<FunctionDecl*> attached;
   impl->attachOutOfLine(attached);
   bool whole = attached.empty() && impl->objectCandidates.empty() && impl->deferredQualified.empty() && impl->deferredVariables.empty();
@@ -4073,6 +4086,8 @@ void GlobalScope::indexMembers(const std::vector<VariableDecl*>& added)
   ++impl->indexVersion;
   for (VariableDecl* v : added)
     impl->indexDecl(v, containerScope(v->parent, impl->root));
+  for (VariableDecl* v : added)
+    impl->classifyLambdasIn(v); // (its lambdas' template parameters, as finishIndex tells a parsed file's)
   std::unordered_set<Scope*> seen;
   impl->sortEntries(&impl->root, seen);
   impl->forgetMergedOverloads();
@@ -4091,6 +4106,8 @@ bool GlobalScope::indexFunctions(const std::vector<FunctionDecl*>& added)
     impl->indexDecl(f, containerScope(f->parent, impl->root));
   std::vector<FunctionDecl*> attached;
   impl->attachOutOfLine(attached);
+  for (FunctionDecl* f : added)
+    impl->classifyLambdasIn(f); // (its lambdas' template parameters, as finishIndex tells a parsed file's)
   bool whole = impl->objectCandidates.empty() && impl->deferredQualified.empty() && impl->deferredVariables.empty();
   impl->objectCandidates.clear();
   for (FunctionDecl* f : attached)
@@ -4114,6 +4131,12 @@ void GlobalScope::indexGraftedBody(FunctionDecl* f)
   impl->indexFunctionLocalTypes(f, scope);
   std::lock_guard lock(impl->deferredMutex);
   impl->localTypesOfOutOfLine.erase(f); // (their parent is the class's scope already)
+}
+
+void GlobalScope::classifyLambdaTemplateParams(const std::vector<LambdaExpr*>& lambdas)
+{
+  for (LambdaExpr* l : lambdas)
+    impl->classifyLambdaTemplateParams(l);
 }
 
 std::vector<const Decl*> GlobalScope::walksReading(const std::vector<ChangedName>& changed)

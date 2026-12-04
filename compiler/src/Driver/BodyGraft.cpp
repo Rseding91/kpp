@@ -510,6 +510,7 @@ bool graftBodies(Build& kept, ChangedFile& c, std::string& why)
     forEachNode(newF->body, [&](Node* n) { declaresTypes = declaresTypes || localType(n); });
     keptF->body = newF->body;
     keptF->numberingTag = newF->numberingTag; // (its header's tokens are the kept one's: the tag its lambdas and types are named by)
+    std::vector<LambdaExpr*> templateLambdas; // (`[]<u32 N>`: told once their parameters are the kept function's)
     forEachNode(keptF->body, [&](Node* n)
     {
       if (n->kind > NodeKind::PackType && n->kind <= NodeKind::ImportDecl)
@@ -521,9 +522,13 @@ bool graftBodies(Build& kept, ChangedFile& c, std::string& why)
       }
       else if (n->kind == NodeKind::LiteralExpr)
         static_cast<LiteralExpr*>(n)->file = &file; // its spelling is read from its file's tokens
+      else if (n->kind == NodeKind::LambdaExpr && !static_cast<LambdaExpr*>(n)->templateParams.empty())
+        templateLambdas.push_back(static_cast<LambdaExpr*>(n));
     });
     if (declaresTypes)
       kept.global->indexGraftedBody(keptF);
+    if (!templateLambdas.empty())
+      kept.global->classifyLambdaTemplateParams(templateLambdas);
   }
   kept.files[i].text = std::move(c.text);
   kept.lexed[i].tokens = std::move(c.tokens);

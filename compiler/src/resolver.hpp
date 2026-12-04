@@ -559,6 +559,9 @@ public:
   // get their scopes, as the file's index gave its old body's (Indexer's indexLocalTypes), an out-of-line member's seeing its
   // class (finishIndex's localTypesOfOutOfLine). Its old body's keep theirs: nothing reaches them now.
   void indexGraftedBody(FunctionDecl* f);
+  // The lambdas with a template parameter list of such a body, its declarations the kept function's: their constant
+  // parameters of a named type told from type parameters, as finishIndex tells a parsed file's (ParsedFile::templateLambdas).
+  void classifyLambdaTemplateParams(const std::vector<LambdaExpr*>& lambdas);
   std::vector<FunctionDecl*> outOfLineDefinitions(const Decl* cls); // the out-of-line member definitions attached to a class
   // Step 4, a template's body changed: its instances (function instances, class instances' members)
   // copied from the new body and checked again, their statistics replacing theirs; false when one

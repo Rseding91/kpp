@@ -37,6 +37,7 @@
   std::vector<std::pair<DeductionGuideDecl*, Scope*>> deferredGuides; // Deduction guides, attached to their class templates by finishIndex.
   std::vector<std::pair<FunctionDecl*, Scope*>> objectCandidates; // `T five(a, m);`: an object when a and m are variables (finishIndex).
   std::vector<ParsedFile*> castFiles; // files with `(name) op x` candidates (ParsedFile::castCandidates), for finishIndex
+  std::vector<ParsedFile*> lambdaFiles; // files with lambdas' template parameter lists (ParsedFile::templateLambdas), for finishIndex
   std::vector<ParsedFile*> splitDefaultFiles; // files with ParsedFile::splitDefaults, for finishIndex
   std::vector<ParsedFile*> elaboratedFiles; // files with ParsedFile::elaboratedNames, for finishIndex (declareElaborated)
   std::unordered_set<uint32_t> elaboratedSymbols; // the names of those, for a compile server's graft (namedByElaborated)
@@ -393,6 +394,33 @@
       p->isType = false;
     else if (!d && name.parts.size() == 1 && builtinByName(name.parts[0].symbol))
       p->isType = false; // `template<typename T, size_t N>`: size_t is a type by its name
+  }
+
+  // A lambda's template parameters (`[]<u32 N>`, `[]<class T, T V>`), as a function template's: its scope, the function's
+  // or the class's or namespace's it is written in. Until 2026-12-04 none was told: `u32 N` stayed a type parameter
+  // constrained by u32, so a value given it kept its own type, an int, unconverted (`N - 5 > 0` false for N 4, sizeof(N) 4
+  // for a usize N), silently. A whole index tells those its files' parses list (ParsedFile::templateLambdas); a compile
+  // server's build, those of a body it grafts (GlobalScope::classifyLambdaTemplateParams) and of the functions, classes
+  // and members it adds (classifyLambdasIn).
+  void classifyLambdaTemplateParams(LambdaExpr* l)
+  {
+    for (Decl* p : l->templateParams)
+    {
+      Scope* scope = lexicalScopeOf(p);
+      if (p->parent && p->parent->kind == NodeKind::FunctionDecl)
+        if (auto it = outOfLineScope.find(static_cast<FunctionDecl*>(p->parent)); it != outOfLineScope.end())
+          scope = it->second; // `void A::f() { auto l = []<Size N>() {...}; }`: A's Size, as the body sees it
+      classifyTemplateParam(static_cast<TemplateParamDecl*>(p), scope, l->templateParams);
+    }
+  }
+
+  void classifyLambdasIn(Node* root)
+  {
+    forEachNode(root, [&](Node* n)
+    {
+      if (n->kind == NodeKind::LambdaExpr && !static_cast<LambdaExpr*>(n)->templateParams.empty())
+        classifyLambdaTemplateParams(static_cast<LambdaExpr*>(n));
+    });
   }
 
   // The class `class ScaleTag` declares where nothing named ScaleTag is visible: one per namespace

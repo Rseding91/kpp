@@ -1,0 +1,35 @@
+// spec: a lambda's template parameter of a named type is a constant of that type, as a function template's is: `[]<u32 N>` computes in u32 (`N - 5 > 0` holds for 4), `[]<usize N>`'s sizeof is 8, `[]<Mode M>` takes an enumerator, `[]<class T, T V>` given `<u8, 200>` has a u8 V (`V + V` 400, an int's), `[]<Index I>` of `using Index = u16;` is 2 bytes, `[]<usize N>` deduces N from a `std::Array<i32, N>`, and `[]<Size N>` in an out-of-line member function of Grid takes Grid's Size: clang and g++ print the same
+// found 2026-12-04 beside templates/value_argument_its_parameters_type_cannot_hold_is_error: until then such a parameter was a type parameter constrained by its type's name, given the value as written, an int (`false 4` for the first two and sizeof(I) 4, silently; `V + V` the error "200 has no appendTo")
+enum class Mode : u8
+{
+  { Idle, Busy }
+};
+
+using Index = u16;
+
+struct Grid
+{
+  using Size = u16;
+
+  u64 run() const;
+};
+
+u64 Grid::run() const
+{
+  auto wide = []<Size N>() { return u64(N) + 1; };
+  return wide.operator()<65535>();
+}
+
+i32 main()
+{
+  auto wraps = []<u32 N>() { return N - 5 > 0; };
+  auto sized = []<usize N>() { return sizeof(N); };
+  auto mode = []<Mode M>() { return M == Mode::Busy; };
+  auto typed = []<class T, T V>() { return V + V; };
+  auto index = []<Index I>() { return sizeof(I); };
+  auto count = []<usize N>(const std::Array<i32, N>& values) { return N * values[0]; };
+  std::Array<i32, 3> three = {2, 3, 4};
+  std::println(wraps.operator()<4>(), " ", sized.operator()<4>(), " ", mode.operator()<Mode::Busy>(), " ", typed.operator()<u8, 200>(), " ",
+               index.operator()<7>(), " ", count(three), " ", Grid().run());
+  return 0;
+}

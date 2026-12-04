@@ -1,0 +1,18 @@
+// spec: a lambda's explicit value argument its parameter's type cannot hold is an error, as a function template's is (templates/value_argument_its_parameters_type_cannot_hold_is_error): `small.operator()<260>()` of `[]<u8 N>`, `typed.operator()<u8, 300>()` of `[]<class T, T V>` and `same.operator()<511>()` of a capturing `[byte]<u8 N>`, where `<255>` is taken. clang and g++ refuse the three
+// found 2026-12-04 beside that snippet: until then a lambda's constant parameter was a type parameter (templates/lambda_constant_template_parameter_of_a_named_type), and each value was kept as written, a u8 N of 260
+// error: value_argument_its_parameters_type_cannot_hold_for_a_lambda_is_error.kpp:13: error: a template argument narrows 260 to uint8, N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant
+// error: value_argument_its_parameters_type_cannot_hold_for_a_lambda_is_error.kpp:14: error: a template argument narrows 300 to uint8, V ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant
+// error: value_argument_its_parameters_type_cannot_hold_for_a_lambda_is_error.kpp:15: error: a template argument narrows 511 to uint8, N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant
+i32 main()
+{
+  auto small = []<u8 N>() { return u64(N); };
+  auto typed = []<class T, T V>() { return u64(V); };
+  u8 byte = 255;
+  auto same = [byte]<u8 N>() { return byte == N; };
+  u64 fine = small.operator()<255>();
+  u64 a = small.operator()<260>();
+  u64 b = typed.operator()<u8, 300>();
+  bool c = same.operator()<511>();
+  std::println(fine, a, b, c);
+  return 0;
+}

@@ -9906,6 +9906,8 @@ namespace
             break;
         }
         l->templateParams = makeSpan<Decl*>(mark);
+        if (!l->templateParams.empty())
+          out.templateLambdas.push_back(l); // (`[]<u32 N>`: N a constant, which the resolver tells: ParsedFile::templateLambdas)
         noteRole(pos, FormatTemplateClose);
         acceptTemplateClose();
       }
