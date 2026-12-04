@@ -8635,10 +8635,26 @@ auto GlobalScope::Impl::Walker::kppDeclSpelling(Decl* d, const std::vector<const
   else
     return {};
   s += symbols.name(n.last().symbol);
+  // The last arguments that the template's defaults give are left to them, as C++ writes `std::span<int>` and clang prints
+  // it: `std::Span<i32>{}`, where until 2026-12-04 the fix was `std::Span<i32, -1>{}`, dynamicExtent's usize(-1) written
+  // as a signed number, which the usize parameter refuses as narrowing since 7bfdbe33 (OpenTTD's 9 calls given `{}` for a
+  // std::span). With every argument left so, the list stays, empty, as C++ wants it (`Order<>`, `std::Less<>`).
   if (count == 0)
     return s;
+  size_t end = args.size();
+  if (!inTemplate && !pack && d->kind == NodeKind::ClassDecl)
+    for (size_t k = own; k < end; ++k)
+    {
+      std::vector<const Ty*> given(args.begin() + own, args.begin() + k);
+      impl.appendDefaultPatterns(d, given, depth + 1);
+      if (given.size() == count && std::equal(given.begin() + (k - own), given.end(), args.begin() + k))
+      {
+        end = k;
+        break;
+      }
+    }
   s += "<";
-  for (size_t i = own; i < args.size(); ++i)
+  for (size_t i = own; i < end; ++i)
   {
     const Ty* a = args[i];
     std::string arg;
@@ -8646,7 +8662,18 @@ auto GlobalScope::Impl::Walker::kppDeclSpelling(Decl* d, const std::vector<const
     {
       if (a->inner && a->inner->kind == TyKind::Float)
         return {}; // (a float's value is its bits, which no number written says: `V<0.5>` was `V<4602678819172646912>`)
-      arg = a->inner && a->inner->kind == TyKind::Bool ? (a->value ? "true" : "false") : std::to_string(int64_t(a->value));
+      if (a->inner && a->inner->kind == TyKind::Bool)
+        arg = a->value ? "true" : "false";
+      else if (a->inner && a->inner->kind == TyKind::Int && a->inner->isUnsigned)
+      {
+        // (an unsigned value as the number it is, `Masked<i32, 18446744073709551615u>` for u64(-1), never -1, which narrows)
+        uint64_t v = uint64_t(a->value);
+        if (a->inner->bits < 64)
+          v &= (uint64_t(1) << a->inner->bits) - 1;
+        arg = std::to_string(v) + (v >> 63 ? "u" : ""); // (a number past i64's takes its suffix, as in C++)
+      }
+      else
+        arg = std::to_string(int64_t(a->value));
     }
     else
       arg = kppSpelling(a, depth + 1);

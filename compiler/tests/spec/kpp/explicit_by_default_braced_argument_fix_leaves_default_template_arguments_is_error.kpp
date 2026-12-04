@@ -1,0 +1,40 @@
+// spec: the fix of a function argument's braces leaves a class template's last arguments to the defaults that give them, as C++ writes `std::span<int>` (`Extent<i32>{}`, `Table<i32, u8>{}`; `Extent<i32, 4>{}` and `Table<i32, i32, 5>{}` write theirs), and writes an unsigned value as its number, with C++'s suffix past i64's (`Masked<i32, 18446744073709551615u>{}` for u64(-1)), where until 2026-12-04 it wrote `Extent<i32, -1>{}`, whose -1 the usize parameter refuses as narrowing (OpenTTD's 9 calls given `{}` for a std::span: `std::Span<i32, -1>{}`)
+// kpp: --no-std
+// error: explicit_by_default_braced_argument_fix_leaves_default_template_arguments_is_error.kpp:34: error: the braces of a function argument name their type: write `Extent<i32>{}`, not `{}` (design.md "Explicit by default")
+// error: explicit_by_default_braced_argument_fix_leaves_default_template_arguments_is_error.kpp:35: error: the braces of a function argument name their type: write `Extent<i32, 4>{}`, not `{}` (design.md "Explicit by default")
+// error: explicit_by_default_braced_argument_fix_leaves_default_template_arguments_is_error.kpp:36: error: the braces of a function argument name their type: write `Table<i32, u8>{}`, not `{}` (design.md "Explicit by default")
+// error: explicit_by_default_braced_argument_fix_leaves_default_template_arguments_is_error.kpp:37: error: the braces of a function argument name their type: write `Table<i32, i32, 5>{}`, not `{}` (design.md "Explicit by default")
+// error: explicit_by_default_braced_argument_fix_leaves_default_template_arguments_is_error.kpp:38: error: the braces of a function argument name their type: write `Masked<i32, 18446744073709551615u>{}`, not `{}` (design.md "Explicit by default")
+// error: explicit_by_default_braced_argument_fix_leaves_default_template_arguments_is_error.kpp:39: error: the braces of a function argument name their type: write `Small<i32, 4294967295>{}`, not `{}` (design.md "Explicit by default")
+template <typename T, usize N = usize(-1)> struct Extent
+{
+  T* data = nullptr;
+};
+template <typename K, typename V = K, i32 Shift = -3> struct Table
+{
+  K key;
+  V value;
+};
+template <typename T, u64 Mask> struct Masked
+{
+  T value;
+};
+template <typename T, u32 Mask> struct Small
+{
+  T value;
+};
+i32 count(Extent<i32> e) { return e.data ? 1 : 0; }
+i32 fixed(Extent<i32, 4> e) { return e.data ? 1 : 0; }
+i32 lookup(Table<i32, u8> t) { return t.key; }
+i32 shifted(Table<i32, i32, 5> t) { return t.key; }
+i32 masked(Masked<i32, u64(-1)> m) { return m.value; }
+i32 small(Small<i32, u32(-1)> s) { return s.value; }
+i32 main()
+{
+  i32 n = count({});
+  n += fixed({});
+  n += lookup({});
+  n += shifted({});
+  n += masked({});
+  return n + small({});
+}

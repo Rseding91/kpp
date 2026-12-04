@@ -7934,7 +7934,10 @@ and before a body's `{` it keeps that brace on its own line under `braces = end-
     out-of-class member definition got the bare name when its callee's class was walked after it);
   - else (a class template's member alias, a template parameter, a template argument written by a name its
     namespaces or classes qualify) the type in kpp's spelling (`Pair<BlueprintRecordID, f32>`, `Vector<i32>`,
-    `Vector<agui::AreaAlign>` for a parameter's `Vector<AreaAlign>`; `Box<int>` stays as written), a type declared in
+    `Vector<agui::AreaAlign>` for a parameter's `Vector<AreaAlign>`; `Box<int>` stays as written; the last arguments
+    left to the template's defaults where they give them, as C++ writes `std::span<int>`, and an unsigned value as its
+    number, `Masked<i32, 18446744073709551615u>` for u64(-1): until 2026-12-04 the fix of OpenTTD's `{}` for a std::span
+    was `std::Span<i32, -1>{}`, whose -1 the usize parameter refuses as narrowing), a type declared in
     a class template's instance after that instance (`Timer<Calendar>::Trigger`, `Timer<i32>::Box<f64>::Lid`) and a
     full specialization by its template and the arguments it writes (`FlatSet<IndustryID, std::Less<void>>`; until
     2026-12-01 neither had a fix, OpenTTD's `TimerManager<TimerGameCalendar>::Elapsed({})` named `Trigger<Calendar>`);

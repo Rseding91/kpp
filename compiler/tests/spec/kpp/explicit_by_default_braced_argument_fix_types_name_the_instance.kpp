@@ -1,0 +1,33 @@
+// spec: the types that the fix of a function argument's braces writes (explicit_by_default_braced_argument_fix_leaves_default_template_arguments_is_error) are the instances the parameters have: the last arguments left to the defaults that give them (`Extent<i32>`, `Table<i32, u8>`, `std::Span<i32>`), the others written (`Extent<i32, 4>`, `Table<i32, i32, 5>`), and an unsigned value as its number, with C++'s suffix past i64's (`Masked<i32, 18446744073709551615u>` for u64(-1), `Small<i32, 4294967295>` for u32(-1)); it prints what clang and g++ print
+template <typename T, usize N = usize(-1)> struct Extent
+{
+  T* data = nullptr;
+};
+template <typename K, typename V = K, i32 Shift = -3> struct Table
+{
+  K key;
+  V value;
+};
+template <typename T, u64 Mask> struct Masked
+{
+  T value;
+};
+template <typename T, u32 Mask> struct Small
+{
+  T value;
+};
+i32 count(Extent<i32> e) { return e.data ? 0 : 1; }
+i32 fixed(Extent<i32, 4> e) { return e.data ? 0 : 4; }
+i32 lookup(Table<i32, u8> t) { return t.key + i32(t.value); }
+i32 shifted(Table<i32, i32, 5> t) { return t.key + t.value; }
+i32 masked(Masked<i32, u64(-1)> m) { return m.value; }
+i32 small(Small<i32, u32(-1)> s) { return s.value; }
+i32 total(std::Span<i32> values) { return i32(values.size()); }
+
+i32 main()
+{
+  std::println(count(Extent<i32>{}), " ", fixed(Extent<i32, 4>{}), " ", lookup(Table<i32, u8>{7, 200}), " ",
+               shifted(Table<i32, i32, 5>{1, 2}), " ", masked(Masked<i32, 18446744073709551615u>{5}), " ",
+               small(Small<i32, 4294967295>{6}), " ", total(std::Span<i32>{}));
+  return 0;
+}
