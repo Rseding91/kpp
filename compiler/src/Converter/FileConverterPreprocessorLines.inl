@@ -981,7 +981,8 @@
           // which were removed as headers the conversion did not know, their names undeclared: unix.cpp's sys/mount.h
           // (statfs), sys/sysctl.h and iconv.h, crashlog_osx.cpp's and survey_osx.cpp's mach-o/arch.h (NXGetLocalArchInfo),
           // and Apple's frameworks: osx_stdafx.h's CoreServices.h and ApplicationServices.h (CoreText's fonts, CoreGraphics),
-          // font_osx.h's and string_osx.cpp's CoreFoundation.h, and AvailabilityMacros.h)
+          // font_osx.h's and string_osx.cpp's CoreFoundation.h, and AvailabilityMacros.h; and its macOS game's sound and
+          // music drivers', cocoa_s.cpp's and cocoa_m.cpp's AudioUnit.h and AudioToolbox.h: AudioUnit, MusicPlayer)
           static const std::set<std::string> sysHeaders = {"sys/stat.h", "sys/types.h", "sys/timeb.h", "sys/utime.h", "unistd.h", "poll.h",
                                                            "sys/poll.h", "termios.h", "arpa/inet.h", "arpa/nameser.h", "resolv.h",
                                                            "netinet/in.h", "netdb.h", "ifaddrs.h", "sys/socket.h", "sys/wait.h", "sys/file.h",
@@ -991,7 +992,8 @@
                                                            "sys/un.h", "net/if.h", "netinet/tcp.h", "linux/tcp.h", "sys/select.h",
                                                            "sys/ioctl.h", "sys/random.h", "sys/statvfs.h", "sys/mount.h", "sys/sysctl.h",
                                                            "iconv.h", "mach-o/arch.h", "AvailabilityMacros.h", "CoreFoundation/CoreFoundation.h",
-                                                           "CoreServices/CoreServices.h", "ApplicationServices/ApplicationServices.h"};
+                                                           "CoreServices/CoreServices.h", "ApplicationServices/ApplicationServices.h",
+                                                           "AudioUnit/AudioUnit.h", "AudioToolbox/AudioToolbox.h"};
           // (zlib's gzguts.h: _S_IREAD for _wopen; and C: any system header the library's C build finds,
           // system-macros-PLATFORM.txt's: SDL3's X11, D-Bus, ALSA, libdrm and evdev headers)
           bool sysHeader = sysHeaders.count(header) != 0 || (cSystemIncludes && cSystemIncludes->count(header));

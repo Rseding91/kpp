@@ -2615,7 +2615,8 @@ declared per platform:
   ntohs and htonl undeclared (cppinput macos_fd_set_byte_order_and_member_macros). Apple's headers that OpenTTD's
   macOS code includes are C imports by their paths, as the POSIX ones are: CoreServices.h and ApplicationServices.h
   (CoreText's fonts, CoreGraphics), CoreFoundation.h, AvailabilityMacros.h, mach-o/arch.h, sys/mount.h, sys/sysctl.h
-  and iconv.h; they were removed as headers the conversion did not know, their names undeclared (no cppinput case:
+  and iconv.h, and its macOS game's AudioUnit.h and AudioToolbox.h (the sound and music drivers, cocoa_s.cpp and
+  cocoa_m.cpp); they were removed as headers the conversion did not know, their names undeclared (no cppinput case:
   a case runs on Windows too, which has none of them). CoreFoundation's CFSTR("text"), a CFStringRef of a literal,
   is CFString.h's own function where clang's builtin is not, `__CFStringMakeConstantString("text")`: the same immortal
   string for the same text (a CFRelease of it does nothing, as of the builtin's), the C import having no function-like
