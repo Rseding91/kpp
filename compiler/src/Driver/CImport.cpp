@@ -1087,8 +1087,33 @@ std::string macroConstants(const std::string& defines, const std::map<std::strin
             ++after;
           return after < body.size() && body[after] == ')';
         };
+        // (and `void` in a function pointer type that a cast writes out, its result or its whole parameter list: `(void
+        // (*)(int))`, `(int (*)(void))`, functionPointerType below)
+        auto voidOfFunctionPointer = [&]()
+        {
+          size_t before = i, after = j;
+          while (before > 0 && body[before - 1] == ' ')
+            --before;
+          while (after < body.size() && body[after] == ' ')
+            ++after;
+          if (word != "void" || after >= body.size())
+            return false;
+          if (body[after] == '(')
+          {
+            ++after;
+            while (after < body.size() && body[after] == ' ')
+              ++after;
+            return after < body.size() && body[after] == '*';
+          }
+          if (body[after] != ')' || before == 0 || body[before - 1] != '(')
+            return false;
+          --before;
+          while (before > 0 && body[before - 1] == ' ')
+            --before;
+          return before > 0 && body[before - 1] == ')';
+        };
         bool known = tagNext || prefix || typeWords.count(word) || typedefs.count(word) || candidates.count(word) ||
-                     values.count(word) || voidPointerCast();
+                     values.count(word) || voidPointerCast() || voidOfFunctionPointer();
         if (tag ? !tags.count(word) : !known)
           namesKnown = false;
       }
@@ -1099,7 +1124,21 @@ std::string macroConstants(const std::string& defines, const std::map<std::strin
           --j;
         // (`sizeof(DLGPROC)` is no call: winuser.h's `#define DWLP_USER DWLP_DLGPROC + sizeof(DLGPROC)`)
         bool isSizeof = sizeofBefore(i);
-        if (j > 0 && (isalnum((unsigned char)body[j - 1]) || body[j - 1] == '_') && !isSizeof)
+        // (nor is a function pointer type that a cast writes out, `void (*)(int)`: the type's word before `(*`. macOS's
+        // sys/signal.h `#define SIG_IGN (void (*)(int))1`, SIG_DFL and SIG_ERR too, where glibc's cast through its
+        // __sighandler_t; until 2026-12-05 none was a constant, "'SIG_IGN' is not declared" in OpenTTD's osx_main.cpp)
+        auto functionPointerType = [&]()
+        {
+          size_t start = j;
+          while (start > 0 && (isalnum((unsigned char)body[start - 1]) || body[start - 1] == '_'))
+            --start;
+          std::string word = body.substr(start, j - start);
+          size_t next = i + 1;
+          while (next < body.size() && body[next] == ' ')
+            ++next;
+          return (word == "void" || typeWords.count(word) || typedefs.count(word)) && next < body.size() && body[next] == '*';
+        };
+        if (j > 0 && (isalnum((unsigned char)body[j - 1]) || body[j - 1] == '_') && !isSizeof && !functionPointerType())
           call = true; // `name(`: a function-like macro or a call, not a constant; `)(` in casts is fine
         if (isSizeof && sizeofDepth < 0)
           sizeofDepth = depth;

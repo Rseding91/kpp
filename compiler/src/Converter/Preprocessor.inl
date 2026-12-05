@@ -1909,13 +1909,30 @@
     {"FD_ISSET",
      "((((__fd_mask*)($2))[($1) / (8 * (i32)sizeof(__fd_mask))] & ((__fd_mask)1 << (($1) % (8 * (i32)sizeof(__fd_mask))))) != 0)"}};
 
+  // macOS's (--convert-platform mac), before posixArgumentMacros': its sys/_types/_fd_def.h's FD_SET, FD_CLR and FD_ISSET
+  // call the SDK's inline functions, which check the descriptor against the set's size (`__darwin_fd_set((n), (p))`; its
+  // set is an array of __int32_t, and it has no __fd_mask; FD_ZERO is POSIX's), and its sys/_endian.h's byte order,
+  // htons, ntohs, htonl and ntohl, is macros alone (no function of those names is declared): libkern's inline functions
+  // _OSSwapInt16 and _OSSwapInt32, as `__DARWIN_OSSwapInt16(x)` writes them (its __builtin_constant_p arm is the same
+  // value). OpenTTD's network code on macOS, converted as FreeBSD: 13 "'__fd_mask' is not declared", and htons, ntohs and
+  // htonl not declared.
+  const std::map<std::string, std::string> macArgumentMacros = {
+    {"FD_SET", "__darwin_fd_set(($1), ($2))"},         {"FD_CLR", "__darwin_fd_clr(($1), ($2))"},
+    {"FD_ISSET", "(__darwin_fd_isset(($1), ($2)) != 0)"}, {"htons", "((__uint16_t)_OSSwapInt16($1))"},
+    {"ntohs", "((__uint16_t)_OSSwapInt16($1))"},        {"htonl", "(_OSSwapInt32($1))"},
+    {"ntohl", "(_OSSwapInt32($1))"}};
+
   // winuser.h's DialogBox where UNICODE is defined (OpenTTD's Windows build): DialogBoxW's, as winuser.h names it there.
   const std::map<std::string, std::string> wideArgumentMacros = {{"DialogBox", "DialogBoxParamW(($1), ($2), ($3), ($4), 0)"}};
 
   // The argument macro of this name for the platform converted for (convertPlatform), or null: off Windows
-  // posixArgumentMacros' before the tables' own, and a wide build's wideArgumentMacros'.
+  // posixArgumentMacros' before the tables' own (on macOS macArgumentMacros' first), and a wide build's
+  // wideArgumentMacros'.
   const std::string* argumentMacroFor(const std::string& name)
   {
+    if (convertPlatform == "mac")
+      if (auto m = macArgumentMacros.find(name); m != macArgumentMacros.end())
+        return &m->second;
     if (convertPlatform != "windows")
       if (auto p = posixArgumentMacros.find(name); p != posixArgumentMacros.end())
         return &p->second;
@@ -1929,7 +1946,7 @@
   // A known function-like macro's replacement for that platform, or null (off Windows FD_ZERO is posixArgumentMacros').
   const std::string* knownFunctionMacroFor(const std::string& name)
   {
-    if (convertPlatform != "windows" && posixArgumentMacros.count(name))
+    if (convertPlatform != "windows" && (posixArgumentMacros.count(name) || (convertPlatform == "mac" && macArgumentMacros.count(name))))
       return nullptr;
     auto k = knownFunctionMacros.find(name);
     return k == knownFunctionMacros.end() ? nullptr : &k->second;

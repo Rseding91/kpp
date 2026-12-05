@@ -1,0 +1,12 @@
+// spec: an imported header's object-like macro whose body casts an integer to a function pointer type it writes out (macOS's sys/signal.h `#define SIG_IGN (void (*)(int))1`, its SIG_DFL and SIG_ERR, where glibc's cast through its typedef __sighandler_t) is a constant of that type and value, as C's cast makes it, which the header's functions take
+// found converting OpenTTD for macOS (2026-12-05): osx_main.cpp's `signal(SIGPIPE, SIG_IGN)` did not compile, "'SIG_IGN' is not declared": the body's `void (` read as a call, and `void` as no type
+extern "C" import "c_macro_casts_to_function_pointers.h";
+
+i32 main()
+{
+  spec_handler ignore = SPEC_SIG_IGN;
+  bool ignored = spec_signal(13, ignore) == SPEC_SIG_DFL;
+  bool failed = spec_signal(2, SPEC_SIG_DFL) == SPEC_SIG_ERR;
+  std::println(ignored, " ", failed, " ", (u64)ignore, " ", (u64)SPEC_SIG_ERR == ~0ull, " ", spec_count(SPEC_NO_COUNTER));
+  return 0;
+}

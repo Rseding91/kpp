@@ -1,0 +1,39 @@
+// cppinput: macOS's (--convert-platform mac) C header macros are its own, not glibc's or FreeBSD's: sys/select.h's
+// FD_SET, FD_CLR and FD_ISSET call the SDK's inline functions (`__darwin_fd_set((fd), (set))`; its set is an array of
+// __int32_t, with no __fd_mask), sys/_endian.h's htons, ntohs, htonl and ntohl are libkern's swaps (macros alone: no
+// function of their names is declared), and sys/stat.h's st_mtime is st_mtimespec.tv_sec, where its sigaction's
+// sa_handler is FreeBSD's. OpenTTD's network code converted for macOS as FreeBSD: 13 "'__fd_mask' is not declared", and
+// htons, ntohs and htonl not declared. darwin.h here stands for the SDK's headers, which a converted program would import,
+// as cppinput runs on Windows too.
+
+private i32 handled = 0;
+private void onSignal(i32 signal) { handled = signal; }
+
+i32 main()
+{
+	fd_set set;
+	(*(fd_set*)(&set) = fd_set{});
+	__darwin_fd_set((3), (&set));
+	__darwin_fd_set((70), (&set));
+	i32 failures = 0;
+	if (!(__darwin_fd_isset((3), (&set)) != 0) || !(__darwin_fd_isset((70), (&set)) != 0) || (__darwin_fd_isset((4), (&set)) != 0) || (__darwin_fd_isset((6), (&set)) != 0)) ++failures;
+	// descriptor 70 is bit 6 of word 2 of macOS's 32-bit words
+	if (set.fds_bits[0] != 8 || set.fds_bits[2] != 64) ++failures;
+	__darwin_fd_clr((3), (&set));
+	if ((__darwin_fd_isset((3), (&set)) != 0) || !(__darwin_fd_isset((70), (&set)) != 0) || set.fds_bits[0] != 0) ++failures;
+	__darwin_fd_set((5000), (&set)); // (past the set's size: the SDK's check leaves the set as it was)
+	if (set.fds_bits[2] != 64) ++failures;
+	u16 port = 0x1234;
+	u32 address = 0x0a000001;
+	u16 networkPort = ((__uint16_t)_OSSwapInt16(port));
+	u32 networkAddress = (_OSSwapInt32(address));
+	if (networkPort != 0x3412 || ((__uint16_t)_OSSwapInt16(networkPort)) != port || networkAddress != 0x0100000a || (_OSSwapInt32(networkAddress)) != address) ++failures;
+	struct signal_action action;
+	action.__sigaction_u.__sa_handler = onSignal;
+	action.__sigaction_u.__sa_handler(13);
+	if (handled != 13) ++failures;
+	struct file_status status;
+	status.st_mtimespec.tv_sec = 1700000000;
+	if (status.st_mtimespec.tv_sec != 1700000000) ++failures;
+	return failures;
+}

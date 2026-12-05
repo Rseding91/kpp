@@ -537,6 +537,11 @@ builds win less unless machine code is cached per function.
   constant only in an import that took `void` for a function's name, as libpng's `extern void ( png_set_sig_bytes)
   (...)` made the game's, NULL among them, and libbacktrace's mmap.c was "'MAP_FAILED' is not declared" (spec
   interop/c_macro_casts_to_void_pointers).
+- So is a header's macro that casts an integer to a function pointer type it writes out (macOS's sys/signal.h `#define
+  SIG_IGN (void (*)(int))1`, SIG_DFL and SIG_ERR, where glibc's cast through its typedef __sighandler_t): a constant of
+  that type and the value C's cast makes. Until 2026-12-05 none was a constant, the type's `void (` read as a call and
+  `void` as no type: "'SIG_IGN' is not declared" in OpenTTD's macOS osx_main.cpp (spec
+  interop/c_macro_casts_to_function_pointers).
 - A header's macro of NULL (winhttp.h's `#define WINHTTP_NO_REFERER NULL`, which its functions take for a pointer
   parameter not given) is a null pointer constant, `const auto NAME = nullptr;`, as the converter writes NULL itself: it
   converts to every pointer type, and a macro of it is one too. Until 2026-12-05 none was a constant, "'WINHTTP_NO_REFERER'
@@ -2599,6 +2604,19 @@ declared per platform:
   malloc_trim); its member macros are its own (sa_handler, s6_addr, ifa_broadaddr), and PosixMacros.kpp
   has FreeBSD's sys/wait.h macros beside glibc's. A choice's second arm (`?:`) is Linux's and
   FreeBSD's together; another platform (macOS) takes it until it is converted as itself.
+- macOS is converted as itself (`--convert-platform mac`, 2026-12-05, for OpenTTD's macOS build, which until then
+  converted as FreeBSD): Linux's defines with the build's predefined macros (Apple clang's, --convert-predefines), its
+  C headers' macros its own. Its member macros are FreeBSD's (sigaction's sa_handler, in6_addr's s6_addr, ifaddrs'
+  ifa_broadaddr: BSD's) but sys/stat.h's times (`st_mtimespec.tv_sec`); sys/select.h's FD_SET, FD_CLR and FD_ISSET
+  call the SDK's inline functions, which check the descriptor against the set's size (`__darwin_fd_set((fd), (set))`:
+  its set is an array of __int32_t, and it has no __fd_mask); sys/_endian.h's htons, ntohs, htonl and ntohl, macros
+  alone there (no function of those names is declared), are libkern's swaps, `((__uint16_t)_OSSwapInt16(x))` and
+  `(_OSSwapInt32(x))`. OpenTTD's network code converted as FreeBSD had 13 "'__fd_mask' is not declared" and htons,
+  ntohs and htonl undeclared (cppinput macos_fd_set_byte_order_and_member_macros). Apple's headers that OpenTTD's
+  macOS code includes are C imports by their paths, as the POSIX ones are: CoreServices.h and ApplicationServices.h
+  (CoreText's fonts, CoreGraphics), CoreFoundation.h, AvailabilityMacros.h, mach-o/arch.h, sys/mount.h, sys/sysctl.h
+  and iconv.h; they were removed as headers the conversion did not know, their names undeclared (no cppinput case:
+  a case runs on Windows too, which has none of them).
 - convert.cmd: the whole game's platform merge has no problem (C:\Factorio 4c178a5b915, debug: 246
   groups whose platforms differ, 34 files of one platform), and the merged tree built for Windows
   passes as before (headline 0, tests errors 0, smoke tests 16/16).

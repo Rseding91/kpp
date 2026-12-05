@@ -464,7 +464,8 @@
         d[name] = body;
       for (const std::string& name : cOptimizationMacros)
         d.erase(name);
-      if (convertPlatform == "freebsd") // (FreeBSD's sys/fcntl.h values; its limits.h's 6, for UTF-8's 31 bits)
+      // (FreeBSD's sys/fcntl.h values, macOS's too, BSD's; their limits.h's 6, for UTF-8's 31 bits)
+      if (convertPlatform == "freebsd" || convertPlatform == "mac")
         for (const auto& [name, body] : std::map<std::string, std::string>{
                {"O_EXCL", "0x0800"}, {"O_CREAT", "0x0200"}, {"O_TRUNC", "0x0400"}, {"O_APPEND", "0x0008"}, {"MB_LEN_MAX", "6"}})
           d[name] = body;

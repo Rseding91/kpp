@@ -4947,10 +4947,19 @@
             {"sa_sigaction", "__sigaction_u.__sa_sigaction"}, {"st_atime", "st_atim.tv_sec"},
             {"st_mtime", "st_mtim.tv_sec"},             {"st_ctime", "st_ctim.tv_sec"},
             {"ifa_broadaddr", "ifa_dstaddr"}};
+          // (macOS's: FreeBSD's sigaction, in6_addr and ifaddrs names, which are BSD's, but sys/stat.h's times are its
+          // timespecs st_atimespec, st_mtimespec and st_ctimespec)
+          static const std::map<std::string_view, std::string> macMemberMacros = {
+            {"s6_addr", "__u6_addr.__u6_addr8"},        {"sa_handler", "__sigaction_u.__sa_handler"},
+            {"sa_sigaction", "__sigaction_u.__sa_sigaction"}, {"st_atime", "st_atimespec.tv_sec"},
+            {"st_mtime", "st_mtimespec.tv_sec"},        {"st_ctime", "st_ctimespec.tv_sec"},
+            {"ifa_broadaddr", "ifa_dstaddr"}};
           const auto& memberMacros = convertPlatform == "linux"     ? linuxMemberMacros
                                      : convertPlatform == "freebsd" ? freebsdMemberMacros
+                                     : convertPlatform == "mac"     ? macMemberMacros
                                                                     : windowsMemberMacros;
-          if (windowsMemberMacros.count(spelling(i)) || linuxMemberMacros.count(spelling(i)) || freebsdMemberMacros.count(spelling(i)))
+          if (windowsMemberMacros.count(spelling(i)) || linuxMemberMacros.count(spelling(i)) || freebsdMemberMacros.count(spelling(i)) ||
+              macMemberMacros.count(spelling(i)))
           {
             auto mm = memberMacros.find(spelling(i));
             std::string written = mm != memberMacros.end() ? mm->second : std::string(spelling(i));

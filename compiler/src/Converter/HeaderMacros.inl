@@ -308,7 +308,7 @@ SourceConfiguration::SourceConfiguration(const std::vector<std::filesystem::path
     impl->cLibraryBase = impl->cDefines;
     // The library's own: `NAME` or `NAME=VALUE` a line, as build.kpp's define() gives them, and one of some
     // platforms only after their names and a colon, as define(NAME, Platform::Linux) gives it (`linux freebsd:
-    // HAVE_CONFIG_H`, curl's: Linux's curl_config.h): the platforms windows, linux and freebsd.
+    // HAVE_CONFIG_H`, curl's: Linux's curl_config.h): the platforms windows, linux, freebsd and mac.
     std::string list;
     if (!overridesDir.empty())
       if (FILE* f = fopen((overridesDir / "defines.txt").string().c_str(), "rb"))
@@ -335,10 +335,10 @@ SourceConfiguration::SourceConfiguration(const std::vector<std::filesystem::path
         bool here = false;
         std::istringstream platforms(line.substr(0, colon));
         for (std::string platform; platforms >> platform;)
-          if (platform == "windows" || platform == "linux" || platform == "freebsd")
+          if (platform == "windows" || platform == "linux" || platform == "freebsd" || platform == "mac")
             here = here || platform == convertPlatform;
           else
-            impl->cDefineErrors.push_back("defines.txt names the platform `" + platform + "` (windows, linux and freebsd are): " + line);
+            impl->cDefineErrors.push_back("defines.txt names the platform `" + platform + "` (windows, linux, freebsd and mac are): " + line);
         line = line.substr(colon + 1);
         a = line.find_first_not_of(" \t");
         if (!here || a == std::string::npos)

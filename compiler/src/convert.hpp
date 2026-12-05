@@ -133,10 +133,10 @@ void setConvertFinal();
 void setConvertMarks();
 // kpp --convert-native-tests: the game's UnitTest++ tests as kpp's suites, tests and checks (design.md 8.7).
 void setConvertNativeTests();
-// kpp --convert-platform windows|linux: the platform the game is preprocessed for (Windows' defines
+// kpp --convert-platform windows|linux|freebsd|mac: the platform the game is preprocessed for (Windows' defines
 // and MSVC's predefines, or Linux's and those --convert-predefines FILE gives, clang's `-dM -E`
-// output; with windows the file's are another compiler's for MSVC's). False for another name or an
-// unreadable file.
+// output; with windows the file's are another compiler's for MSVC's). FreeBSD and macOS (mac) take
+// Linux's defines with their own C headers' macros. False for another name or an unreadable file.
 bool setConvertPlatform(const std::string& platform);
 bool setConvertPredefines(const std::filesystem::path& file);
 // kpp --convert-define NAME / --convert-undefine NAME: the build preprocessed with NAME defined (empty) or

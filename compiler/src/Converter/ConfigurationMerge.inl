@@ -24,7 +24,9 @@ void setConvertNativeTests()
 
 bool setConvertPlatform(const std::string& platform)
 {
-  if (platform != "windows" && platform != "linux" && platform != "freebsd")
+  // (mac: macOS, a POSIX platform as Linux and FreeBSD are, with its own C headers' macros: FileConverterTokens'
+  // memberMacros, Preprocessor's macArgumentMacros)
+  if (platform != "windows" && platform != "linux" && platform != "freebsd" && platform != "mac")
     return false;
   convertPlatform = platform;
   return true;
