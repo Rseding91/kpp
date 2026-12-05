@@ -92,7 +92,7 @@
     // header does): __builtin_clz, __builtin_ctz and __builtin_popcount on unsigned int, unsigned
     // long (the target's C long) and unsigned long long, __builtin_bswap16, 32 and 64,
     // __builtin_expect, __builtin_prefetch, __builtin_alloca, __builtin_debugtrap, __builtin_memcpy, __builtin_memmove
-    // and __builtin_memset, as clang emits them.
+    // and __builtin_memset, as clang emits them, and __builtin_constant_p, as clang decides it without optimizing.
     // Nothing for other names.
     std::optional<Value> gccBuiltin(NameExpr* n, CallExpr* c);
 

@@ -1,0 +1,1 @@
+int GetString(int id);

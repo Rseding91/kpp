@@ -1964,6 +1964,8 @@ void importCHeaders(std::vector<SourceFile>& files, std::vector<LexResult>& lexe
         "unsigned short __builtin_bswap16(unsigned short)", "unsigned int __builtin_bswap32(unsigned int)",
         "unsigned long long __builtin_bswap64(unsigned long long)", "long __builtin_expect(long, long)",
         "void __builtin_prefetch(const void*, ...)", "void* __builtin_alloca(__SIZE_TYPE__)", "void __builtin_debugtrap(void)",
+        // (of any value: macOS's libkern/_OSByteOrder.h, whose OSSwapInt16 CoreFoundation's inline functions call)
+        "int __builtin_constant_p(...)",
         // (the C library's functions, as SDL3's SDL_memcpy, SDL_memmove and SDL_memset call them on Linux)
         "void* __builtin_memcpy(void*, const void*, __SIZE_TYPE__)", "void* __builtin_memmove(void*, const void*, __SIZE_TYPE__)",
         "void* __builtin_memset(void*, int, __SIZE_TYPE__)",
@@ -1998,8 +2000,9 @@ void importCHeaders(std::vector<SourceFile>& files, std::vector<LexResult>& lexe
     return;
   }
   uint64_t hash = 1469598103934665603ull;
-  // the version of what the cache holds (macroConstants' rules, vaListForSysV: 12 for AAPCS64's va_list), then what it is made from
-  for (unsigned char c : "kpp import 24\n" + wrapper + includeArgs + "\n" + toolchain)
+  // the version of what the cache holds (macroConstants' rules, vaListForSysV: 12 for AAPCS64's va_list; 25 for a cast to
+  // a function pointer type written out, `(void (*)(int))1`), then what it is made from
+  for (unsigned char c : "kpp import 25\n" + wrapper + includeArgs + "\n" + toolchain)
     hash = (hash ^ c) * 1099511628211ull;
   std::filesystem::path cacheDir = std::filesystem::temp_directory_path(ec) / "kpp-imports";
   std::filesystem::create_directories(cacheDir, ec);

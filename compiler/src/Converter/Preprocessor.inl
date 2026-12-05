@@ -1915,12 +1915,15 @@
   // htons, ntohs, htonl and ntohl, is macros alone (no function of those names is declared): libkern's inline functions
   // _OSSwapInt16 and _OSSwapInt32, as `__DARWIN_OSSwapInt16(x)` writes them (its __builtin_constant_p arm is the same
   // value). OpenTTD's network code on macOS, converted as FreeBSD: 13 "'__fd_mask' is not declared", and htons, ntohs and
-  // htonl not declared.
+  // htonl not declared. CoreFoundation's CFSTR("text"), a CFStringRef of a literal, is CFString.h's function where
+  // clang's builtin is not (`__CFStringMakeConstantString("" cStr "")`): the same immortal string for the same text (a
+  // CFRelease of it does nothing, as of the builtin's), the C import having no function-like macro (OpenTTD's
+  // font_osx.cpp, `CFSTR("en")`: "'CFSTR' is not declared").
   const std::map<std::string, std::string> macArgumentMacros = {
     {"FD_SET", "__darwin_fd_set(($1), ($2))"},         {"FD_CLR", "__darwin_fd_clr(($1), ($2))"},
     {"FD_ISSET", "(__darwin_fd_isset(($1), ($2)) != 0)"}, {"htons", "((__uint16_t)_OSSwapInt16($1))"},
     {"ntohs", "((__uint16_t)_OSSwapInt16($1))"},        {"htonl", "(_OSSwapInt32($1))"},
-    {"ntohl", "(_OSSwapInt32($1))"}};
+    {"ntohl", "(_OSSwapInt32($1))"},                    {"CFSTR", "__CFStringMakeConstantString($1)"}};
 
   // winuser.h's DialogBox where UNICODE is defined (OpenTTD's Windows build): DialogBoxW's, as winuser.h names it there.
   const std::map<std::string, std::string> wideArgumentMacros = {{"DialogBox", "DialogBoxParamW(($1), ($2), ($3), ($4), 0)"}};

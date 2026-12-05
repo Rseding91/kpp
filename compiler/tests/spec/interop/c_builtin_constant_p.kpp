@@ -1,0 +1,21 @@
+// spec: GCC's __builtin_constant_p(x), which C headers' inline functions call, is 1 where x is a constant expression (an integer's or a floating value's) and 0 for any other value, as clang decides it without optimizing; x is not evaluated (`4660 13330 0 1 1 1 0 0 0`)
+// openttd: macOS's libkern/_OSByteOrder.h writes OSSwapInt16(x) as `__builtin_constant_p(x) ? the constant's swap : _OSSwapInt16(x)`, which CoreFoundation's inline CFSwapInt16BigToHost calls, as OpenTTD's font_osx.cpp does ("codegen does not support a call that did not resolve yet")
+extern "C" import "c_builtin_constant_p.h";
+
+i32 calls = 0;
+
+i32 counted()
+{
+  ++calls;
+  return 7;
+}
+
+i32 main()
+{
+  const i32 limit = 3;
+  u16 network = 0x1234;
+  std::println(spec_big_to_host16(0x3412), " ", spec_big_to_host16(network), " ", spec_parameter_is_constant(5), " ", __builtin_constant_p(5), " ",
+               __builtin_constant_p(limit * 4 + 1), " ", __builtin_constant_p(2.5), " ", __builtin_constant_p(calls), " ",
+               __builtin_constant_p(counted()), " ", calls);
+  return 0;
+}

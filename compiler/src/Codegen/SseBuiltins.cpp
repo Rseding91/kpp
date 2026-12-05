@@ -2280,6 +2280,19 @@ auto codegen::Emitter::gccBuiltin(NameExpr* n, CallExpr* c) -> std::optional<Val
     std::string op = std::string(left ? "llvm.fshl." : "llvm.fshr.") + iN;
     return Value{sseCall(sseIntrinsic(op, iN, iN + ", " + iN + ", " + iN), iN, iN + " " + v + ", " + iN + " " + v + ", " + iN + " " + count), operand};
   }
+  if (base == "constant_p")
+  {
+    // Whether the argument is a constant, as clang decides it without optimizing: 1 for a constant expression kpp folds
+    // (an integer's or a floating value's: literals, constants and the operators on those), else 0, the argument not
+    // evaluated. (For another value clang emits llvm.is.constant, which only an optimizer makes 1, where inlining gave
+    // the argument a constant value: the code that asks chooses between two ways to the same value.) macOS's
+    // libkern/_OSByteOrder.h writes OSSwapInt16(x) as `__builtin_constant_p(x) ? the constant's swap : _OSSwapInt16(x)`,
+    // which CoreFoundation's inline CFSwapInt16BigToHost calls (OpenTTD's font_osx.cpp: "a call that did not resolve").
+    arguments(1, 1);
+    std::optional<ConstValue> v = foldConst(c->args[0]);
+    bool constant = v && (v->kind == ConstValue::Kind::Int || v->kind == ConstValue::Kind::Float);
+    return Value{constant ? "1" : "0", types.intType(32)};
+  }
   if (base == "expect")
   {
     // The first argument's value (the second, a constant, only says which value is likely).

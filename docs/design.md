@@ -2616,7 +2616,10 @@ declared per platform:
   macOS code includes are C imports by their paths, as the POSIX ones are: CoreServices.h and ApplicationServices.h
   (CoreText's fonts, CoreGraphics), CoreFoundation.h, AvailabilityMacros.h, mach-o/arch.h, sys/mount.h, sys/sysctl.h
   and iconv.h; they were removed as headers the conversion did not know, their names undeclared (no cppinput case:
-  a case runs on Windows too, which has none of them).
+  a case runs on Windows too, which has none of them). CoreFoundation's CFSTR("text"), a CFStringRef of a literal,
+  is CFString.h's own function where clang's builtin is not, `__CFStringMakeConstantString("text")`: the same immortal
+  string for the same text (a CFRelease of it does nothing, as of the builtin's), the C import having no function-like
+  macro (OpenTTD's font_osx.cpp, `CFSTR("en")`: "'CFSTR' is not declared"; cppinput macos_cfstr_constant_strings).
 - convert.cmd: the whole game's platform merge has no problem (C:\Factorio 4c178a5b915, debug: 246
   groups whose platforms differ, 34 files of one platform), and the merged tree built for Windows
   passes as before (headline 0, tests errors 0, smoke tests 16/16).
@@ -7067,7 +7070,13 @@ Done before Q1 and Q2 were decided; what changed with them is in the next sectio
   refused then, and builds since 2026-12-01: "GCC's asm statement" below), are its cpuid instruction, as
   MSVC's `__cpuid` is: the game's SystemUtil on Linux; kpp's C++ back end writes that instruction and
   no asm statement of a program's. Specs interop/c_gcc_builtins,
-  interop/c_gcc_rotate_builtins and interop/c_cpuid_header.
+  interop/c_gcc_rotate_builtins and interop/c_cpuid_header. `__builtin_constant_p(x)` (2026-12-05: macOS's
+  libkern/_OSByteOrder.h writes OSSwapInt16(x) as `__builtin_constant_p(x) ? the constant's swap : _OSSwapInt16(x)`,
+  which CoreFoundation's inline CFSwapInt16BigToHost calls: OpenTTD's font_osx.cpp, "codegen does not support a call
+  that did not resolve yet") is 1 where x is a constant expression kpp folds, an integer's or a floating value's, and
+  0 for any other value, x not evaluated, as clang decides it without optimizing (an optimizer may make clang's 1
+  where inlining gave x a constant value: code that asks chooses between two ways to one value). Spec
+  interop/c_builtin_constant_p.
 - **GCC's atomic and memory builtins (2026-12-01, SDL3 on Linux):** SDL3's SDL_atomic.c and
   SDL_spinlock.c call GCC's `__sync_` and `__atomic_` builtins (`__sync_bool_compare_and_swap`,
   `__atomic_load_n`, ...), which clang declares itself, generic over the integer or pointer their

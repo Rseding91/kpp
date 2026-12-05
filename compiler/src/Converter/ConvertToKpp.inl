@@ -2753,6 +2753,38 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     }
     return context.empty() ? nullptr : &context;
   };
+  // The string and name macros (objectMacros' kind) a C++ header's one includer, a source file, sees where it includes the
+  // header, which its text is compiled with, as includerContext's macros are: the file's own before that line, then those
+  // the headers it includes before it leave defined, depth first, each once (the first to define a name gives it).
+  std::map<size_t, std::map<std::string, std::string>> includerObjectContexts;
+  auto includerObjects = [&](size_t h) -> const std::map<std::string, std::string>&
+  {
+    auto [context, added] = includerObjectContexts.try_emplace(h);
+    std::string extension = inputs[h].path.extension().string();
+    if (!added || inputs[h].c || extension == ".cpp" || extension == ".cc" || extension == ".cxx" || sharedHeader(h))
+      return context->second;
+    size_t includer = includersOf[h][0];
+    readHeaderMacros({inputs[includer].path}, configuration, nullptr, &context->second, nullptr, &functionMacroNames, nullptr, nullptr, nullptr,
+                     &inputs[h].path);
+    std::set<size_t> seen = {includer, h};
+    std::function<void(size_t)> visit = [&](size_t k)
+    {
+      if (!seen.insert(k).second)
+        return;
+      for (size_t inc : includedInputs[k])
+        visit(inc);
+      macrosOf(k);
+      for (const auto& [name, body] : ownObjects[k])
+        context->second.emplace(name, body);
+    };
+    for (size_t inc : includedInputs[includer])
+    {
+      if (inc == h)
+        break;
+      visit(inc);
+    }
+    return context->second;
+  };
   // Hand-written override files, parsed once: what they define replaces the converted definitions.
   std::map<std::string, std::unique_ptr<OverrideFile>> overrideFiles;
   auto overrideFor = [&](const std::string& key) -> OverrideFile*
@@ -3671,6 +3703,13 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
         for (const auto& [name, file] : commonMacrosOf(ip->second))
           if (auto o = ownObjects[file].find(name); o != ownObjects[file].end())
             fc.objectMacros.emplace(name, o->second);
+      // (and a header that is one source file's own: those that file sees where it includes it (includerObjects), as it
+      // gets its function-like ones; OpenTTD's table/newgrf_debug_data.h, which newgrf_debug_gui.cpp includes after
+      // stdafx.h, whose `#define GetString OTTD_GetString` on macOS renames the program's GetString (the SDK declares one
+      // of its own): its 12 calls stayed GetString, "'GetString' is not declared")
+      if (!in.c)
+        for (const auto& [name, body] : includerObjects(ip->second))
+          fc.objectMacros.emplace(name, body);
       if (!in.c)
         fc.valueMacros = visibleValueMacros(ip->second);
       // C++: a string macro the build defines (buildDefines: a -D flag, OpenTTD's `-DPERSONAL_DIR=".openttd"`, given
