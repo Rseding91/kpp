@@ -15467,6 +15467,10 @@ auto GlobalScope::Impl::Walker::declareLocal(Decl* d) -> void
           reportCheck(v->token, "extern " + std::string(impl.symbols.name(symbol)) + " in a block: no namespace declares a variable of the name");
         else
           locals.push(symbol, l.decl);
+        // (`extern int x = 5;` in a block, which C++ refuses: until 2026-12-05 its initializer was dropped silently)
+        if (v->init)
+          reportCheck(v->token, "extern " + std::string(impl.symbols.name(symbol)) +
+                                  " in a block declares the namespace's variable and cannot initialize it: define it at namespace scope");
         break;
       }
       if (v->name.parts.size() == 1)

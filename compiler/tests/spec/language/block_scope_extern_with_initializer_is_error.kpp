@@ -1,0 +1,14 @@
+// spec: `extern T x = value;` in a block is an error, as in C++ (clang: "declaration of block scope identifier with linkage cannot have an initializer"): it names the namespace's x, and its initializer was dropped silently until 2026-12-05
+// found beside language/extern_definition_after_its_declaration (OpenTTD's dedicated server)
+// error: extern counter in a block declares the namespace's variable and cannot initialize it: define it at namespace scope
+i32 counter = 1;
+i32 read()
+{
+  extern i32 counter = 5;
+  return counter;
+}
+i32 main()
+{
+  std::println(read(), " ", counter);
+  return 0;
+}
