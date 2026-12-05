@@ -1142,8 +1142,10 @@
     // that the walked constructor gives b to in its own instance, whose type a fix may write as the class template does.
     void refuseBracedArgument(BraceInitExpr* b, const Ty* to, ParamDecl* p, Decl* own = nullptr);
     // Whether braced list b, a function argument for a parameter of type to, must name its type: any but an
-    // InitializerList parameter's (rule 1), and not the checker's own text lists.
+    // InitializerList parameter's and a container's list (rule 1), and not the checker's own text lists.
     bool bracedArgumentNamesNoType(BraceInitExpr* b, const Ty* to);
+    // Whether braced list b builds class t through t's InitializerList constructor marked `implicit` (a container's list).
+    bool bracesBuildAContainer(BraceInitExpr* b, const Ty* t);
     // The type a fix names for parameter p of type to (`Color` of `const Color& c`): as written, when it names
     // no template parameter and no member of a class unqualified (the call may be outside it); else a class of
     // no template arguments by its namespaces and classes; else empty (a printed type is not always kpp:

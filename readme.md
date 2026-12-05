@@ -85,7 +85,8 @@ it a C++ programmer, or an AI assistant's context, needs to write kpp.
   with `a` evaluated once.
 - **Explicit by default.** A constructor or conversion operator converts implicitly only when marked
   `implicit` (`implicit Celsius(double degrees)`), and the keyword `explicit` is gone. A function
-  argument's braces name their type: `draw(Color{1, 0, 0})`, not `draw({1, 0, 0})`.
+  argument's braces name their type: `draw(Color{1, 0, 0})`, not `draw({1, 0, 0})`, unless they are a
+  container's list: `fill({1, 2, 3})`.
 - **Arguments matched by type.** A call no overload takes by position goes by the arguments' types:
   `Build(position, BuildMode::Forced)` for `Build(MapPosition position, Direction direction = North,
   BuildMode mode = Normal)` skips `direction`, in any order, with no template instance per combination.

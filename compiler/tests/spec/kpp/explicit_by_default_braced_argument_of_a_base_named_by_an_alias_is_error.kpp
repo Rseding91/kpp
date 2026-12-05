@@ -1,0 +1,51 @@
+// spec: explicit by default (design.md "Explicit by default", rule 1): the braces of a base's initializer name their type where `super` or another alias names the base, as where its class does: `: super({1, 2})` of an aggregate base, `: super({1, 0, 0})` for a Color parameter, `: Base({3, 4})` of `using Base = Point;` (until 2026-12-05 not checked, and code generation took them for the base's own list: Pick(7, 8) where Pick(Sum) takes them, classes/braced_list_in_parentheses_is_a_constructors_argument)
+// error: explicit_by_default_braced_argument_of_a_base_named_by_an_alias_is_error.kpp:13: error: the braces of a function argument name their type: write `Point{1, 2}`, not `{1, 2}` (design.md "Explicit by default")
+// error: explicit_by_default_braced_argument_of_a_base_named_by_an_alias_is_error.kpp:34: error: the braces of a function argument name their type: write `Color{1, 0, 0}`, not `{1, 0, 0}` (design.md "Explicit by default")
+// error: explicit_by_default_braced_argument_of_a_base_named_by_an_alias_is_error.kpp:41: error: the braces of a function argument name their type: write `Point{3, 4}`, not `{3, 4}` (design.md "Explicit by default")
+struct Point
+{
+  i32 x = 0;
+  i32 y = 0;
+};
+
+struct Placed : Point
+{
+  Placed() : super({1, 2}) {}
+};
+
+struct Color
+{
+  f32 r = 0;
+  f32 g = 0;
+  f32 b = 0;
+};
+
+class Painted
+{
+public:
+  Painted(Color c) : red(c.r) {}
+
+  f32 red = 0;
+};
+
+class Brush : public Painted
+{
+public:
+  Brush() : super({1, 0, 0}) {}
+};
+
+using Base = Point;
+
+struct Named : Base
+{
+  Named() : Base({3, 4}) {}
+};
+
+i32 main()
+{
+  Placed p;
+  Brush b;
+  Named n;
+  std::println(p.x, " ", b.red, " ", n.x);
+  return 0;
+}

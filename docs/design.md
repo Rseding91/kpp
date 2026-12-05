@@ -7960,12 +7960,33 @@ and before a body's `{` it keeps that brace on its own line under `braces = end-
   `implicit`; an unmarked one is what C++'s `explicit` one is.
   1. Braced lists (settled by kovarex on the count, 2026-11-07 evening; D-braced-list-arguments-survey.md in the
      coordinator's notes). A function argument's outermost braces name their type, whatever they reach: a constructor,
-     an aggregate, a container through its InitializerList constructor, or `{}`: `move(Point{1, 2})`,
-     `fill(Vector<i32>{1, 2, 3})`, `reset(Color())`, an error naming the fix ("write `Point{1, 2}`, not `{1, 2}`"),
-     not `draw({1, 0, 0})` (kovarex: unreadable, ambiguous beside `draw(Color(1, 0, 0))`, and a new overload
-     `draw(const Vector3&)` would break the untouched line). The one exception is a parameter that is an
-     InitializerList itself: `max({a, b, c})`. Inside a braced list whose element type is known (an InitializerList's
-     elements, a struct's members, an array's elements) nested braces never name a type, at any depth (Go's rule):
+     an aggregate, a class through an InitializerList constructor without `implicit`, or `{}`: `move(Point{1, 2})`,
+     `reset(Color())`, an error naming the fix ("write `Point{1, 2}`, not `{1, 2}`"), not `draw({1, 0, 0})` (kovarex:
+     unreadable, ambiguous beside `draw(Color(1, 0, 0))`, and a new overload `draw(const Vector3&)` would break the
+     untouched line). Two exceptions. A parameter that is an InitializerList itself: `max({a, b, c})`. And a list given
+     where a list is wanted (kovarex, 2026-12-05, asked 2026-12-04: "isn't it a loss that we can't pass a vector by just
+     {1, 2, 3} list?"): braces that build the parameter's class through its InitializerList constructor marked
+     `implicit`, as every container of the standard library marks its own (Vector, the maps and sets, Deque, List,
+     ForwardList, a Span of const elements; the game's SmallVector, StaticVector, FlatMap, FlatSet), name none:
+     `fill({1, 2, 3})`, `fill({})`, `lookup({{"a", 1}, {"b", 2}})`, `Holder h({1, 2})` of a
+     `Holder(const Vector<i32>&)`. Only through that constructor: braces whose elements it does not take (`{3, "x"}` of
+     a `Vector<String>`, which C++ makes Vector(3, "x"), three copies of "x") and a class whose list constructor has no
+     mark name their type. An overload added beside whose class the same braces build (a HashSet's beside a Vector's, a
+     Color's beside a `Vector<f32>`'s) makes the untouched call ambiguous, an error as in C++, never another choice made
+     silently; an InitializerList parameter's overload added beside takes the call, as in C++. Specs
+     kpp/explicit_by_default_braced_argument_of_a_container_names_no_type and
+     kpp/explicit_by_default_braced_argument_no_implicit_list_constructor_takes_is_error. In parentheses a list is the
+     argument of a constructor of a class that has constructors (its own or inherited), never the object's own list, as
+     C++'s direct-initialization has it: `new Pick({1, 4})`, `: pick({3, 4})`, `: super({7, 8})` and a delegating
+     `: Pick({2, 9})` give Pick(Sum) the list as `Pick p({1, 4});` does, at run time and at compile time; an aggregate's
+     list, which only its copy constructor would take, stays its own, as in C++, and rule 1 refuses it (until 2026-12-05
+     code generation took the list for the object's own in `new` and in initializers, Pick(1, 4) beside a Pick(i32,
+     i32), and so did the compile-time evaluation of a variable's parentheses, of initializers and of `Holder({})`; rule
+     1 refused all of them but `super`'s, whose braces went unchecked, a base named by an alias being no class to the
+     check, so that its Pick(7, 8) was silent: specs classes/braced_list_in_parentheses_is_a_constructors_argument and
+     kpp/explicit_by_default_braced_argument_of_a_base_named_by_an_alias_is_error). Inside a braced list whose element
+     type is known (an InitializerList's elements, a struct's members, an array's elements) nested braces never name a
+     type, at any depth (Go's rule):
      `Values values({{"hello", Color(5)}, {"foo", Color(7)}});`. In `return {x, y};`, a variable's
      `Color c = {1, 0, 0};` and an assignment's `c = {1, 0, 0}` the braces stay unnamed: a list of two or more values
      takes a constructor with no mark, and `{a}` needs `implicit`, as `= a` does. The assignment, to a class that

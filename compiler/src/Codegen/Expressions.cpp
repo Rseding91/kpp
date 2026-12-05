@@ -1493,11 +1493,11 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
         else if (closureCopy)
           initializeFrom(r, t, n->args[0], e);
         else
-          constructInto(r, t, n->args, e);
+          constructInto(r, t, n->args, e, !n->braced && parenthesizedListIsAnArgument(t, e)); // `new Pick({1, 4})`
         statementTemps.erase(statementTemps.begin() + at);
       }
       else if (isClass(t))
-        constructInto(r, t, n->args, e);
+        constructInto(r, t, n->args, e, !n->braced && parenthesizedListIsAnArgument(t, e));
       else if (enumConstructor)
         constructEnum(r, t, enumValues, e); // `new (p) Dir(args...)`
       else if (closureCopy)

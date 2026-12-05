@@ -8494,16 +8494,34 @@ auto GlobalScope::Impl::Walker::checkConversionMark(FunctionDecl* f) -> void
 
 auto GlobalScope::Impl::Walker::bracedArgumentNamesNoType(BraceInitExpr* b, const Ty* to) -> bool
 {
-  // A function argument's outermost braces name their type, whatever they reach: a constructor, an aggregate, a
-  // container's InitializerList constructor, `{}` (design.md "Explicit by default", rule 1). Not for a parameter that
-  // is an InitializerList itself (`max({a, b, c})`), nor inside braces, whose nested braces never name one.
+  // A function argument's outermost braces name their type, whatever they reach: a constructor, an aggregate, `{}`
+  // (design.md "Explicit by default", rule 1). Not for a parameter that is an InitializerList itself (`max({a, b, c})`)
+  // nor for a container's list (bracesBuildAContainer), nor inside braces, whose nested braces never name one.
   if (!b || b->text || !to)
     return false; // (the checker's own list of `out << a << b`: no braces written)
   const Ty* t = types.unqualified(types.stripRef(to));
   if (!t || !t->isKnown() || Impl::mentionsUnknown(t) || types.isDependent(t) || t->kind == TyKind::Param || t->kind == TyKind::Pack ||
       t->kind == TyKind::DependentMember)
     return false; // (a template parameter is deduced from no list: another error; or each instance says)
-  return !impl.isInitializerList(t);
+  return !impl.isInitializerList(t) && !bracesBuildAContainer(b, t);
+}
+
+auto GlobalScope::Impl::Walker::bracesBuildAContainer(BraceInitExpr* b, const Ty* t) -> bool
+{
+  // A list given where a list is wanted (kovarex, 2026-12-05): braces that build the parameter's class through its
+  // InitializerList constructor marked `implicit` (every std container's, Span's, the game's SmallVector's) stay
+  // unnamed: `fill({1, 2, 3})`, `fill({})`, `lookup({{"a", 1}})`. Only through that constructor: braces whose elements
+  // do not fit it (`{3, "x"}` of a Vector<String>, C++'s Vector(3, "x")) and a class whose constructor has no mark
+  // name their type.
+  if (t->kind != TyKind::Class || !b->designators.empty())
+    return false;
+  bool ambiguous = false;
+  const Ty* inheritedFrom = nullptr;
+  FunctionDecl* ctor = listConstructorFor(t, b->args, b->token, nullptr, nullptr, &inheritedFrom, &ambiguous);
+  if (!ctor || ambiguous)
+    return false;
+  Subst s = impl.substFor(inheritedFrom ? inheritedFrom : t);
+  return !impl.isExplicit(ctor, s.empty() ? nullptr : &s);
 }
 
 auto GlobalScope::Impl::Walker::scopePath(Decl* d) -> std::optional<std::string>
@@ -15094,6 +15112,13 @@ auto GlobalScope::Impl::Walker::walkDecl(Decl* d) -> void
           }
           if (initialized && initialized->kind == TyKind::Array && l.decl->kind == NodeKind::VariableDecl && !init.args.empty())
             checkParenthesizedArray(init.args, initialized, f->token); // `values(4, 5)` (C++20)
+          // `: super({5, 6})`, a base named by an alias: its braces name their type as those of a base named by its class
+          // do (rule 1; until 2026-12-05 not checked, and code generation took them for the base's own list, Pick(5, 6)
+          // where `Pick p({5, 6});` calls Pick(Sum), silently). The base's other checks stay code generation's.
+          if (!initialized && l.decl->kind == NodeKind::UsingAliasDecl && !init.args.empty())
+            if (const Ty* base = initializedBase(init, l.decl, f->token);
+                base && base->kind == TyKind::Class && !types.isDependent(base))
+              checkBracedConstruction(base, init.args, l.decl);
         }
       }
       if ((f->flags & DF_Constructor) && f->body && !(f->flags & DF_Default))

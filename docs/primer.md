@@ -33,7 +33,7 @@ std::println("x = {}", x);          // WRONG habit: prints `x = {}5`. Text is pi
 | a static member named bare | `This::count` (`This` is the class around the code) or `Turret::count` |
 | `[this]`; `[=]` with a member used | `[&this]`; `[=, &this]` (`[&]` is as in C++) |
 | `explicit T(i32 x)` | `T(i32 x)`: nothing converts implicitly unless marked `implicit T(i32 x)`, `implicit operator bool() const` |
-| `draw({1, 0, 0})` | `draw(Color{1, 0, 0})`: an argument's braces name their type |
+| `draw({1, 0, 0})` | `draw(Color{1, 0, 0})`: an argument's braces name their type, unless they are a container's list: `fill({1, 2, 3})` |
 | an override without `override` | `virtual void update() override` |
 | `using super = Base;`, `Base::update()` | `super::update()`: `super` is the first base, built in |
 | `bool operator!=(...)` | never written: `a != b` is `!(a == b)` |

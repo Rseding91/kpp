@@ -5245,7 +5245,9 @@ auto GlobalScope::Impl::constClassCast(FunctionalCastExpr* f, const Ty* t, const
 {
   if (!t || t->kind != TyKind::Class)
     return std::nullopt;
-  bool noValue = f->args.empty() || (f->args.size() == 1 && f->args[0] && f->args[0]->kind == NodeKind::BraceInitExpr &&
+  // (`T{}`; `T({})` gives a constructor the empty list, below)
+  bool noValue = f->args.empty() || (f->braced && f->args.size() == 1 && f->args[0] &&
+                                     f->args[0]->kind == NodeKind::BraceInitExpr &&
                                      static_cast<BraceInitExpr*>(f->args[0])->args.empty());
   if (noValue)
   {
@@ -5254,8 +5256,12 @@ auto GlobalScope::Impl::constClassCast(FunctionalCastExpr* f, const Ty* t, const
         return std::optional<std::optional<ConstValue>>(b); // `HasSize<T>{}`: a trait object as bool
     return std::optional<std::optional<ConstValue>>(constEmpty(t, true, depth + 1, target));
   }
-  // `Point(1, 2)`, `Point{1, 2}`: the constructor's object, or an aggregate's.
-  if (f->braced || (f->args.size() == 1 && f->args[0] && f->args[0]->kind == NodeKind::BraceInitExpr))
+  // `Point(1, 2)`, `Point{1, 2}`: the constructor's object, or an aggregate's. In parentheses a list is a constructor's
+  // argument (`Pick p({1, 3});` of a Pick(Sum) beside a Pick(i32, i32)), as at run time: until 2026-12-05 it was the
+  // object's own list here, Pick(1, 3) at compile time where run time made Pick(Sum{1, 3}), silently. (An aggregate's
+  // list stays its own, and so does the checker's own list of a Text's pieces.)
+  if (f->braced || (f->args.size() == 1 && f->args[0] && f->args[0]->kind == NodeKind::BraceInitExpr &&
+                    (static_cast<BraceInitExpr*>(f->args[0])->text || !constParenthesizedListIsAnArgument(t, depth))))
   {
     BraceInitExpr list{};
     list.kind = NodeKind::BraceInitExpr;
@@ -5690,6 +5696,19 @@ auto GlobalScope::Impl::constMemberwiseStruct(const Ty* t, int depth) -> bool
 {
   const ConstClassLayout* layout = constLayoutOf(t, depth);
   return layout && memberwiseBesideConstructors(layout->decl) && !layout->anonymous && !constInheritsConstructors(*layout);
+}
+
+auto GlobalScope::Impl::constParenthesizedListIsAnArgument(const Ty* t, int depth) -> bool
+{
+  const ConstClassLayout* layout = constLayoutOf(t, depth);
+  if (!layout || !layout->decl)
+    return false;
+  if (constInheritsConstructors(*layout))
+    return true;
+  for (FunctionDecl* c : layout->constructors)
+    if (!(c->flags & DF_Default))
+      return true;
+  return false;
 }
 
 auto GlobalScope::Impl::constBraceInit(const Ty* t, BraceInitExpr* b, const TypeContext& ctx, int depth, const ConstPlace* target) -> std::optional<ConstValue>
@@ -7899,6 +7918,12 @@ auto GlobalScope::Impl::constRunConstructor(FunctionDecl* ctor, const Ty* t, con
         std::vector<uint8_t> categories{constCategory(init.args[0], source)};
         return constConstruct(tu, {*v}, false, depth + 1, &init.args, delegatedTo, &places, &categories);
       }
+      // `: pick({3, 4})`, `: super({7, 8})`, `: Pick({1, 2})` delegating: in parentheses a list is a constructor's
+      // argument, as in `Pick p({3, 4});`, never the object's own list (`: pick{3, 4}`; until 2026-12-05 it was, Pick(3, 4)
+      // where run time made Pick(Sum{3, 4}), silently); an aggregate's stays its own
+      if (!init.braced && tu->kind == TyKind::Class && !target->isReference() && init.args[0]->kind == NodeKind::BraceInitExpr &&
+          !static_cast<BraceInitExpr*>(init.args[0])->text && constParenthesizedListIsAnArgument(tu, depth))
+        return constConstructFrom(tu, init.args, fctx, depth, delegatedTo);
       return constInitialize(target, init.args[0], fctx, depth + 1);
     }
     std::vector<ConstValue> values;

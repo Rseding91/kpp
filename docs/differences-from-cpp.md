@@ -608,7 +608,9 @@ Pinned make() { Pinned p; return p; }   // compiles: an error in C++
 - **kpp:** it converts implicitly only when marked `implicit`, and `explicit` is gone: plain `explicit`
   is an error, and `explicit(cond)` is written `implicit(cond)`. A function argument's braces name their
   type: `draw(Color{1, 0, 0})`, not `draw({1, 0, 0})`, unless the parameter is an InitializerList
-  (`std::max({a, b, c})`); nested braces never need one. In `return {x, y};` and `Color c = {1, 0, 0};` a list
+  (`std::max({a, b, c})`) or they are a container's list, which its InitializerList constructor marked `implicit`
+  takes (`fill({1, 2, 3})` of a `const std::Vector<i32>&`: every std container's is marked; since 2026-12-05);
+  nested braces never need one. In `return {x, y};` and `Color c = {1, 0, 0};` a list
   of two or more values takes any constructor, and `{a}` needs `implicit`. A default
   constructor is never a conversion; `if (x)` takes an unmarked `operator bool`, a `switch` a marked
   conversion; `Box b = 5;` deduces from marked constructors only.
@@ -618,7 +620,8 @@ Pinned make() { Pinned p; return p; }   // compiles: an error in C++
 - **Why:** an implicit conversion should be something the author asked for, and a keyword that does
   nothing goes (kovarex, 2026-11-07).
 - **See:** [design 6][d6] and its "Explicit by default" entry; specs `kpp/implicit_constructors`,
-  `kpp/implicit_condition`, `kpp/explicit_by_default` and its `_is_error` ones.
+  `kpp/implicit_condition`, `kpp/explicit_by_default` and its `_is_error` ones,
+  `kpp/explicit_by_default_braced_argument_of_a_container_names_no_type`.
 
 ```cpp
 struct Celsius { implicit Celsius(double degrees); };

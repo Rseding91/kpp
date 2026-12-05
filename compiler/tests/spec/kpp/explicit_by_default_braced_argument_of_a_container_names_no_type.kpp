@@ -1,0 +1,78 @@
+// spec: explicit by default (design.md "Explicit by default", rule 1): a list given where a list is wanted names no type (kovarex, 2026-12-05): a function argument's braces that build the parameter's class through its InitializerList constructor marked `implicit`, as every container of the standard library marks its own: `fill({1, 2, 3})`, `fill({})`, `fill({7})`, a map's pairs `lookup({{"a", 1}, {"b", 2}})`, a set, a Span of const elements, a class's own (one inherited keeps the mark); by value or by reference, for a member function of a class template's instance (`push_back({8, 9})`), and for a constructor's parameter (`Holder holder({1, 2})`, `new`, a member initializer); nested braces name none, as before
+class Tally
+{
+public:
+  implicit Tally(std::InitializerList<i32> values)
+  {
+    for (i32 v : values)
+      this.total += v;
+  }
+
+  i32 total = 0;
+};
+
+class Path : public std::Vector<i32>
+{
+public:
+  using super::super;
+};
+
+class Holder
+{
+public:
+  Holder(const std::Vector<i32>& values) : count(values.size()) {}
+
+  usize count = 0;
+};
+
+class Owner
+{
+public:
+  Owner() : holder({4, 5, 6}) {}
+
+  Holder holder;
+};
+
+template<class T>
+class Box
+{
+public:
+  void put(const T& value) { this.count = value.size(); }
+
+  usize count = 0;
+};
+
+usize fill(const std::Vector<i32>& values) { return values.size(); }
+usize count(std::Vector<std::String> names) { return names.size(); }
+usize rows(const std::Vector<std::Vector<i32>>& table) { return table.size() * 10 + table[1].size(); }
+i32 lookup(const std::HashMap<std::String, i32>& map) { return map.find("b")->second; }
+i32 lowest(const std::Map<i32, i32>& map) { return map.begin()->second; }
+usize distinct(const std::HashSet<i32>& set) { return set.size(); }
+i32 total(Tally tally) { return tally.total; }
+usize steps(const Path& path) { return path.size(); }
+
+i32 sum(std::Span<const i32> values)
+{
+  i32 result = 0;
+  for (i32 v : values)
+    result += v;
+  return result;
+}
+
+i32 main()
+{
+  std::println(fill({1, 2, 3}), " ", fill({}), " ", fill({7}), " ", count({"a", "b"}), " ", rows({{1, 2}, {3}}));
+  std::println(lookup({{"a", 1}, {"b", 2}}), " ", lowest({{5, 50}, {3, 30}}), " ", distinct({1, 1, 2}), " ", sum({1, 2, 3, 4}));
+  std::println(total({1, 2, 3}), " ", total({}), " ", steps({1, 2, 3, 4, 5}));
+  Holder holder({1, 2});
+  Holder* made = new Holder({1, 2, 3, 4});
+  Owner owner;
+  std::println(holder.count, " ", made->count, " ", owner.holder.count);
+  delete made;
+  std::Vector<std::Vector<i32>> lists;
+  lists.push_back({8, 9});
+  Box<std::Vector<i32>> box;
+  box.put({1, 2, 3, 4, 5, 6});
+  std::println(lists[0].size(), " ", box.count);
+  return 0;
+}

@@ -1,0 +1,41 @@
+// spec: explicit by default (design.md "Explicit by default", rule 1): braces that no InitializerList constructor marked `implicit` takes name their type, as any function argument's: a class whose list constructor has no mark (`Polygon{1, 2}`), elements the marked one does not take (`{3, "x"}` of a Vector<String>, which C++ makes Vector(3, "x"), three copies of "x"), an aggregate (std::Array, a Color); and where the braces build two overloads' classes the call is ambiguous, an error as in C++ (a Vector's and a HashSet's, a Color's and a Vector<f32>'s: an overload added beside breaks the untouched line loudly)
+// error: explicit_by_default_braced_argument_no_implicit_list_constructor_takes_is_error.kpp:34: error: the braces of a function argument name their type: write `Polygon{1, 2}`, not `{1, 2}` (design.md "Explicit by default")
+// error: explicit_by_default_braced_argument_no_implicit_list_constructor_takes_is_error.kpp:35: error: the braces of a function argument name their type: write `std::Vector<std::String>{3, "x"}`, not `{3, "x"}` (design.md "Explicit by default")
+// error: explicit_by_default_braced_argument_no_implicit_list_constructor_takes_is_error.kpp:36: error: the braces of a function argument name their type: write `std::Array<i32, 3>{{1, 2, 3}}`, not `{1, 2, 3}` (design.md "Explicit by default")
+// error: explicit_by_default_braced_argument_no_implicit_list_constructor_takes_is_error.kpp:37: error: the braces of a function argument name their type: write `Color{1, 0, 0}`, not `{1, 0, 0}` (design.md "Explicit by default")
+// error: explicit_by_default_braced_argument_no_implicit_list_constructor_takes_is_error.kpp:38: error: the call of put with (std::InitializerList<int32>) is ambiguous between
+// error: explicit_by_default_braced_argument_no_implicit_list_constructor_takes_is_error.kpp:39: error: the call of draw with (std::InitializerList<int32>) is ambiguous between
+class Polygon
+{
+public:
+  Polygon(std::InitializerList<i32> corners) : count(corners.size()) {}
+
+  usize count = 0;
+};
+
+struct Color
+{
+  f32 r = 0;
+  f32 g = 0;
+  f32 b = 0;
+};
+
+usize corners(const Polygon& polygon) { return polygon.count; }
+usize names(const std::Vector<std::String>& values) { return values.size(); }
+i32 first(const std::Array<i32, 3>& values) { return values[0]; }
+f32 red(Color color) { return color.r; }
+usize put(const std::Vector<i32>& values) { return values.size(); }
+usize put(const std::HashSet<i32>& values) { return values.size(); }
+f32 draw(Color color) { return color.r; }
+f32 draw(const std::Vector<f32>& values) { return values[0]; }
+
+i32 main()
+{
+  std::println(corners({1, 2}));
+  std::println(names({3, "x"}));
+  std::println(first({1, 2, 3}));
+  std::println(red({1, 0, 0}));
+  std::println(put({1, 2}));
+  std::println(draw({1, 0, 0}));
+  return 0;
+}

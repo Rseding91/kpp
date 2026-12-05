@@ -394,6 +394,12 @@ auto codegen::Emitter::hasUserConstructors(ClassDecl* c) -> bool
   return false;
 }
 
+auto codegen::Emitter::parenthesizedListIsAnArgument(const Ty* t, Node* at) -> bool
+{
+  ClassDecl* c = classDef(t->decl, at);
+  return c && (hasUserConstructors(c) || inheritsAnyConstructors(c));
+}
+
 auto codegen::Emitter::memberwiseBesideConstructors(ClassDecl* c) -> bool
 {
   return c && c->keyword == Kw::struct_ && !c->isTypedUnion && !c->isClosure;
@@ -1117,10 +1123,12 @@ auto codegen::Emitter::constructFromInitializer(const std::string& addr, const T
                                              Node* at) -> void
 {
   // (until 2026-12-01 braces were taken for parentheses: `: values{5}` of a Vector made five elements and `: w{{3, 4}}`
-  // called W(i32, i32), where C++ calls W(const Size&), silently)
+  // called W(i32, i32), where C++ calls W(const Size&), silently; and until 2026-12-05 parentheses for braces: `: pick({3,
+  // 4})`, `: super({7, 8})` and `: Pick({1, 2})` delegating called Pick(i32, i32), where `Pick p({3, 4});` and C++ call
+  // Pick(Sum) with the list, as one argument, silently)
   if (!init.braced || init.designated || init.isPack)
   {
-    constructInto(addr, t, init.args, at);
+    constructInto(addr, t, init.args, at, !init.braced && parenthesizedListIsAnArgument(t, at));
     return;
   }
   BraceInitExpr list{};

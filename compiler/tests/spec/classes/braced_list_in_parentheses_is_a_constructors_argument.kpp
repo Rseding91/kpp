@@ -1,0 +1,107 @@
+// spec: a list in parentheses is a constructor's argument, never the object's own list (direct-initialization, [dcl.init.general] 16.6.2: a constructor chosen for the one argument): `Pick p({1, 3})`, `Pick({1, 2})`, `new Pick({1, 4})`, a member's, a base's (by its class or `super`) and a delegating constructor's initializer give Pick(Sum) the list beside a Pick(i32, i32), at run time and at compile time, as clang and g++ print (Pick(int, int) explicit, as kpp's unmarked constructor is: `3 4 7 11 11 5 10 10`); `Holder({})` gives Holder(const Vector&) the empty list. Until 2026-12-05 code generation took such a list for the object's own in `new`, initializers and delegation (Pick(1, 4)), and the compile-time evaluation in a variable's parentheses, initializers and `Holder({})` (Pick(1, 3), Holder's value-initialization); rule 1 refused them but for `super`'s, which went unchecked: its Pick(7, 8) was silent
+class Sum
+{
+public:
+  implicit Sum(std::InitializerList<i32> values)
+  {
+    for (i32 v : values)
+      this.total += v;
+  }
+
+  i32 total = 0;
+};
+
+class Pick
+{
+public:
+  Pick(Sum sum) : value(sum.total) {}
+  Pick(i32 a, i32 b) : value(a * 100 + b) {}
+
+  i32 value = 0;
+};
+
+class Owner
+{
+public:
+  Owner() : pick({3, 4}) {}
+
+  Pick pick;
+};
+
+class Derived : public Pick
+{
+public:
+  Derived() : Pick({5, 6}) {}
+};
+
+class ViaSuper : public Pick
+{
+public:
+  ViaSuper() : super({7, 8}) {}
+};
+
+class Delegating
+{
+public:
+  Delegating(Sum sum) : value(sum.total) {}
+  Delegating(i32 a, i32 b) : value(a * 100 + b) {}
+  Delegating() : Delegating({2, 9}) {}
+
+  i32 value = 0;
+};
+
+class Holder
+{
+public:
+  Holder(const std::Vector<i32>& values) : count(values.size() + 10) {}
+
+  usize count = 0;
+};
+
+i32 fromCast() { return Pick({1, 2}).value; }
+
+i32 fromVariable()
+{
+  Pick p({1, 3});
+  return p.value;
+}
+
+i32 fromMember() { return Owner().pick.value; }
+i32 fromBase() { return Derived().value; }
+i32 fromSuper() { return ViaSuper().value; }
+i32 fromDelegating() { return Delegating().value; }
+
+i32 fromNew()
+{
+  Pick* p = new Pick({1, 4});
+  i32 v = p->value;
+  delete p;
+  return v;
+}
+
+usize emptyCast() { return Holder({}).count; }
+
+usize emptyVariable()
+{
+  Holder h({});
+  return h.count;
+}
+
+constexpr i32 castAtCompileTime = fromCast();
+constexpr i32 variableAtCompileTime = fromVariable();
+constexpr i32 memberAtCompileTime = fromMember();
+constexpr i32 baseAtCompileTime = fromBase();
+constexpr i32 superAtCompileTime = fromSuper();
+constexpr i32 delegatingAtCompileTime = fromDelegating();
+constexpr i32 newAtCompileTime = fromNew();
+constexpr usize emptyCastAtCompileTime = emptyCast();
+constexpr usize emptyVariableAtCompileTime = emptyVariable();
+
+i32 main()
+{
+  std::println(fromCast(), " ", fromVariable(), " ", fromMember(), " ", fromBase(), " ", fromSuper(), " ", fromDelegating(), " ", fromNew(), " ",
+               emptyCast(), " ", emptyVariable());
+  std::println(castAtCompileTime, " ", variableAtCompileTime, " ", memberAtCompileTime, " ", baseAtCompileTime, " ", superAtCompileTime, " ",
+               delegatingAtCompileTime, " ", newAtCompileTime, " ", emptyCastAtCompileTime, " ", emptyVariableAtCompileTime);
+  return 0;
+}

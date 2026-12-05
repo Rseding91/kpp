@@ -107,6 +107,11 @@
 
     // Constructors written by the user (`= default` ones are the compiler's memberwise ones).
     bool hasUserConstructors(ClassDecl* c);
+    // Whether a list alone in parentheses is the one argument of a constructor of class t (`new Pick({1, 4})`, `: pick({3,
+    // 4})`, as `Pick p({1, 4});`): for a class with constructors, its own or inherited, of which C++'s direct-initialization
+    // chooses one. An aggregate's list is its own, as C++'s copy constructor takes it (`: count({ 0, 0 })` of a std::Array,
+    // the game's, in a struct nested in a class template, where rule 1 is not checked).
+    bool parenthesizedListIsAnArgument(const Ty* t, Node* at);
     // A struct keeps its member-wise construction beside the constructors it declares (design.md 30): the keyword
     // struct, no typed union or closure (as GlobalScope::Impl::memberwiseBesideConstructors).
     static bool memberwiseBesideConstructors(ClassDecl* c);
