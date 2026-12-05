@@ -153,7 +153,8 @@ zoned_time, utc_clock, tai_clock, gps_clock, clock_cast): kpp's calendar is Civi
 toCivilTime and fromCivilTime, in UTC, without leap seconds; FileClock converts with to_sys and
 from_sys. The duration literals (`10ms`, `2h`): a duration is written `Milliseconds(10)`. The string literal
 suffixes of the string types kpp has none of (`u8"text"s`, `u"text"s`, `U"text"s`, and `sv` of any literal but a
-narrow one) are compile errors: `"text"s`, `L"text"s` and `"text"sv` are String, WString and StringView (string.md).
+narrow or a wide one) are compile errors: `"text"s`, `L"text"s`, `"text"sv` and `L"text"sv` are String, WString,
+StringView and WStringView (string.md).
 
 Not in the library yet, which Unreal Engine's Core names (2026-11-22; the converter writes them without std::, so
 they are undeclared): setlocale and the class form is_convertible. align_val_t, is_assignable(_v), invoke_result_t,

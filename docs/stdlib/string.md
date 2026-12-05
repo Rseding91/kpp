@@ -135,8 +135,9 @@ invalidated as String's are.
 
 Members, as String's of the same name but in units of wchar_t:
 - Construction: `WString()`, from a zero-terminated `const wchar_t*` (implicit), from
-  `(const wchar_t*, count)`, from a `[first, last)` pair of `const wchar_t*`, `(count, c)`; copy
-  and move; assignment from a WString or a `const wchar_t*`. `L"text"s` is a WString of the literal's units.
+  `(const wchar_t*, count)`, from a `[first, last)` pair of `const wchar_t*`, `(count, c)`, from a
+  WStringView (implicit, as String's of a StringView); copy and move; assignment from a WString or a
+  `const wchar_t*`. `L"text"s` is a WString of the literal's units.
 - Access: `size()`, `length()`, `empty()`, `operator[](i)`, `at(i)` (throws OutOfRange), `front()`,
   `back()`, `data()`, `c_str()`, `begin()`, `end()`, `rbegin()`, `rend()`. `data()` and `c_str()`
   are never null: an empty WString's point at its terminator.
@@ -151,6 +152,7 @@ Members, as String's of the same name but in units of wchar_t:
   one WString) and wchar_t.
 - `compare(other)`, `==`, `!=` (also with a `const wchar_t*`), `<`, `>`, `<=`, `>=`: unit by unit,
   a proper prefix before the longer string.
+- `hashOf(text)`, std::hash's: the same for a WStringView of the same units.
 
 `toWString(number)` (std::to_wstring) writes a number as String's toString does: i32, u32, long,
 unsigned long, i64, u64 and double. Conversions
@@ -182,3 +184,20 @@ zero-terminated, valid while what it was made from is. From nothing (no bytes: `
 - `compare(other)`, `compare(pos, count, other)`, `compare(pos, count, other, otherPos, otherCount =
   npos)`, `compare(pos, count, text, otherCount)`: as String's.
 - `==`, `<=>` and what they give, as String's; `hashOf(view)` is the hash of a String of the same text.
+
+## WStringView
+
+std::wstring_view's interface: StringView's (above) in units of wchar_t, a borrowed slice of a WString,
+a wide C text or any other wchar_t storage (core/WStringView.kpp). From nothing (no units: `data()` is
+null), a zero-terminated `const wchar_t*` (implicit; a null pointer gives an empty view), `(text, count)`,
+a `[first, last)` pair of `const wchar_t*` or a WString (implicit); `WString(view)` copies it (implicit, as
+String's of a StringView). `L"text"sv` is a view of the literal's units, its zeros too. Member types as
+StringView's with `const wchar_t*` iterators; `npos`, the largest size.
+
+Members: StringView's of the same names and forms, a unit where StringView takes a char and a
+`const wchar_t*` where it takes a `const char*`: `size()` to `crend()`, `remove_prefix`, `remove_suffix`
+(kpp's `removePrefix`, `removeSuffix`), `swap`, `substr`, `copy`, `find`, `rfind`, the four `_of` forms,
+`contains`, `starts_with`, `ends_with` (kpp's `startsWith`, `endsWith`), the four `compare` forms, `==` and
+`<=>` and what they give. Comparisons go unit by unit, as WString's, a proper prefix before the longer view.
+A view is no text piece (it has no `appendTo`, as WString has none). `hashOf(view)` is the hash of a WString of
+the same units, as std::hash's of a wstring_view and a wstring are equal.

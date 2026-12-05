@@ -1,0 +1,176 @@
+// spec: WStringView is std::wstring_view, StringView's members in units of wchar_t: from a zero-terminated const wchar_t* (implicit, a null one empty), (text, count), a [first, last) pair and a WString (implicit), `L"text"sv`; every member with positions and counts at and past the ends; at, swap, max_size, substr and its defaults, references from front and back, copy, find, rfind and the find_..._of forms of a view, a unit or (text, from, count), contains, starts_with and ends_with, the compare forms and the comparisons unit by unit, embedded zero units, the hash a WString's of the same units has; a WString is made of a view (implicit), equals one, and a Vector of WStrings is searched for one, as std::ranges::find; every line is what clang with libstdc++ prints for the C++ with std::wstring_view and std::wstring
+// found by the OpenTTD thread (2026-12-05): its Windows code takes std::wstring_view (win32.cpp's FS2OTTD and convert_from_fs, font_win32.cpp's EFCParam::Add, which looks for one in a std::vector<std::wstring> and adds it), "'wstring_view' is not declared" 3 times in its Windows conversion
+extern "C" int printf(const char* format, ...);
+int asInt(unsigned long long x) { return x == (unsigned long long)-1 ? -1 : (int)x; }
+
+void text(const char* what, std::WStringView v)
+{
+  printf("%s[%d]:", what, (int)v.size());
+  for (wchar_t c : v)
+    if (c > 0 && c < 128)
+      printf("%c", (char)c);
+    else
+      printf("<%x>", (unsigned)c);
+  printf("\n");
+}
+
+int sign(int x) { return x < 0 ? -1 : x > 0 ? 1 : 0; }
+
+bool add(std::Vector<std::WString>& fonts, const std::WStringView& font)
+{
+  auto it = std::ranges::find(fonts, font);
+  if (it != std::end(fonts))
+    return false;
+  fonts.emplace_back(font);
+  return true;
+}
+
+int main()
+{
+  const wchar_t raw[] = L"hello world, hello there";
+  std::WStringView v(raw);
+  std::WStringView empty;
+  std::WStringView none(L"");
+  const wchar_t* nothing = nullptr;
+  std::WStringView fromNull(nothing, 0);
+  std::WStringView part(raw + 6, 5);
+  std::WStringView pair(raw + 13, raw + 18);
+  std::WString owned = L"owned text";
+  std::WStringView fromString(owned);
+  std::WStringView assigned = owned;
+  text("v", v);
+  text("part", part);
+  text("pair", pair);
+  text("fromString", fromString);
+  text("assigned", assigned);
+  text("literal", L"wideé"sv);
+  text("literal zero", L"a\0b"sv);
+  printf("sizes %d %d %d %d %d\n", (int)v.size(), (int)v.length(), (int)empty.size(), (int)none.size(), (int)fromNull.size());
+  printf("empty %d %d %d\n", (int)v.empty(), (int)empty.empty(), (int)none.empty());
+  printf("null data %d\n", (int)(empty.data() == nullptr));
+  printf("data %d %d\n", (int)(part.data() == raw + 6), (int)(fromString.data() == owned.data()));
+  printf("index %c %c\n", (char)v[0], (char)v[4]);
+  printf("front back %c %c\n", (char)part.front(), (char)part.back());
+  printf("front address %d\n", (int)(&part.front() == raw + 6));
+  printf("back address %d\n", (int)(&part.back() == raw + 10));
+  printf("at %c\n", (char)part.at(2));
+  try
+  {
+    part.at(5);
+    printf("no throw\n");
+  }
+  catch (const std::OutOfRange&)
+  {
+    printf("at past the end throws\n");
+  }
+  printf("begin end %d %d\n", (int)(&*part.begin() == raw + 6), (int)(part.end() - part.begin()));
+  printf("cbegin cend %d\n", (int)(part.cend() - part.cbegin()));
+  printf("rbegin %c %c\n", (char)*part.rbegin(), (char)*(part.rend() - 1));
+  printf("crbegin %c\n", (char)*part.crbegin());
+  printf("max_size %d\n", (int)(v.max_size() > 1000000));
+  printf("npos %d\n", (int)(std::WStringView::npos == (unsigned long long)-1));
+  std::WStringView moved = v;
+  moved.remove_prefix(6);
+  text("remove_prefix", moved);
+  moved.remove_suffix(13);
+  text("remove_suffix", moved);
+  std::WStringView a(L"first");
+  std::WStringView b(L"second thing");
+  a.swap(b);
+  text("swapped a", a);
+  text("swapped b", b);
+  text("substr pos", v.substr(6));
+  text("substr pos count", v.substr(6, 5));
+  text("substr count past", v.substr(20, 100));
+  text("substr at the end", v.substr(v.size()));
+  text("substr default", v.substr());
+  try
+  {
+    v.substr(v.size() + 1);
+    printf("no throw\n");
+  }
+  catch (const std::OutOfRange&)
+  {
+    printf("substr past the end throws\n");
+  }
+  wchar_t buffer[32] = {0};
+  printf("copy %d\n", (int)v.copy(buffer, 5));
+  text("copied", buffer);
+  printf("copy pos %d\n", (int)v.copy(buffer, 5, 6));
+  text("copied", buffer);
+  printf("copy short %d\n", (int)v.copy(buffer, 30, 20));
+  try
+  {
+    v.copy(buffer, 1, v.size() + 1);
+    printf("no throw\n");
+  }
+  catch (const std::OutOfRange&)
+  {
+    printf("copy past the end throws\n");
+  }
+
+  printf("find %d %d %d\n", asInt(v.find(L"hello")), asInt(v.find(L"hello", 1)), asInt(v.find(L"hello", 14)));
+  printf("find unit %d %d %d\n", asInt(v.find(L'o')), asInt(v.find(L'o', 5)), asInt(v.find(L'z')));
+  printf("find count %d %d\n", asInt(v.find(L"hello there", 1, 5)), asInt(v.find(L"xyz", 0, 0)));
+  printf("find string %d\n", asInt(v.find(std::WString(L"world"))));
+  printf("find empty %d %d %d %d\n", asInt(v.find(L"")), asInt(v.find(L"", 5)), asInt(v.find(L"", v.size())), asInt(v.find(L"", v.size() + 1)));
+  printf("find on empty %d %d\n", asInt(empty.find(L"")), asInt(empty.find(L"a")));
+  printf("rfind %d %d %d\n", asInt(v.rfind(L"hello")), asInt(v.rfind(L"hello", 12)), asInt(v.rfind(L"hello", 0)));
+  printf("rfind unit %d %d %d\n", asInt(v.rfind(L'o')), asInt(v.rfind(L'o', 8)), asInt(v.rfind(L'z')));
+  printf("rfind count %d\n", asInt(v.rfind(L"hello there", std::WStringView::npos, 5)));
+  printf("rfind empty %d %d %d\n", asInt(v.rfind(L"")), asInt(v.rfind(L"", 3)), asInt(v.rfind(L"", 100)));
+  printf("find_first_of %d %d %d\n", asInt(v.find_first_of(L"wxyz")), asInt(v.find_first_of(L"lo", 5)), asInt(v.find_first_of(L"qz")));
+  printf("find_first_of unit %d %d\n", asInt(v.find_first_of(L'w')), asInt(v.find_first_of(L'l', 4)));
+  printf("find_first_of count %d\n", asInt(v.find_first_of(L"wxyz", 0, 1)));
+  printf("find_last_of %d %d %d\n", asInt(v.find_last_of(L"wxyz")), asInt(v.find_last_of(L"lo", 5)), asInt(v.find_last_of(L"qz")));
+  printf("find_last_of unit %d %d\n", asInt(v.find_last_of(L'w')), asInt(v.find_last_of(L'l', 4)));
+  printf("find_last_of count %d\n", asInt(v.find_last_of(L"lwxyz", std::WStringView::npos, 1)));
+  printf("find_first_not_of %d %d %d\n", asInt(v.find_first_not_of(L"hel")), asInt(v.find_first_not_of(L"lo", 2)), asInt(v.find_first_not_of(v)));
+  printf("find_first_not_of unit %d %d\n", asInt(v.find_first_not_of(L'h')), asInt(v.find_first_not_of(L'l', 2)));
+  printf("find_first_not_of count %d\n", asInt(v.find_first_not_of(L"hel", 0, 1)));
+  printf("find_last_not_of %d %d %d\n", asInt(v.find_last_not_of(L"ther")), asInt(v.find_last_not_of(L"lo", 4)), asInt(v.find_last_not_of(v)));
+  printf("find_last_not_of unit %d %d\n", asInt(v.find_last_not_of(L'e')), asInt(v.find_last_not_of(L'l', 3)));
+  printf("find_last_not_of count %d\n", asInt(v.find_last_not_of(L"ether", std::WStringView::npos, 1)));
+  printf("find_last_not_of empty %d %d\n", asInt(v.find_last_not_of(L"")), asInt(empty.find_last_not_of(L"a")));
+
+  std::WStringView x(L"apple");
+  printf("compare %d %d %d\n", sign(x.compare(L"apple")), sign(x.compare(L"apples")), sign(x.compare(L"app")));
+  printf("compare view %d %d\n", sign(x.compare(std::WStringView(L"banana"))), sign(std::WStringView(L"banana").compare(x)));
+  printf("compare sub %d %d\n", sign(x.compare(0, 3, L"app")), sign(x.compare(1, 2, L"pp")));
+  printf("compare sub sub %d\n", sign(x.compare(1, 2, std::WStringView(L"xppx"), 1, 2)));
+  printf("compare sub count %d\n", sign(x.compare(0, 3, L"apricot", 3)));
+  printf("compare empty %d %d %d\n", sign(empty.compare(none)), sign(empty.compare(L"a")), sign(x.compare(L"")));
+  printf("compare units %d\n", sign(std::WStringView(L"é").compare(L"z")));
+  try
+  {
+    x.compare(6, 1, L"a");
+    printf("no throw\n");
+  }
+  catch (const std::OutOfRange&)
+  {
+    printf("compare past the end throws\n");
+  }
+  printf("starts_with %d %d %d %d\n", (int)x.starts_with(L"app"), (int)x.starts_with(L'a'), (int)x.starts_with(L"b"), (int)x.starts_with(L""));
+  printf("ends_with %d %d %d %d\n", (int)x.ends_with(L"ple"), (int)x.ends_with(L'e'), (int)x.ends_with(L"b"), (int)x.ends_with(L""));
+  printf("contains %d %d %d\n", (int)x.contains(L"ppl"), (int)x.contains(L'l'), (int)x.contains(L"z"));
+  printf("== %d %d %d %d\n", (int)(x == L"apple"), (int)(L"apple" == x), (int)(x == std::WString(L"apple")), (int)(x == std::WStringView(L"apples")));
+  printf("!= %d %d\n", (int)(x != L"apple"), (int)(x != L"pear"));
+  printf("< %d %d %d %d\n", (int)(x < L"apples"), (int)(x < L"app"), (int)(L"app" < x), (int)(x < std::WString(L"b")));
+  printf("> <= >= %d %d %d\n", (int)(x > L"app"), (int)(x <= L"apple"), (int)(x >= L"b"));
+  printf("<=> %d %d\n", (int)((x <=> std::WStringView(L"apple")) == 0), (int)((x <=> std::WStringView(L"b")) < 0));
+  std::WStringView zero(L"a\0b", 3);
+  printf("embedded zero %d %d %d\n", (int)zero.size(), asInt(zero.find(L'b')), (int)(zero == std::WStringView(L"a")));
+  printf("hash %d %d\n", (int)(std::Hash<std::WStringView>()(std::WStringView(L"abc")) == std::Hash<std::WString>()(std::WString(L"abc"))),
+         (int)(std::Hash<std::WStringView>()(L"a\0b"sv) == std::Hash<std::WString>()(std::WString(L"a\0b", 3))));
+
+  std::WString made(x);
+  std::WString fromView = x.substr(1, 3);
+  text("made", made);
+  text("from view", fromView);
+  printf("string == view %d %d %d\n", (int)(made == x), (int)(x == made), (int)(made == std::WStringView(L"apples")));
+  std::Vector<std::WString> fonts;
+  int added = (int)add(fonts, L"Arial") + (int)add(fonts, made) + (int)add(fonts, std::WString(L"Arial")) + (int)add(fonts, x);
+  printf("added %d of 4, %d held\n", added, (int)fonts.size());
+  text("held", fonts[1]);
+  return 0;
+}

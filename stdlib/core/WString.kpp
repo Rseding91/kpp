@@ -24,6 +24,8 @@ public:
   WString(const wchar_t* text, ContainerSize count) { this.append(text, count); }
   WString(const wchar_t* first, const wchar_t* last) { this.append(first, checkedSize(last - first, "string too long")); }
   WString(ContainerSize count, wchar_t c) { this.append(count, c); }
+  // A copy of a view's units (implicit, as String's of a StringView).
+  implicit WString(WStringView text) { this.append(text.data(), text.size()); }
   WString(const WString& other) { this.append(other.chars, other.unitCount); }
 
   WString(WString&& other) noexcept : chars(other.chars), unitCount(other.unitCount), capacity(other.capacity)
@@ -418,3 +420,6 @@ WString operator+(wchar_t left, const WString& right)
 
 // `L"text"s`: a WString of the literal's units, its zeros too (C++'s operator""s of a wide literal).
 WString operator""s(const wchar_t* text, usize length) { return WString(text, ContainerSize(length)); }
+
+// The hash of its units' bytes (std::hash<std::wstring>), a WStringView's of the same units too.
+usize hashOf(const WString& text) { return hashBytes((const char*)text.data(), text.size() * sizeof(wchar_t)); }

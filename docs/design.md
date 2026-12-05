@@ -297,8 +297,9 @@ builds win less unless machine code is cached per function.
   its bases and members in turn and gives `==`; `a != b` is `!(a == b)` for every class.
   (Done 2026-10-25.)
 - The library's literal suffixes are C++'s, with no using-directive: `"text"sv` is a std::StringView and `"text"s` a
-  std::String (`L"text"s` a std::WString), the parser's call of `std::operator""sv` or `std::operator""s` with the
-  literal and its length, its zeros counted (core/StringView.kpp, String.kpp, WString.kpp). C++ finds them only after
+  std::String (`L"text"sv` a std::WStringView, `L"text"s` a std::WString), the parser's call of `std::operator""sv`
+  or `std::operator""s` with the literal and its length, its zeros counted (core/StringView.kpp, String.kpp,
+  WStringView.kpp, WString.kpp). C++ finds them only after
   `using namespace std::literals;`; kpp has no using-directive for a library (section 16), and converted code keeps
   C++'s `"text"sv` (OpenTTD's 175). Any other suffix not starting with `_` is an error, as in C++, where no literal
   operator has it, and so is a program's literal operator of one ([over.literal] 8: C++ reserves them for the

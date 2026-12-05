@@ -1,0 +1,313 @@
+// kpp standard library: WStringView, a borrowed slice of wchar_t (UTF-16 code units on Windows, not
+// checked), what std::wstring_view converts to: StringView's interface in units of wchar_t, specified in
+// docs/stdlib/string.md, "WStringView". It does not own the units and is not zero-terminated; copy it
+// into a WString to keep it.
+class WStringView
+{
+public:
+  using iterator = const wchar_t*;
+  using const_iterator = const wchar_t*;
+  using value_type = wchar_t;
+  using size_type = ContainerSize;
+  using difference_type = i64;
+  using reference = const wchar_t&;
+  using const_reference = const wchar_t&;
+  using pointer = const wchar_t*;
+  using const_pointer = const wchar_t*;
+
+  // Not found, or to the end: the largest size, as StringView's.
+  static const ContainerSize npos = ContainerSize(-1);
+
+  WStringView() noexcept {}
+  // A null pointer is an empty view, as StringView's.
+  implicit WStringView(const wchar_t* text) : units(text), unitCount(WString::lengthOf(text)) {}
+  WStringView(const wchar_t* text, ContainerSize count) : units(text), unitCount(count) {}
+
+  // The units of [first, last); LengthError when last is before first, as StringView's.
+  WStringView(const wchar_t* first, const wchar_t* last)
+    : units(first), unitCount(checkedSize(last - first, "string too long")) {}
+
+  implicit WStringView(const WString& text) noexcept : units(text.data()), unitCount(text.size()) {}
+
+  ContainerSize size() const noexcept { return this.unitCount; }
+  ContainerSize length() const noexcept { return this.unitCount; }
+  const wchar_t* data() const noexcept { return this.units; }
+  bool empty() const noexcept { return this.unitCount == 0; }
+
+  const wchar_t& operator[](ContainerSize index) const
+  {
+    assert(index < this.unitCount);
+    return this.units[index];
+  }
+
+  const wchar_t* begin() const noexcept { return this.units; }
+  const wchar_t* end() const noexcept { return this.units + this.unitCount; }
+  const wchar_t* cbegin() const noexcept { return this.begin(); }
+  const wchar_t* cend() const noexcept { return this.end(); }
+  ReverseIterator<const wchar_t*> rbegin() const { return ReverseIterator<const wchar_t*>(this.end()); }
+  ReverseIterator<const wchar_t*> rend() const { return ReverseIterator<const wchar_t*>(this.begin()); }
+  ReverseIterator<const wchar_t*> crbegin() const { return this.rbegin(); }
+  ReverseIterator<const wchar_t*> crend() const { return this.rend(); }
+
+  const wchar_t& front() const
+  {
+    assert(this.unitCount > 0);
+    return this.units[0];
+  }
+
+  const wchar_t& back() const
+  {
+    assert(this.unitCount > 0);
+    return this.units[this.unitCount - 1];
+  }
+
+  ContainerSize max_size() const noexcept { return maxContainerSize; }
+
+  // Throws OutOfRange for an index outside [0, size()).
+  const wchar_t& at(ContainerSize index) const
+  {
+    if (index >= this.unitCount)
+      throwOutOfRange("WStringView::at: index out of range");
+    return this.units[index];
+  }
+
+  void swap(WStringView& other) noexcept
+  {
+    WStringView held = this;
+    this = other;
+    other = held;
+  }
+
+  // count units from start, fewer when the view ends first; OutOfRange when start > size().
+  WStringView substr(ContainerSize start = 0, ContainerSize count = This::npos) const
+  {
+    if (start > this.unitCount)
+      throwOutOfRange("WStringView::substr: position out of range");
+    if (count > this.unitCount - start)
+      count = this.unitCount - start;
+    return WStringView(this.units + start, count);
+  }
+
+  // Up to count units from pos into dest; the number copied. OutOfRange when pos > size().
+  u64 copy(wchar_t* dest, u64 count, u64 pos = 0) const
+  {
+    if (pos > (u64)this.unitCount)
+      throwOutOfRange("WStringView::copy: position out of range");
+    u64 available = (u64)this.unitCount - pos;
+    if (count > available)
+      count = available;
+    if (count > 0)
+      memcpy(dest, this.units + pos, count * sizeof(wchar_t));
+    return count;
+  }
+
+  // The searches, StringView's in units: `from` is where a forward search starts (npos past the end,
+  // an empty needle found at it up to size()) and the last start a backward one looks at. A const
+  // wchar_t* needle with a count is that many units of it.
+  ContainerSize find(wchar_t c, ContainerSize from = 0) const
+  {
+    for (ContainerSize i = from; i < this.unitCount; ++i)
+      if (this.units[i] == c)
+        return i;
+    return This::npos;
+  }
+
+  ContainerSize find(WStringView needle, ContainerSize from = 0) const
+  {
+    if (from > this.unitCount || needle.unitCount > this.unitCount - from)
+      return This::npos;
+    for (ContainerSize i = from; i <= this.unitCount - needle.unitCount; ++i)
+      if (WStringView::sameUnits(this.units + i, needle.units, needle.unitCount))
+        return i;
+    return This::npos;
+  }
+
+  ContainerSize find(const wchar_t* needle, ContainerSize from, ContainerSize count) const
+  {
+    return this.find(WStringView(needle, count), from);
+  }
+
+  ContainerSize rfind(wchar_t c, ContainerSize from = This::npos) const
+  {
+    for (ContainerSize i = this.lastFrom(from); i-- > 0;)
+      if (this.units[i] == c)
+        return i;
+    return This::npos;
+  }
+
+  ContainerSize rfind(WStringView needle, ContainerSize from = This::npos) const
+  {
+    if (needle.unitCount > this.unitCount)
+      return This::npos;
+    ContainerSize last = this.unitCount - needle.unitCount;
+    for (ContainerSize i = from < last ? from : last;; --i) // down to 0, which ends it
+    {
+      if (WStringView::sameUnits(this.units + i, needle.units, needle.unitCount))
+        return i;
+      if (i == 0)
+        return This::npos;
+    }
+  }
+
+  ContainerSize rfind(const wchar_t* needle, ContainerSize from, ContainerSize count) const
+  {
+    return this.rfind(WStringView(needle, count), from);
+  }
+
+  bool contains(WStringView needle) const { return this.find(needle) != This::npos; }
+  bool contains(wchar_t c) const { return this.find(c) != This::npos; }
+
+  bool startsWith(WStringView prefix) const
+  {
+    return prefix.unitCount <= this.unitCount && WStringView::sameUnits(this.units, prefix.units, prefix.unitCount);
+  }
+
+  bool endsWith(WStringView suffix) const
+  {
+    return suffix.unitCount <= this.unitCount &&
+           WStringView::sameUnits(this.units + this.unitCount - suffix.unitCount, suffix.units, suffix.unitCount);
+  }
+
+  void removePrefix(ContainerSize count) { this.units += count; this.unitCount -= count; }
+  void removeSuffix(ContainerSize count) { this.unitCount -= count; }
+  void remove_prefix(ContainerSize count) { this.removePrefix(count); }
+  void remove_suffix(ContainerSize count) { this.removeSuffix(count); }
+  bool starts_with(WStringView prefix) const { return this.startsWith(prefix); }
+  bool ends_with(WStringView suffix) const { return this.endsWith(suffix); }
+  bool starts_with(wchar_t c) const { return this.unitCount > 0 && this.units[0] == c; }
+  bool ends_with(wchar_t c) const { return this.unitCount > 0 && this.units[this.unitCount - 1] == c; }
+
+  // The first (last) unit from `from` on (at or before it) that is, or is not, in set; or npos.
+  ContainerSize find_first_of(WStringView set, ContainerSize from = 0) const
+  {
+    for (ContainerSize i = from; i < this.unitCount; ++i)
+      if (WStringView::inSet(this.units[i], set))
+        return i;
+    return This::npos;
+  }
+
+  ContainerSize find_first_of(wchar_t c, ContainerSize from = 0) const { return this.find(c, from); }
+
+  ContainerSize find_first_of(const wchar_t* set, ContainerSize from, ContainerSize count) const
+  {
+    return this.find_first_of(WStringView(set, count), from);
+  }
+
+  ContainerSize find_first_not_of(WStringView set, ContainerSize from = 0) const
+  {
+    for (ContainerSize i = from; i < this.unitCount; ++i)
+      if (!WStringView::inSet(this.units[i], set))
+        return i;
+    return This::npos;
+  }
+
+  ContainerSize find_first_not_of(wchar_t c, ContainerSize from = 0) const
+  {
+    return this.find_first_not_of(WStringView(&c, 1), from);
+  }
+
+  ContainerSize find_first_not_of(const wchar_t* set, ContainerSize from, ContainerSize count) const
+  {
+    return this.find_first_not_of(WStringView(set, count), from);
+  }
+
+  ContainerSize find_last_of(WStringView set, ContainerSize from = This::npos) const
+  {
+    for (ContainerSize i = this.lastFrom(from); i-- > 0;)
+      if (WStringView::inSet(this.units[i], set))
+        return i;
+    return This::npos;
+  }
+
+  ContainerSize find_last_of(wchar_t c, ContainerSize from = This::npos) const { return this.rfind(c, from); }
+
+  ContainerSize find_last_of(const wchar_t* set, ContainerSize from, ContainerSize count) const
+  {
+    return this.find_last_of(WStringView(set, count), from);
+  }
+
+  ContainerSize find_last_not_of(WStringView set, ContainerSize from = This::npos) const
+  {
+    for (ContainerSize i = this.lastFrom(from); i-- > 0;)
+      if (!WStringView::inSet(this.units[i], set))
+        return i;
+    return This::npos;
+  }
+
+  ContainerSize find_last_not_of(wchar_t c, ContainerSize from = This::npos) const
+  {
+    return this.find_last_not_of(WStringView(&c, 1), from);
+  }
+
+  ContainerSize find_last_not_of(const wchar_t* set, ContainerSize from, ContainerSize count) const
+  {
+    return this.find_last_not_of(WStringView(set, count), from);
+  }
+
+  // Negative, zero or positive as this view orders before, equal to or after other: unit by unit, as
+  // wchar_t compares (WString's order), a proper prefix before the longer view.
+  i32 compare(WStringView other) const
+  {
+    ContainerSize shorter = this.unitCount < other.unitCount ? this.unitCount : other.unitCount;
+    for (ContainerSize i = 0; i < shorter; ++i)
+      if (this.units[i] != other.units[i])
+        return this.units[i] < other.units[i] ? -1 : 1;
+    return this.unitCount < other.unitCount ? -1 : this.unitCount > other.unitCount ? 1 : 0;
+  }
+
+  // substr(pos, count) compared with other, with other.substr(otherPos, otherCount), or with the
+  // otherCount units at other; OutOfRange when a position is past its view.
+  i32 compare(ContainerSize pos, ContainerSize count, WStringView other) const { return this.substr(pos, count).compare(other); }
+
+  i32 compare(ContainerSize pos, ContainerSize count, WStringView other, ContainerSize otherPos,
+              ContainerSize otherCount = This::npos) const
+  {
+    return this.substr(pos, count).compare(other.substr(otherPos, otherCount));
+  }
+
+  i32 compare(ContainerSize pos, ContainerSize count, const wchar_t* other, ContainerSize otherCount) const
+  {
+    return this.substr(pos, count).compare(WStringView(other, otherCount));
+  }
+
+  bool operator==(WStringView other) const noexcept
+  {
+    return this.unitCount == other.unitCount && WStringView::sameUnits(this.units, other.units, this.unitCount);
+  }
+
+  bool operator<(WStringView other) const { return this.compare(other) < 0; }
+
+  // Unit by unit as <: gives >, <= and >=.
+  strong_ordering operator<=>(WStringView other) const
+  {
+    i32 c = this.compare(other);
+    return c < 0 ? strong_ordering::less : c > 0 ? strong_ordering::greater : strong_ordering::equal;
+  }
+
+private:
+  // (A view may have no units behind it: memcmp takes no null.)
+  static bool sameUnits(const wchar_t* a, const wchar_t* b, ContainerSize count)
+  {
+    return count == 0 || memcmp(a, b, (usize)count * sizeof(wchar_t)) == 0;
+  }
+
+  static bool inSet(wchar_t c, WStringView set)
+  {
+    for (ContainerSize k = 0; k < set.unitCount; ++k)
+      if (set.units[k] == c)
+        return true;
+    return false;
+  }
+
+  // Where a backward search from `from` starts: one past the last index it looks at.
+  ContainerSize lastFrom(ContainerSize from) const { return from < this.unitCount ? from + 1 : this.unitCount; }
+
+  const wchar_t* units = nullptr;
+  ContainerSize unitCount = 0;
+};
+
+// A WString's hash for the same units (std::hash<std::wstring_view>, equal to std::hash<std::wstring>'s).
+usize hashOf(WStringView text) { return hashBytes((const char*)text.data(), text.size() * sizeof(wchar_t)); }
+
+// `L"text"sv`: a view of the literal's units, its zeros too (C++'s operator""sv of a wide literal, as `"text"sv`).
+WStringView operator""sv(const wchar_t* text, usize length) noexcept { return WStringView(text, ContainerSize(length)); }
