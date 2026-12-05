@@ -1253,10 +1253,33 @@ auto codegen::Emitter::initializeMembers(const std::string& addr, const Ty* t, S
   {
     // A union with no member named by a constructor initializer: its member with a default
     // member initializer is the one initialized, as in C++ (`union { int64_t raw = 0; ... }`).
-    bool named = false;
+    // The members they name: one at most, as a union holds one ([class.base.init] 5), a member of its own or an anonymous
+    // struct or union member whose members they name.
+    size_t namedMembers = 0;
+    ClassDecl* namedAnonymous = nullptr;
     for (Decl* d : info.fieldDecls)
-      if (d->kind == NodeKind::VariableDecl && !static_cast<VariableDecl*>(d)->name.empty())
-        named = named || initFor(static_cast<VariableDecl*>(d)->name.last().symbol);
+      if (d->kind == NodeKind::VariableDecl && !static_cast<VariableDecl*>(d)->name.empty() &&
+          initFor(static_cast<VariableDecl*>(d)->name.last().symbol))
+        ++namedMembers;
+      else if (d->kind == NodeKind::ClassDecl && namesMemberOf(static_cast<ClassDecl*>(d), inits))
+      {
+        ++namedMembers;
+        namedAnonymous = static_cast<ClassDecl*>(d);
+      }
+    if (namedMembers > 1)
+      fail(at, "the constructor initializers of " + types.toString(t, &symbols) + " name " + std::to_string(namedMembers) +
+                 " of its members: a union holds one");
+    // An anonymous struct whose members they name (OpenTTD's `union ColourBGRA { uint32_t data; struct { uint8_t b, g, r, a;
+    // }; }` with `: b(b), g(g), r(r), a(a)`): the member the union holds, at its start, its members initialized as an
+    // anonymous member's are, the rest of the union zero. (Until 2026-12-05 those initializers were dropped, silently:
+    // every colour of OpenTTD's game was zero, and the game drew its screens black.)
+    if (namedAnonymous && namedMembers == 1)
+    {
+      storeZero(t, addr, at);
+      initializeAnonymous(addr, unionMemberType(t, namedAnonymous, at), namedAnonymous, inits, at);
+      return;
+    }
+    bool named = namedMembers != 0;
     // The member a constructor initializer names, at the union's start (UpgradableEntity's
     // `WrappedValue(EntityWithHealth& wrapped) : wrappedEntityWithHealth(&wrapped) {}`).
     if (named)

@@ -1,0 +1,56 @@
+// spec: a union's own constructor whose initializers name the members of its anonymous struct initializes them (`Colour(u8 r, u8 g, u8 b, u8 a = 0xFF) : b(b), g(g), r(r), a(a) {}` beside the union's `u32 data`): the struct is the member the union holds, its member no initializer names zero; at run time (a local, a class's member, a heap object) and as a constant (a constexpr global, the elements of a const global's array, static_assert)
+// openttd: gfx_type.h's ColourBGRA, every colour of table/palettes.h's `const Palette _palette` and every colour the game made at run time zero: the converted game drew its screens black, silently (2026-12-05)
+union Colour
+{
+  u32 data;
+  struct
+  {
+    u8 b, g, r, a;
+  };
+
+  constexpr Colour(u8 r, u8 g, u8 b, u8 a = 0xFF) : b(b), g(g), r(r), a(a) {}
+  implicit constexpr Colour(u32 data = 0) : data(data) {}
+};
+
+union Red
+{
+  u32 data;
+  struct
+  {
+    u8 b, g, r, a;
+  };
+
+  Red(u8 r) : r(r) {}
+};
+
+struct Palette
+{
+  Colour colours[3];
+  i32 count = 3;
+};
+
+class Brush
+{
+public:
+  Brush(u8 grey) : colour(grey, grey, grey) {}
+  u32 bits() const { return this.colour.data; }
+
+private:
+  Colour colour;
+};
+
+constexpr Colour orange = Colour(255, 128, 0);
+const Palette palette = { { Colour(0, 0, 0, 0), Colour(16, 32, 48), Colour(1, 2, 3, 4) } };
+static_assert(orange.r == 255 && orange.g == 128 && orange.b == 0 && orange.a == 255);
+static_assert(palette.colours[2].a == 4);
+
+i32 main()
+{
+  Colour local(1, 2, 3, 4);
+  Red red(7);
+  Brush brush(16);
+  Colour^ heap = std::makeUnique<Colour>(9, 8, 7);
+  std::println(std::hex(local.data), " ", std::hex(red.data), " ", std::hex(brush.bits()), " ", std::hex(heap->data), " ", std::hex(orange.data),
+               " ", std::hex(palette.colours[1].data), " ", std::hex(palette.colours[2].data), " ", palette.count);
+  return 0;
+}

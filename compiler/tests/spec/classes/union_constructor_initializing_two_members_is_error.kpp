@@ -1,0 +1,29 @@
+// spec: a union's constructor whose initializers name two of its members is an error, as in C++ ([class.base.init] 5: a union holds one): two of its own (`Two() : data(1), real(2.0f) {}`), or one of its own and a member of its anonymous struct (`Mixed() : data(1), r(2) {}`)
+// error: union_constructor_initializing_two_members_is_error.kpp:9: error: the constructor initializers of Two name 2 of its members: a union holds one
+// error: union_constructor_initializing_two_members_is_error.kpp:20: error: the constructor initializers of Mixed name 2 of its members: a union holds one
+union Two
+{
+  u32 data;
+  f32 real;
+
+  Two() : data(1), real(2.0f) {}
+};
+
+union Mixed
+{
+  u32 data;
+  struct
+  {
+    u8 b, g, r, a;
+  };
+
+  Mixed() : data(1), r(2) {}
+};
+
+i32 main()
+{
+  Two two;
+  Mixed mixed;
+  std::println(two.data, " ", mixed.data);
+  return 0;
+}

@@ -7953,12 +7953,25 @@ auto GlobalScope::Impl::constRunConstructor(FunctionDecl* ctor, const Ty* t, con
   }
   size_t made = env.size() - 1;
   bool union_ = layout->decl && layout->decl->keyword == Kw::union_;
+  // (a part an initializer names a member of: an anonymous member, of which a union's own constructor may name the members, `union
+  // { u32 data; struct { u8 b, g, r, a; }; }` with `: b(b), g(g), r(r), a(a)`, OpenTTD's ColourBGRA, that struct the member the
+  // union holds: until 2026-12-05 it was skipped as a member no initializer names, its members unset, the constant all zero)
+  auto namedWithin = [&](size_t k)
+  { return std::any_of(innerInits.begin(), innerInits.end(), [&](const InnerInit& ii) { return ii.part == k; }); };
+  size_t unionNamed = 0; // (a union's members its constructor names, its own or its anonymous members' members: it holds one)
+  for (size_t k = nb; union_ && k < nb + nf; ++k)
+    unionNamed += written[k] || namedWithin(k) ? 1 : 0;
+  if (unionNamed > 1)
+    return std::nullopt; // (code generation's error: a union holds one member)
   for (size_t k = 0; k < nb + nf; ++k)
   {
     bool base = k < nb;
     const Ty* partType = base ? layout->bases[k] : layout->fieldTypes[k - nb];
-    if (union_ && !base && !written[k] && !(layout->fields[k - nb] && layout->fields[k - nb]->init))
-      continue; // (a union's member no initializer names: none it holds, nothing made)
+    // (a union's member no initializer names: none it holds, nothing made; one with a default member initializer is the one
+    // it holds when its constructor names none, the initializer unused when it names one, [class.base.init] 9)
+    bool held = !union_ || written[k] || namedWithin(k) || (!base && !unionNamed && layout->fields[k - nb] && layout->fields[k - nb]->init);
+    if (union_ && !base && !held)
+      continue;
     std::optional<ConstValue> part = written[k] ? initialize(*written[k], partType)
                                    : base     ? constEmpty(partType, false, depth + 1)
                                               : constFieldDefaultOn(*layout, k - nb, false, home, depth);
@@ -7968,7 +7981,6 @@ auto GlobalScope::Impl::constRunConstructor(FunctionDecl* ctor, const Ty* t, con
     at.path.push_back(k);
     at.type = partType;
     at.bits = base ? 0 : layout->fieldBits[k - nb];
-    bool held = !union_ || written[k] || (!base && layout->fields[k - nb] && layout->fields[k - nb]->init); // (a union's member without an initializer is none it holds)
     if (held && !constWrite(at, *part))
       return std::nullopt;
     for (const InnerInit& ii : innerInits)
