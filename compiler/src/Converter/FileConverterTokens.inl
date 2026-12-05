@@ -4134,11 +4134,20 @@
             counts.add("C macro constants written out at their uses");
             continue;
           }
-        // (In C a macro is one after `.` too: zlib's `tree[n].Freq` is `tree[n].fc.freq`.)
-        if (t.getKind() == TokenKind::Identifier && !objectMacros.empty() &&
-            !(i > 0 && (((toks[i - 1].is(P::Dot) || toks[i - 1].is(P::Arrow)) && !in.c) || toks[i - 1].is(P::ColonColon))))
+        // (In C a macro is one after `.` too: zlib's `tree[n].Freq` is `tree[n].fc.freq`. In C++ a macro that is another
+        // name (isAliasMacro) is one after `.`, `->` and `::` too, as the preprocessor has it and as it is where the name
+        // is declared: OpenTTD's stdafx.h on macOS, `#define GetString OTTD_GetString` (the SDK declares a GetString of its
+        // own), renames NWidgetCore's GetString, and so `widget->GetString()` and `::GetString(id)` with it; until
+        // 2026-12-05 those stayed as written, naming what was declared no more: "has no member", "not declared". After
+        // `.`, `->` or a class's `::` the name is written bare, never qualified by its scoped library.)
+        bool afterMember = i > 0 && (toks[i - 1].is(P::Dot) || toks[i - 1].is(P::Arrow));
+        bool afterScope = i > 0 && toks[i - 1].is(P::ColonColon);
+        bool afterQualifier =
+          afterScope && i >= 2 && (toks[i - 2].getKind() == TokenKind::Identifier || toks[i - 2].is(P::Greater));
+        if (t.getKind() == TokenKind::Identifier && !objectMacros.empty() && !(in.c && afterScope))
           if (const std::string* body = objectMacroUseAt(std::string(spelling(i)), t.offset);
-              body && !cNamedConstant(std::string(spelling(i))) && !aliasedFunctionMacroAt(i))
+              body && (in.c || !(afterMember || afterScope) || isAliasMacro(std::string(spelling(i)), *body)) &&
+              !cNamedConstant(std::string(spelling(i))) && !aliasedFunctionMacroAt(i))
           {
             std::string name(spelling(i));
             bool readsMember = !in.c && readsMemberOrElement(*body) && !isSplicedMacroBody(*body); // (not a member's path alone)
@@ -4151,7 +4160,7 @@
             written = withFileAndLine(written, t.offset);
             if (in.c)
               written = qualifyScopedNames(written);
-            else if (!readsMember && !callsMacro)
+            else if (!readsMember && !callsMacro && !afterMember && !afterQualifier)
               written = scopedQualified(written);
             // (C++'s fallthrough attribute, the statement kpp writes `fallthrough;`: re2's `FALLTHROUGH_INTENDED;`, which
             // walkSwitchBody takes for C++'s `[[fallthrough]];`)

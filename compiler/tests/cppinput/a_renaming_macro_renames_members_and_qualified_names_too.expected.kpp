@@ -1,0 +1,29 @@
+// cppinput: a macro that renames a name (OpenTTD's stdafx.h on macOS: `#define GetString OTTD_GetString`, as the SDK
+// declares a GetString of its own) renames it wherever it is used, after `.`, `->` and `::` too, as the preprocessor
+// does. Until 2026-12-05 the converter renamed it where it was declared and called bare only, so `widget->GetString()`
+// and `::GetString(id)` named what no longer was ("has no member", "not declared").
+// macro written out at its uses: GetString
+
+i32 OTTD_GetString(i32 id) { return id + 1; }
+
+struct Widget
+{
+  i32 string = 4;
+
+  i32 OTTD_GetString() const { return this->string; }
+};
+
+struct Window
+{
+  Widget widget;
+
+  i32 OTTD_GetString(i32 id) const { return ::OTTD_GetString(id) * 10; }
+  i32 Caption() const { return ::OTTD_GetString(this->widget.OTTD_GetString()); }
+};
+
+i32 main()
+{
+  Window window;
+  const Widget* widget = &window.widget;
+  return window.Caption() == 5 && window.OTTD_GetString(1) == 20 && widget->OTTD_GetString() == 4 && OTTD_GetString(2) == 3 ? 0 : 1;
+}
