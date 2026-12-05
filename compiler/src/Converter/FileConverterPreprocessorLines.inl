@@ -327,6 +327,17 @@
         body.pop_back();
       while (!body.empty() && isspace((unsigned char)body.front()))
         body.erase(body.begin());
+      // The Windows version a C++ source gives the Windows headers before it includes them (OpenTTD's stdafx.h, `#define
+      // NTDDI_VERSION NTDDI_WIN7` and `#define _WIN32_WINNT 0x0601`): the import's, as a C compiler's -D (design.md 5,
+      // `extern "C" define`), the version whose declarations and layouts the headers then give. Until 2026-12-05 a constant
+      // of the program's, a second name beside the import's own ("'_WIN32_WINNT' is declared here and in the imported C
+      // headers"), and the import had the headers' default version.
+      static const std::set<std::string> windowsVersionMacros = {"NTDDI_VERSION", "_WIN32_WINNT", "WINVER", "_WIN32_WINDOWS", "_WIN32_IE"};
+      if (!functionLike && !in.c && windowsVersionMacros.count(name))
+      {
+        counts.add("Windows version macros written as the import's");
+        return line.substr(0, line.find('#')) + "extern \"C\" define " + name + (body.empty() ? "" : " = " + body) + ";" + trailing;
+      }
       if ((knownMacros.count(name) || knownFunctionMacros.count(name) || argumentMacros.count(name) || argumentMacroFor(name)) &&
           !ownMacro(name))
       {

@@ -421,6 +421,11 @@ builds win less unless machine code is cached per function.
   TCHAR wchar_t, UE's own). They are the whole program's, as its imports are: one name given two values is an
   error naming both. A value's macro becomes the import's constant like any header's (specs interop/c_import_define,
   c_import_define_two_values_is_error).
+  The converter writes a C++ source's Windows version, its `#define` of NTDDI_VERSION, _WIN32_WINNT, WINVER,
+  _WIN32_WINDOWS or _WIN32_IE (OpenTTD's stdafx.h defines the first two before it includes windows.h), as such a macro,
+  `extern "C" define _WIN32_WINNT = 0x0601;`: the headers then declare what that version has, as for the C++ build.
+  Until 2026-12-05 it was a constant of the program, "'_WIN32_WINNT' is declared here and in the imported C headers",
+  and the import had the headers' default version (cppinput windows_version_macros_configure_the_import).
 - **A program's name that a C header has too.** Still one name of the program, an error, unless the two are one
   entity: two names of one type (`typedef wchar_t TCHAR;` beside windows.h's TCHAR under UNICODE), or a constant
   written alike, where a header's macro constant of an int's value, which the import writes `const int TRUE = 1;`,
