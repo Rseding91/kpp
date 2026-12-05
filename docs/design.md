@@ -3751,7 +3751,11 @@ name lookup" (kovarex, 2026-11-04).
   that input a lambda first makes an object, as C++ reads it: no parameter starts with `[` but an
   attribute's `[[` (Unreal's uLangCore, `const CAllocatorInstance GSystemAllocatorInstance([](...)
   -> void * { ... }, ...)`, until 2026-12-02 a function's parameters, a parse error; cppinput
-  namespace_scope_object_built_from_lambdas). A
+  namespace_scope_object_built_from_lambdas). A body's `extern` declares a function whatever its
+  parameters, since an extern takes no initializer, and the converter removes a C++ one: it names the
+  program's function, which kpp sees from every body (OpenTTD's strings.cpp, `extern void
+  Win32SetCurrentLocaleName(std::string iso_code);`, until 2026-12-05 a variable and a parse error;
+  cppinput block_scope_extern_function_is_the_one_defined). A
   typedef's declarator is a function type wherever it looks like one (`typedef int Local(int, int);`
   in a body). A function's parameter whose type names a variable is an error, so `Box box(four);`
   at namespace scope is "'four' is a variable, not a type", never an object. This replaces kpp v0's

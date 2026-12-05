@@ -3228,8 +3228,10 @@ namespace
         Declarator d;
         d.type = first ? type : baseType;
         typedefDeclarators = (flags & DF_Typedef) != 0;
+        externDeclarators = (flags & DF_Extern) != 0;
         parseDeclarator(d, scope);
         typedefDeclarators = false;
+        externDeclarators = false;
         if (inRecovery)
           return;
         // `Buf;`, `const Buf*;`: a type and no name declares nothing, which C++ makes ill-formed
@@ -3797,6 +3799,11 @@ namespace
         return false;
       if (scope != Scope::Local)
         return !laterArgumentIsLiteral() && !firstParameterIsExpression(); // At namespace/class scope `name(...)` is a function.
+      // A block-scope extern takes no initializer ([dcl.init]; C's constraint too), so its `name(...)` is a function, whatever
+      // its parameters' types: strings.cpp's `extern void Win32SetCurrentLocaleName(std::string iso_code);` in OpenTTD's
+      // Windows code, which was a variable and "expected ')' (at 'iso_code')".
+      if (externDeclarators)
+        return true;
       // Local: `T x(args);` is a variable, `T f(int);` a function (rare). Guess: parameter list if
       // empty or starts with a builtin type keyword / const / `void`.
       if (at(P::RParen, 1) || (at(P::Ellipsis, 1) && at(P::RParen, 2))) // (`int16 UObjectTestOverload(...);`, Unreal's SharedPointer.h)
@@ -10272,6 +10279,7 @@ namespace
     bool externC = false; // Inside extern "C".
     Dialect dialect = Dialect::Cpp; // what the file is written in (parser.hpp)
     bool typedefDeclarators = false; // the declarators being parsed are a typedef's (design.md 22)
+    bool externDeclarators = false; // the declarators being parsed are an extern declaration's
     const Declarator* parameterDeclarator = nullptr; // the declarator of the parameter being parsed (parseParameter)
     std::vector<ParenExpr*> safeHolders; // the `?->`s of the postfix chains being parsed (parsePostfix)
     // The `u[]`s parsed and not yet written as their statement's switch (parseStatement): the first token of u, the `[`.

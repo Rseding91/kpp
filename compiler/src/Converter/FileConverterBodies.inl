@@ -887,7 +887,7 @@
     // A function declared in a body (`int32 UObjectTestOverload(const volatile UObject*);` and `int16
     // UObjectTestOverload(...);` in SharedPointer.h's TSharedFromThis(), for a sizeof's overload resolution): a body
     // declares no function in kpp (design.md 22), so the declaration goes before the outermost declaration around it
-    // that is no namespace's or `extern "C"` block's, private in a source file's global scope. True when moved.
+    // that is no namespace's or `extern "C"` block's, private in a source file's global scope. True when moved or removed.
     bool hoistLocalFunctionDeclarations(DeclStmt* s)
     {
       if (s->decls.empty())
@@ -905,6 +905,19 @@
           break;
       if (semi >= toks.size())
         return false;
+      // An extern one in C++ names the function of that name the program defines (OpenTTD's strings.cpp declares
+      // `extern void Win32SetCurrentLocaleName(std::string iso_code);` in a function, win32.cpp defines it), which kpp sees
+      // from every body: the declaration goes. Moved, it was a source file's private function that nothing defines,
+      // which the call named ("use of undefined value"). (A C file's keeps its move, where no declaration is private.)
+      bool externs = !in.c;
+      for (Decl* d : s->decls)
+        externs = externs && (d->flags & DF_Extern);
+      if (externs)
+      {
+        removeWholeLine(toks[s->token].offset, endOffset(semi));
+        counts.add("functions declared extern in a body removed");
+        return true;
+      }
       // (the braces open at the statement, the outermost that is no namespace's or extern "C" block's)
       std::vector<uint32_t> open;
       for (uint32_t k = 0; k < s->token; ++k)
