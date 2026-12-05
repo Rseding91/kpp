@@ -860,7 +860,12 @@ USE_COMMON_HPP, LUA_USE_APICHECK, DISABLE_EXPRESSION_ID, SPACE_AGE) and the fact
 MSVC predefines for x64 (_WIN32, _WIN64, _MSC_VER, _M_X64, _M_AMD64, `__cplusplus` as 199711L,
 since the game does not pass /Zc:__cplusplus) and the Windows SDK names the game tests
 (sdkddkver.h's versions, ENABLE_VIRTUAL_TERMINAL_PROCESSING, DISABLE_NEWLINE_AUTO_RETURN,
-GUID_DEFINED). The table is `buildDefines` in convert.cpp.
+GUID_DEFINED). The table is `buildDefines` in convert.cpp. A Windows build of another compiler is
+`--convert-predefines FILE` with it (2026-12-05, OpenTTD's, MinGW-w64's clang): the file's predefines
+and the build's -D flags in it for MSVC's (_MSC_VER, _M_X64, _M_AMD64, `__cplusplus`,
+`__cpp_lib_optional`), the rest as above. It is a C++ build's: a C library's Windows build stays
+clang-cl's, and the option with `--c-sources` is an error. (The file was read and not used before:
+OpenTTD's Windows conversion was the game's MSVC build.)
 
 Every other name is undefined, as in C, but a file's own `#define` and `#undef` lines count from
 where they stand, and an `#include` of a converted header brings what that header leaves defined

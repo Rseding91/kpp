@@ -1,0 +1,5 @@
+#define _WIN32 1
+#define _WIN64 1
+#define __MINGW32__ 1
+#define __MINGW64__ 1
+#define __clang__ 1

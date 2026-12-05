@@ -1,0 +1,5 @@
+// A Windows build of a compiler other than MSVC (OpenTTD's, MinGW-w64's clang): --convert-predefines gives that
+// compiler's predefined macros in place of MSVC's, and the build's own -D flags with them, as it does for Linux.
+i32 compiler() { return 2; }
+i32 compressed() { return 1; }
+i32 main() { return compiler() == 2 && compressed() == 1 ? 0 : 1; }

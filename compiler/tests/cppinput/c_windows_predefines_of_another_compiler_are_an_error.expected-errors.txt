@@ -1,0 +1,3 @@
+# The error c_windows_predefines_of_another_compiler_are_an_error.c's conversion fails with (a part of the converter's
+# output).
+error: --convert-predefines with --convert-platform windows is another compiler's C++ build; a C library converts for Windows as clang-cl's C build, MSVC's predefines

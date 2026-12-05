@@ -313,6 +313,7 @@
   // (ARCH_X86_64) for the Windows ones, the configuration's and the libraries' defines as for Windows,
   // and clang's predefines for x86_64-linux-gnu with -std=c++20 -march=x86-64 -msse2 for MSVC's and the
   // Windows SDK's (--convert-predefines FILE, clang's `-dM -E` output: tools/ports/linux-predefines.txt).
+  // With --convert-platform windows the file is another compiler's for MSVC's (platformDefines).
   // Each configuration is converted for each platform and the two made one by config::platform
   // (kpp --convert-merge-platform), before the configurations are by config::debug.
   std::string convertPlatform = "windows";
@@ -341,7 +342,22 @@
         d[name] = body;
       return d;
     }();
-    return convertPlatform != "windows" ? linux : fastDebugDefines; // (FreeBSD: Linux's defines, the game's POSIX code, with clang's FreeBSD predefines)
+    // Windows with --convert-predefines FILE: a Windows build of another compiler (OpenTTD's, MinGW-w64's clang, which
+    // defines no _MSC_VER), the file's predefines and the build's -D flags in it for MSVC's, the game's Windows defines
+    // as with MSVC. (The file was read and not used: OpenTTD's Windows conversion was the game's MSVC build, its
+    // DEDICATED, UNICODE and WITH_ZLIB undefined, 2026-12-05.)
+    static const std::map<std::string, std::string> windows = []
+    {
+      std::map<std::string, std::string> d = fastDebugDefines;
+      for (const char* name : {"_MSC_VER", "_M_X64", "_M_AMD64", "__cplusplus", "__cpp_lib_optional"})
+        d.erase(name);
+      for (const auto& [name, body] : convertPredefines)
+        d[name] = body;
+      return d;
+    }();
+    if (convertPlatform == "windows")
+      return convertPredefines.empty() ? fastDebugDefines : windows;
+    return linux; // (FreeBSD: Linux's defines, the game's POSIX code, with clang's FreeBSD predefines)
   }
   const std::map<std::string, std::string>& buildDefines()
   {

@@ -275,6 +275,11 @@ SourceConfiguration::SourceConfiguration(const std::vector<std::filesystem::path
     impl->includeDirectories = cIncludeDirectories(overridesDir, roots);
     impl->cBuild = true;
     impl->cDefines = cLibraryDefines();
+    // (a C library's Windows build is clang-cl's for MSVC's C runtime, cLibraryDefines: the predefines of another
+    // compiler, --convert-predefines with --convert-platform windows, are a C++ build's, which it does not take)
+    if (convertPlatform == "windows" && !convertPredefines.empty())
+      impl->cDefineErrors.push_back("--convert-predefines with --convert-platform windows is another compiler's C++ build; a C library "
+                                    "converts for Windows as clang-cl's C build, MSVC's predefines");
     // The library's system headers as its C build finds them on this platform (SystemHeaders): Linux arm64's
     // its own (system-macros-linux-arm64.txt, where the predefines are aarch64's). With them, clang's
     // __has_include is defined, and they answer it; without, it is undefined, which the library's undefined.txt
