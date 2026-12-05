@@ -3,6 +3,7 @@
 #include "Ast/AstWalk.hpp"
 #include "source.hpp"
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cerrno>
 #include <cstdio>
