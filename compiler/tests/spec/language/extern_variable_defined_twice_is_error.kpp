@@ -1,0 +1,17 @@
+// spec: a variable written `extern T x = value;` is a definition, as in C++, where the link says "multiple definition": a second definition of x, in another file or in its own, written so or not, is an error. Until 2026-12-05 none was, and every use read one of the two values, the other initializer dropped silently
+// found beside language/extern_definition_after_its_declaration (OpenTTD's dedicated server), where such a definition was taken for a declaration, which claims no name
+// error: 'LIMIT' is declared here and at
+// error: 'counter' is declared here and at
+// error: 'total' is declared here and at
+extern const i32 LIMIT = 1;
+extern i32 counter = 1;
+namespace Store
+{
+  extern i32 total = 1;
+  extern i32 total = 2;
+}
+i32 main()
+{
+  std::println(LIMIT, " ", counter, " ", Store::total);
+  return 0;
+}

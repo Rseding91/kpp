@@ -30,10 +30,14 @@ auto GlobalScope::Impl::sortEntries(Scope* scope, std::unordered_set<Scope*>& se
       {
         // `extern T name;` and `T name;` in one namespace are one variable: the declaration's
         // definition is the other (definitionOf), so that both name one global and the
-        // declaration is not taken for a C library's variable.
+        // declaration is not taken for a C library's variable. So is one written `extern T name =
+        // value;`, a definition as in C++ (OpenTTD's `extern const TileTypeProcs _tile_type_water_procs
+        // = {...};`: until 2026-12-05 the declaration beside it was a C library's variable, and
+        // clang refused a module that had both).
         VariableDecl* definition = nullptr;
         for (const Entry& e : entries)
-          if (!definition && e.decl && e.decl->kind == NodeKind::VariableDecl && !(e.decl->flags & DF_Extern))
+          if (!definition && e.decl && e.decl->kind == NodeKind::VariableDecl &&
+              (!(e.decl->flags & DF_Extern) || static_cast<VariableDecl*>(e.decl)->init))
             definition = static_cast<VariableDecl*>(e.decl);
         if (definition)
           for (const Entry& e : entries)

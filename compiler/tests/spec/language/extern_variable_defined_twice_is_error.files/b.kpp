@@ -1,0 +1,3 @@
+// The second file of extern_variable_defined_twice_is_error.kpp: a second definition of each of its globals.
+extern const i32 LIMIT = 2; // error: 'LIMIT' is declared here and at
+i32 counter = 2;            // error: 'counter' is declared here and at

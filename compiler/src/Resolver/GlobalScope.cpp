@@ -1249,10 +1249,13 @@ namespace
 {
   // Whether d gives its name a new entity at the top level: not a forward declaration, an extern
   // declaration of something defined elsewhere, or a specialisation of a template declared
-  // elsewhere (`template<> struct Hash<ItemID>` extends the library's Hash).
+  // elsewhere (`template<> struct Hash<ItemID>` extends the library's Hash). A variable written
+  // `extern T x = value;` is a definition, as in C++, so a second definition of x is an error (until
+  // 2026-12-05 none was, and one of the two initializers was dropped silently).
   bool claimsTopLevelName(const Decl* d)
   {
-    if (d->flags & (DF_Specialization | DF_Friend | DF_Extern))
+    bool initialized = d->kind == NodeKind::VariableDecl && static_cast<const VariableDecl*>(d)->init;
+    if ((d->flags & (DF_Specialization | DF_Friend)) || ((d->flags & DF_Extern) && !initialized))
       return false;
     // (a variable template's partial specialisation, `constexpr bool isSaved<T, VoidT<...>> = true`)
     if (d->kind == NodeKind::VariableDecl && !static_cast<const VariableDecl*>(d)->name.empty() && static_cast<const VariableDecl*>(d)->name.last().hasTemplateArgs)

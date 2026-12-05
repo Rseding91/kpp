@@ -1,0 +1,40 @@
+// spec: `extern T x = value;` is a definition, as in C++: an `extern T x;` before it, in its file, in another file or in a block, is that variable, and the address, the value and the initializer read through either are its. clang++ and g++ print the same
+// found linking OpenTTD's dedicated server: landscape.cpp's `extern const TileTypeProcs _tile_type_water_procs;` was taken for a C library's variable beside water_cmd.cpp's `extern const TileTypeProcs _tile_type_water_procs = {...};`, and clang refused each module that had both (14 globals, SAVEGAME_VERSION among them). Two such definitions of one name: language/extern_variable_defined_twice_is_error
+struct Procs
+{
+  i32 draw;
+  i32 clear;
+};
+extern const i32 LIMIT;
+extern const Procs PROCS;
+extern const u8 TABLE[];
+extern std::String label;
+extern const i32 VERSION;
+extern const i32 SHARED;
+namespace Store
+{
+  extern i32 counter;
+  i32 bump() { return ++counter; }
+  extern i32 counter = 40;
+}
+i32 readLimit() { return LIMIT; }
+const Procs* procs() { return &PROCS; }
+i32 tableAt(i32 i) { return TABLE[i]; }
+i32 version()
+{
+  extern const i32 VERSION;
+  return VERSION;
+}
+extern const i32 LIMIT = 5;
+extern const Procs PROCS = {7, 8};
+extern const u8 TABLE[] = {1, 2, 3, 4};
+extern std::String label = "set";
+std::String copy = label + "!";
+extern const i32 VERSION{369};
+i32 main()
+{
+  i32 now = Store::bump();
+  std::println(readLimit(), " ", procs()->clear, " ", procs() == &PROCS, " ", tableAt(2), " ", label, " ", copy, " ",
+               version(), " ", now, " ", Store::counter, " ", SHARED, " ", versionFromB());
+  return 0;
+}

@@ -1,0 +1,5 @@
+// The second file of extern_definition_after_its_declaration.kpp: a definition its first file declares, and a
+// declaration of one its first file defines.
+extern const i32 SHARED = 12;
+extern const i32 VERSION;
+i32 versionFromB() { return VERSION + 1; }
