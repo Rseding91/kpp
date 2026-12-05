@@ -54,22 +54,31 @@ namespace platform
     return result;
   }
 
-  // The wide text to UTF-8, each escaped byte (U+DC80 to U+DCFF) as that byte. Any other value that
-  // is no scalar value (another lone surrogate, past U+10FFFF) has no UTF-8 form: SystemError with
-  // EILSEQ, what libstdc++ refuses such a path with.
-  String narrowWide(const wchar_t* text, i32 length)
+  // The wide text to UTF-8, each escaped byte (U+DC80 to U+DCFF) as that byte, appended to out. Any
+  // other value that is no scalar value (another lone surrogate, past U+10FFFF) has no UTF-8 form:
+  // false, out written up to it.
+  bool narrowWideTo(const wchar_t* text, i32 length, String& out)
   {
-    String result;
     for (i32 i = 0; i < length; ++i)
     {
       u32 c = (u32)text[i];
       if (c >= escapedByteFirst && c <= escapedByteLast)
-        result.append((char)(u8)(c - 0xDC00));
+        out.append((char)(u8)(c - 0xDC00));
       else if (!isScalarValue(c))
-        throw SystemError(ErrorCode(errnoIllegalSequence, systemCategory()));
+        return false;
       else
-        appendUtf8(result, c);
+        appendUtf8(out, c);
     }
+    return true;
+  }
+
+  // The same as a String; a value with no UTF-8 form is SystemError with EILSEQ, what libstdc++
+  // refuses such a path with.
+  String narrowWide(const wchar_t* text, i32 length)
+  {
+    String result;
+    if (!narrowWideTo(text, length, result))
+      throw SystemError(ErrorCode(errnoIllegalSequence, systemCategory()));
     return result;
   }
 
@@ -86,6 +95,16 @@ namespace platform
   }
 
   String utf8Of(const filesystem::path& p) { return narrowWide(p.c_str(), (i32)p.native().size()); }
+
+  // The C stream of the file a wide name names, binary, to read or to write (the file streams', io/Stream.kpp): fopen
+  // of its UTF-8, narrowWide's. A name with no UTF-8 form names no file: null, as a stream fails to open, not throws.
+  FILE* openWide(const wchar_t* name, bool write)
+  {
+    String utf8;
+    if (!narrowWideTo(name, (i32)WString::lengthOf(name), utf8))
+      return nullptr;
+    return fopen(utf8.c_str(), write ? "wb" : "rb");
+  }
 
   // The calling thread's errno, of the system category (a system error is an errno value here).
   ErrorCode lastFileError() { return ErrorCode(*errnoLocation(), systemCategory()); }

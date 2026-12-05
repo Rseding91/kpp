@@ -1,0 +1,50 @@
+// spec: an InFileStream and an OutFileStream open a file by a wide name, as std::ifstream's and std::ofstream's of a `const filesystem::path::value_type*`, which C++ has on Windows and kpp, whose path is wide on every target, has everywhere: its UTF-16 on Windows (_wfopen), its UTF-8 elsewhere, so it names the file a path of the same text names, a path of its UTF-8 too; by the constructor and by open; a missing file fails, a stream with a file open stays as it is and fails, and off Windows a name with no UTF-8 form (a lone surrogate) opens nothing, without throwing
+// found by the OpenTTD thread (2026-12-05): ini.cpp's `std::ofstream os(OTTD2FS(file_new).c_str());` on Windows, OTTD2FS giving a std::wstring, was "no constructor of std::OutFileStream takes (const wchar_t*)"
+int main()
+{
+  const wchar_t* name = L"file_streams_of_a_wide_name_é.out";
+  {
+    std::OutFileStream out(name);
+    out << "written\n";
+    std::println("written: open ", out.is_open(), ", good ", out.good());
+  }
+  std::filesystem::path wide(L"file_streams_of_a_wide_name_é.out");
+  std::filesystem::path utf8("file_streams_of_a_wide_name_\xc3\xa9.out");
+  std::println("there: ", std::filesystem::exists(wide), " ", std::filesystem::exists(utf8), ", ", std::filesystem::file_size(wide), " bytes");
+  {
+    std::InFileStream in(name);
+    std::String line;
+    std::getline(in, line);
+    std::println("read: open ", in.is_open(), ", ", line);
+  }
+  {
+    std::InFileStream in;
+    in.open(name);
+    std::String line;
+    std::getline(in, line);
+    in.open(L"file_streams_of_a_wide_name_other.out");
+    std::println("opened again: open ", in.is_open(), ", failed ", in.fail(), ", ", line);
+  }
+  {
+    std::OutFileStream out;
+    out.open(name);
+    out << "again\n";
+    std::println("written by open: open ", out.is_open(), ", good ", out.good());
+  }
+  std::println("now ", std::filesystem::file_size(utf8), " bytes");
+  {
+    std::InFileStream missing(L"file_streams_of_a_wide_name_missing.out");
+    std::println("missing: open ", missing.is_open(), ", failed ", missing.fail());
+  }
+  if constexpr (config::platform != Platform::Windows) // (Windows names a file by its UTF-16, a lone surrogate too)
+  {
+    const wchar_t lone[] = {L'x', wchar_t(0xD800), 0};
+    std::OutFileStream out(lone);
+    std::println("no utf-8 form: open ", out.is_open(), ", good ", out.good());
+  }
+  else
+    std::println("no utf-8 form: open false, good false");
+  std::filesystem::remove(wide);
+  std::println("removed: ", !std::filesystem::exists(utf8));
+  return 0;
+}

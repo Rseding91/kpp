@@ -8,6 +8,12 @@ an InFileStream reads every byte as it is. `getline(stream, line)` with the newl
 drops a `\r` right before it, so the lines of a CRLF file come without it on every platform; a `\r`
 anywhere else stays (spec library/file_streams_have_no_text_mode).
 
+A file stream opens a file by a narrow name (a `const char*` or a String: its bytes, as fopen takes them) or by a
+wide one (`const wchar_t*`, std's `const filesystem::path::value_type*` form, which C++ has on Windows and kpp, whose
+path is wide on every target, has everywhere): its UTF-16 on Windows (_wfopen), its UTF-8 elsewhere, so it names the
+file a path of the same text names. Off Windows a wide name with no UTF-8 form (a lone surrogate) opens nothing, as a
+missing file (spec library/file_streams_of_a_wide_name).
+
 A stream's state is std's (spec library/file_stream_state_follows_std). `if (in)` asks whether anything
 failed, so a stream that only reached the end is true while `good()` is false. `getline` of a stream
 that cannot read leaves the string as it was. A stream closed or default-constructed stays good until

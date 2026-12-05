@@ -51,7 +51,8 @@ as U+DC80 to U+DCFF and given back as the same bytes (so `wstring()` of such a p
 surrogates, where libstdc++'s conversion would throw). docs/stdlib/filesystem.md. The converter
 writes a `native()` given to a parameter of a narrow string (std::string_view, std::string) as
 `string()`, the same bytes (OpenTTD's `FS2OTTD(entry.path().filename().native())` off Windows;
-cppinput path_native_as_a_narrow_string).
+cppinput path_native_as_a_narrow_string). So the file streams take a wide name on every target, std's
+`const path::value_type*` form, which C++ has where its path is wide (Windows): io/README.md.
 
 **Sizes are unsigned** (core/Sizes.kpp; kovarex 2026-11-01: "all the sizes should be
 unsigned"). Every size, count, capacity, length, index and position is a `ContainerSize`, unsigned

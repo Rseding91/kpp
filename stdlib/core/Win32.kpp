@@ -11,6 +11,8 @@ namespace win32
 {
   // The wide environment (getenv, FilesWindows.kpp)
   extern "C" wchar_t* _wgetenv(const wchar_t* name);
+  // A file stream's wide name (platform::openWide, FilesWindows.kpp)
+  extern "C" FILE* _wfopen(const wchar_t* name, const wchar_t* mode);
 
   // Errors and text (Error.kpp)
   extern "C" unsigned long FormatMessageW(unsigned long flags, const void* source, unsigned long messageId, unsigned long languageId, wchar_t* buffer,
