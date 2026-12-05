@@ -1897,6 +1897,28 @@ namespace
         errorAt(pos, "a typedef with an aligned attribute of its own: kpp's aliases have their type's alignment (write the alignment on a class)");
     }
 
+    // A C typedef to which GCC's aligned attribute gives an alignment of its own, of the struct its declaration defines
+    // (MinGW-w64's setjmp.h: `typedef __attribute__((aligned(16))) struct _SETJMP_FLOAT128 { unsigned long long Part[2]; }
+    // SETJMP_FLOAT128;`, an array of which is jmp_buf): a class of the typedef's name derived from the struct, with that
+    // alignment, so that the struct's members are its own and its pointer converts to the struct's. The struct keeps C's
+    // own alignment (8 there), as `struct _SETJMP_FLOAT128` has it. C's typedef keeps its struct's size, and its alignment
+    // may be lower than the struct's: a class that is not C's typedef is an error where its layout is needed
+    // (ClassDecl::typedefAlignment). Until 2026-12-05 the import left such a typedef out (alignedTypedef), and MinGW-w64's
+    // jmp_buf named a type not declared.
+    void alignedTypedefOfItsStruct(NamedType* structType, const Declarator& d, Expr* alignment, uint32_t start)
+    {
+      ClassDecl* c = decl<ClassDecl>(start);
+      c->keyword = Kw::struct_;
+      c->name = d.name;
+      c->isDefinition = true;
+      c->alignment = alignment;
+      c->typedefAlignment = true;
+      ClassDecl::Base base{structType, Access::Public, false, false};
+      c->bases = makeSpanOf(std::vector<ClassDecl::Base>{base});
+      pushDecl(c);
+      cTypedefNames.insert(d.name.parts[0].symbol); // a type name, as a typedef's
+    }
+
     // C's _Bool keyword as a declared name. A header that typedefs bool after stdbool.h's `#define bool
     // _Bool` (curl's curl_setup.h without HAVE_BOOL_T: `typedef enum { bool_false, bool_true } bool;`)
     // does not compile as C, but the import reads it, and its _Bool would be another type than bool in
@@ -6740,7 +6762,12 @@ namespace
             return true;
           if ((flags & DF_Typedef) && (pendingGnuAlignment || d.gnuAlignment))
           {
-            alignedTypedef(); // (pushDecl's rule)
+            // (in C, a plain name of the struct itself: a class of its name derived from the struct; one alignment)
+            if (isC() && c->keyword == Kw::struct_ && d.type == selfType && d.name.parts.size() == 1 && !namesCBool(d.name) &&
+                !(pendingGnuAlignment && d.gnuAlignment))
+              alignedTypedefOfItsStruct(selfType, d, d.gnuAlignment ? d.gnuAlignment : pendingGnuAlignment, start);
+            else
+              alignedTypedef(); // (pushDecl's rule)
             if (!accept(P::Comma))
               break;
             continue;

@@ -568,17 +568,26 @@ builds win less unless machine code is cached per function.
   - the bit fields of a struct packed by GCC's attribute off Windows (GCC's rules put each at the next free bit,
     across their type's boundaries: linux/idxd.h), and a packed bit field. Windows' targets lay them out as MSVC does,
     a `[[packed]]` class's units, which a `[[packed]]` class keeps on every target;
-  - a typedef with an alignment of its own (glibc's `} __pthread_unwind_buf_t __attribute__ ((__aligned__));`) or
-    with GCC's `mode` (another size: glibc's `typedef int register_t __attribute__ ((__mode__ (__word__)));` is 8
-    bytes on x86-64): an imported one is left out, so a use is an error; and a data member with `mode`. One whose
-    aligned attribute gives its type's own alignment (OpenCL's `typedef int32_t cl_int __attribute__((aligned(4)));`
-    in its headers for GCC, linux/types.h's `__aligned_u64`) is left out too: the parser does not know types' sizes,
-    and telling the two apart takes the target's (open: asking clang for each such typedef's alignment, as the
-    import asks it to expand macro calls). A mode is told apart where it and its type are 8 bytes on every target
-    kpp builds for (2026-12-02): word, unwind_word, pointer and DI on long long, int64_t, uint64_t, intptr_t or
-    uintptr_t keep the typedef, as its type's (clang's unwind.h `typedef uintptr_t _Unwind_Word
-    __attribute__((__mode__(__unwind_word__)));`, what _Unwind_GetIPInfo returns, which libbacktrace's unwind
-    callbacks call: until then left out, and they did not compile; spec
+  - a typedef with an alignment of its own (linux/types.h's `typedef __signed__ __int128 __s128
+    __attribute__((aligned(16)));`) or with GCC's `mode` (another size: glibc's `typedef int register_t __attribute__
+    ((__mode__ (__word__)));` is 8 bytes on x86-64): an imported one is left out, so a use is an error; and a data
+    member with `mode`. One whose aligned attribute gives its type's own alignment (OpenCL's `typedef int32_t cl_int
+    __attribute__((aligned(4)));` in its headers for GCC, linux/types.h's `__aligned_u64`) is left out too: the parser
+    does not know types' sizes, and telling the two apart takes the target's (open: asking clang for each such
+    typedef's alignment, as the import asks it to expand macro calls). In C, a typedef with an alignment of its own of
+    the struct its declaration defines, a plain name of it (MinGW-w64's setjmp.h, under its pack(8): `typedef
+    __attribute__((aligned(16))) struct _SETJMP_FLOAT128 { unsigned long long Part[2]; } SETJMP_FLOAT128;`, an array of
+    which is jmp_buf), is a class of the typedef's name derived from the struct, with that alignment: the struct's
+    members are its own, its pointer converts to the struct's, and the struct keeps its own alignment (8 there). C's
+    typedef keeps its struct's size and may lower its alignment, which no class can: one whose class is not C's
+    typedef (`aligned(32)` of a 24-byte struct, `aligned(4)` of an 8-aligned one; glibc's `} __pthread_unwind_buf_t
+    __attribute__ ((__aligned__));`, 104 bytes aligned to 16) is an error where its layout is needed. Until 2026-12-05
+    it was left out ("the type 'SETJMP_FLOAT128' is not declared", OpenTTD's Windows crash log; specs
+    interop/c_gcc_aligned_typedef_of_its_struct, c_gcc_aligned_typedef_beyond_its_struct_size_is_error). A mode is
+    told apart where it and its type are 8 bytes on every target kpp builds for (2026-12-02): word, unwind_word,
+    pointer and DI on long long, int64_t, uint64_t, intptr_t or uintptr_t keep the typedef, as its type's (clang's
+    unwind.h `typedef uintptr_t _Unwind_Word __attribute__((__mode__(__unwind_word__)));`, what _Unwind_GetIPInfo
+    returns, which libbacktrace's unwind callbacks call: until then left out, and they did not compile; spec
     interop/c_typedef_with_mode_of_its_own_size_is_imported);
   - `vector_size` in kpp code (kpp's SIMD types are the compiler's own); a class aligned both before its keyword and
     after its closing brace, and a variable both by its declaration and by an attribute after its name.
