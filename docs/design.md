@@ -478,15 +478,31 @@ builds win less unless machine code is cached per function.
   letter was read as a name no header declares, so FIONREAD and FIONBIO were no constants (Unreal's Sockets: "'FIONREAD' is
   not declared"). One of two to four characters is the int C compilers make of it, as in kpp (wingdi.h's `#define
   LCS_SIGNATURE 'PSOC'`, 0x50534F43). Spec interop/c_macro_with_a_character_literal.
-- **setjmp (2026-12-02).** A call of an imported setjmp, _setjmp, __sigsetjmp (glibc's sigsetjmp), _setjmpex, _setjmp3,
-  savectx, qsetjmp, vfork or getcontext returns twice, and its declaration says so to LLVM (`returns_twice`, as clang
-  marks those names): after a longjmp the caller resumes at the call, so LLVM gives no stack slot of a value live
-  across it to another value and makes no tail call after it. Until then the calls were plain ones (nothing in kpp's
-  programs called one; OpenTTD's libpng errors do). glibc's setjmp is a macro of _setjmp, which saves no signal mask;
-  kpp's `setjmp` is glibc's function of that name, which saves it as sigsetjmp(env, 1) does, and longjmp then restores
-  it: write `_setjmp` for C's. On Windows a call of one is an error: MSVC's setjmp takes its caller's frame as a
-  hidden argument (clang's EmitMSVCRTSetJmp), which kpp does not pass yet. Specs interop/setjmp_returns_twice,
-  setjmp_on_windows_is_error.
+- **setjmp (2026-12-02).** A call of an imported setjmp, _setjmp, __sigsetjmp (glibc's sigsetjmp), _setjmpex,
+  _setjmp3, savectx, qsetjmp, vfork or getcontext returns twice, and its declaration says so to LLVM (`returns_twice`,
+  as clang marks those names): after a longjmp the caller resumes at the call, so LLVM gives no stack slot of a value
+  live across it to another value and makes no tail call after it. Until then the calls were plain ones (nothing in
+  kpp's programs called one; OpenTTD's libpng errors do). glibc's setjmp is a macro of _setjmp, which saves no signal
+  mask; kpp's `setjmp` is glibc's function of that name, which saves it as sigsetjmp(env, 1) does, and longjmp then
+  restores it: write `_setjmp` for C's. GCC's returns_twice attribute makes a C function one whatever its name, as
+  clang reads it (MinGW-w64's `int __attribute__ ((__nothrow__,__returns_twice__)) _setjmp(jmp_buf, void *)`, which
+  the UCRT's setjmp.h names __intrinsic_setjmpex; glibc's __sigsetjmp_cancel, an asm label of __sigsetjmp, for GCC 11
+  and later). Until 2026-12-05 the C import dropped the attribute with the others it does not read, and a release
+  build of a call of glibc's _setjmp under another name kept other values than C's after the longjmp (spec
+  interop/c_gcc_returns_twice_attribute: "kept 11438" for 2028). On Windows a setjmp takes its caller's frame, which
+  longjmp unwinds to, as a hidden second argument: a call of a C function of one parameter that returns twice (MSVC's
+  `int _setjmp(jmp_buf)`, which setjmp.h's `#define setjmp _setjmp` names) passes it, x64's frame address, as clang
+  does (EmitMSVCRTSetJmp); one of two parameters takes it as the program gives it (MinGW-w64's `_setjmp(jmp_buf, void
+  *)`); any other is an error, and so is the address of one of one parameter, through which a call would pass no
+  frame. The import declares MinGW-w64's setjmp, a macro of that call (`#define setjmp(BUF) _setjmp((BUF),
+  __builtin_frame_address (0))`, its _setjmp the UCRT's __intrinsic_setjmpex; setjmpex.h's setjmp and setjmpex alike),
+  as the function it calls, of one parameter: `int setjmp(jmp_buf) __asm__("__intrinsic_setjmpex")`, whose call passes
+  the frame as the macro does. Any other form of the macro (a NULL frame, without SEH) leaves setjmp undeclared. A
+  macro of such a function (`#define setjmp _setjmp`, the constant `const auto setjmp = _setjmp;`) is a call of the
+  function itself, as C's preprocessor makes it, never one through the constant's pointer, which would be a plain
+  call. Until 2026-12-05 a call of one on Windows was an error and MinGW-w64's setjmp was not declared (OpenTTD's
+  Windows crash log and its libpng errors). Specs interop/setjmp_returns_twice, c_setjmp_returns_twice,
+  c_gcc_returns_twice_attribute, setjmp_on_windows_passes_the_frame.
 - **Converted code imports once per library (kovarex, 2026-11-02).** An import is the whole program's
   wherever it is written, so the converter writes no import into a converted file: each library's
   (each converted root's) C headers are imported once, in its `c-imports.kpp` (src/c-imports.kpp for

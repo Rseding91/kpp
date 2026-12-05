@@ -177,6 +177,10 @@ struct FunctionDecl : Decl
   // Test code (design.md 8.7): 1 a declaration, a test's own body or what the parser wrote around
   // it, 2 a test function's body, which starts with a __KppTestFrame.
   uint8_t testCode = 0;
+  // GCC's returns_twice attribute on a C function (MinGW-w64's setjmp.h: `int __attribute__ ((__nothrow__,
+  // __returns_twice__)) __intrinsic_setjmpex(jmp_buf _Buf, void *_Ctx);`): a call returns twice, as of the names clang
+  // knows (codegen's returnsTwice). In the padding after testCode: no larger a FunctionDecl.
+  bool returnsTwice = false;
   Span<CtorInit> ctorInits;
   Expr* requiresClause = nullptr;
   Expr* condition = nullptr; // conditional(expr): calls compile to nothing while expr is false.
