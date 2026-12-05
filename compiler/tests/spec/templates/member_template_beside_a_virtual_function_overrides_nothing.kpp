@@ -1,0 +1,64 @@
+// spec: an instance of a member function template overrides nothing ([temp.mem] 4), whatever virtual function its name and parameters match, so a call of it is a call of it, not of the virtual function through the vtable: `this.draw<false>(x)` in the override `draw(i32)` beside a `template <bool PalToRgb> draw(i32)`, `plain.draw<true>(1)` of a class whose base has `virtual draw(i32)`, in a class template, and of an explicit specialization (`template <> i32 Specialized::draw<true>(i32 x) const`) too; a virtual call in a constant reaches the override past such a template, or the base's function where there is none
+// openttd: blitter/32bpp_optimized.cpp's `void Blitter_32bppOptimized::Draw(Blitter::BlitterParams *bp, BlitterMode mode, ZoomLevel zoom) { this->Draw<false>(bp, mode, zoom); }`, the override of Blitter::Draw beside `template <bool Tpal_to_rgb> void Draw(Blitter::BlitterParams *bp, BlitterMode mode, ZoomLevel zoom)`: until 2026-12-05 the call went through the vtable to the override itself, silently, which recursed until the stack ran out (the game with the 32bpp-optimized blitter crashed in a debug build and hung in a release build); the constants were "no constant"
+class Blitter
+{
+public:
+  virtual i32 draw(i32 x) const { return x + 5000; }
+};
+
+class Optimized : public Blitter
+{
+public:
+  template <bool PalToRgb>
+  i32 draw(i32 x) const { return PalToRgb ? x + 100 : x + 200; }
+
+  virtual i32 draw(i32 x) const override { return this.draw<false>(x) + 10; }
+};
+
+class Plain : public Blitter
+{
+public:
+  template <bool PalToRgb>
+  i32 draw(i32 x) const { return PalToRgb ? x + 300 : x + 400; }
+};
+
+class Specialized : public Blitter
+{
+public:
+  template <bool PalToRgb>
+  i32 draw(i32 x) const { return PalToRgb ? x + 500 : x + 600; }
+
+  virtual i32 draw(i32 x) const override { return this.draw<true>(x) + 30; }
+};
+
+template <>
+i32 Specialized::draw<true>(i32 x) const { return x + 700; }
+
+template <typename T>
+class Wrapped : public Blitter
+{
+public:
+  template <bool PalToRgb>
+  i32 draw(i32 x) const { return PalToRgb ? x + i32(sizeof(T)) * 1000 : x + 900; }
+
+  virtual i32 draw(i32 x) const override { return this.draw<true>(x) + 20; }
+};
+
+i32 drawn(const Blitter& blitter) { return blitter.draw(1); }
+
+constexpr i32 OPTIMIZED_IN_CONSTANT = drawn(Optimized());
+constexpr i32 PLAIN_IN_CONSTANT = drawn(Plain());
+
+i32 main()
+{
+  Optimized optimized;
+  Plain plain;
+  Specialized specialized;
+  Wrapped<i64> wrapped;
+  std::println(drawn(optimized), " ", optimized.draw<true>(1), " ", optimized.draw(2));
+  std::println(drawn(plain), " ", plain.draw<true>(1), " ", plain.draw<false>(1));
+  std::println(drawn(specialized), " ", specialized.draw<true>(1), " ", specialized.draw<false>(1));
+  std::println(drawn(wrapped), " ", wrapped.draw<false>(1), " ", wrapped.draw(3));
+  std::println(OPTIMIZED_IN_CONSTANT, " ", PLAIN_IN_CONSTANT);
+  return 0;
+}

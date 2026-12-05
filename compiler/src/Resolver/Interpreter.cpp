@@ -4213,8 +4213,10 @@ auto GlobalScope::Impl::constOverrider(FunctionDecl* f, const Ty* t, int depth) 
     if (m->kind != NodeKind::FunctionDecl || m == f)
       continue;
     auto* g = static_cast<FunctionDecl*>(m);
+    // (not a member function template of its name and parameters: an instance of it overrides nothing, [temp.mem] 4)
     if (g->name.empty() || g->name.last().symbol != f->name.last().symbol || g->params.size() != f->params.size() || (g->flags & DF_Static) ||
-        ((g->flags & (DF_Const | DF_Volatile)) != (f->flags & (DF_Const | DF_Volatile))) || g->refQualifier != f->refQualifier)
+        ((g->flags & (DF_Const | DF_Volatile)) != (f->flags & (DF_Const | DF_Volatile))) || g->refQualifier != f->refQualifier ||
+        !g->templateParams.empty())
       continue;
     bool same = true;
     for (size_t i = 0; i < g->params.size() && same; ++i)

@@ -1876,6 +1876,13 @@ auto codegen::Emitter::methodKey(FunctionDecl* f) -> std::string
 
 auto codegen::Emitter::slotOf(const Ty* classTy, FunctionDecl* f, Node* at) -> int
 {
+  // A member function template has no slot, as the vtable has none for it (structFor): it is never virtual, and an
+  // instance of it overrides nothing ([temp.mem] 4), so a call of one is a call of it, whatever virtual function its
+  // name and parameters key alike (`this.draw<false>(x)` in the override `draw(i32)` beside a `template <bool B>
+  // draw(i32)`: the override itself through the vtable until 2026-12-05, silently, which recursed until the stack ran
+  // out: OpenTTD's Blitter_32bppOptimized::Draw).
+  if (!f->templateParams.empty())
+    return -1;
   StructInfo& info = structFor(classTy, at);
   if (!info.polymorphic)
     return -1;
