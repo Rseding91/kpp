@@ -1,0 +1,27 @@
+// minwindef.h's MAKEWORD, winnt.h's MAKELCID and winuser.h's MAKEINTRESOURCE and DialogBox, which OpenTTD's Windows code
+// uses (WSAStartup's version, its locale ids, its crash dialog's resource): the C import takes no function-like macro,
+// so the conversion writes each use as the header defines it, MAKEINTRESOURCE and DialogBox in their narrow forms in a
+// build without UNICODE, the game's (windows_resource_macros_of_a_wide_build has the wide ones). They were undeclared.
+// (The types and DialogBoxParamA stand in for windows.h's.)
+typedef u8 BYTE;
+typedef u16 WORD;
+typedef unsigned long DWORD;
+typedef u64 ULONG_PTR;
+typedef u64 DWORD_PTR;
+typedef char* LPSTR;
+
+i64 DialogBoxParamA(void* instance, LPSTR resource, void* parent, void* function, i64 parameter)
+{
+  return instance == nullptr && parent == nullptr && function == nullptr ? (i64)(ULONG_PTR)resource + parameter : -1;
+}
+
+i32 main()
+{
+  if (((WORD)(((BYTE)(((DWORD_PTR)(2)) & 0xff)) | ((WORD)((BYTE)(((DWORD_PTR)(0)) & 0xff))) << 8)) != 2 || ((WORD)(((BYTE)(((DWORD_PTR)(0x102)) & 0xff)) | ((WORD)((BYTE)(((DWORD_PTR)(3)) & 0xff))) << 8)) != 0x302)
+    return 1;
+  if (((DWORD)((((DWORD)((WORD)(0))) << 16) | ((DWORD)((WORD)(0x0409))))) != 0x0409 || ((DWORD)((((DWORD)((WORD)(1))) << 16) | ((DWORD)((WORD)(0x10409))))) != 0x10409)
+    return 2;
+  if ((ULONG_PTR)((LPSTR)((ULONG_PTR)((WORD)(100)))) != 100 || (ULONG_PTR)((LPSTR)((ULONG_PTR)((WORD)(0x10064)))) != 100)
+    return 3;
+  return DialogBoxParamA((nullptr), (((LPSTR)((ULONG_PTR)((WORD)(100))))), (nullptr), (nullptr), 0) == 100 ? 0 : 4;
+}

@@ -866,7 +866,14 @@
                                                          "process.h", "signal.h", "locale.h", "wchar.h", "float.h", "limits.h", "assert.h",
                                                          "conio.h", "intrin.h", "malloc.h", "memory.h", "wctype.h", "inttypes.h",
                                                          "shellapi.h", "shlobj.h", "winsock2.h", "ws2tcpip.h", "psapi.h", "dbghelp.h",
-                                                         "tlhelp32.h", "shlwapi.h", "timeapi.h", "versionhelpers.h", "iphlpapi.h", "windns.h"};
+                                                         "tlhelp32.h", "shlwapi.h", "timeapi.h", "versionhelpers.h", "iphlpapi.h", "windns.h",
+                                                         // (OpenTTD's Windows code: WinHTTP, Uniscribe, the multimedia
+                                                         // timer, BCryptGenRandom, its locale and registry names; they
+                                                         // were removed as headers the conversion does not know, their
+                                                         // names undeclared. Not tchar.h, whose names the conversion
+                                                         // writes itself, tcharNames and knownMacros)
+                                                         "winhttp.h", "usp10.h", "mmsystem.h", "bcrypt.h", "winnls.h",
+                                                         "processthreadsapi.h", "regstr.h"};
           size_t open = rest.find_first_of("<\"");
           size_t close = rest.find_first_of(">\"", open + 1);
           std::string header = open != std::string::npos && close != std::string::npos ? rest.substr(open + 1, close - open - 1) : "";

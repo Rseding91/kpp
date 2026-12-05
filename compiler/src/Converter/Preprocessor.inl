@@ -1837,6 +1837,10 @@
                                                                   {"LOWORD", "((WORD)(((DWORD_PTR)($1)) & 0xffff))"},
                                                                   {"HIWORD", "((WORD)((((DWORD_PTR)($1)) >> 16) & 0xffff))"},
                                                                   {"FD_ZERO", "(((fd_set*)($1))->fd_count = 0)"}, {"TEXT", "$1"}, {"_T", "$1"},
+                                                                  // winuser.h's MAKEINTRESOURCE, which OpenTTD's Windows code
+                                                                  // gives its dialogs' and icons' resources: the narrow form, the
+                                                                  // wide one in a build that defines UNICODE (wideFunctionMacros)
+                                                                  {"MAKEINTRESOURCE", "((LPSTR)((ULONG_PTR)((WORD)($1))))"},
                                                                   // zlib.h's inflateInit, as zlib.h defines it.
                                                                   {"inflateInit", "inflateInit_(($1), ZLIB_VERSION, (int)sizeof(z_stream))"}};
   // knownFunctionMacros' text for a use of the macro name, its entry known (knownFunctionMacroFor), in this build. tchar.h's
@@ -1844,10 +1848,18 @@
   // Engine's, which defines _UNICODE with it, kpp --convert-define UNICODE): `_T("%s")` is `L"%s"`, as tchar.h's
   // `__T(x) L ## x` makes it. Until 2026-12-01 narrow in every build: Unreal's `_tprintf(_T("%s\n"), Data)` was wprintf of
   // a narrow string, "a pointer (const char*) does not convert to const wchar_t* without a cast".
+  // And winuser.h's MAKEINTRESOURCE, of two forms: MAKEINTRESOURCEW's where UNICODE is defined (OpenTTD's Windows build),
+  // as winuser.h names it there (DialogBox's: wideArgumentMacros).
+  const std::map<std::string, std::string> wideFunctionMacros = {{"MAKEINTRESOURCE", "((LPWSTR)((ULONG_PTR)((WORD)($1))))"}};
   const std::string& functionMacroText(const std::string& name, const std::string* known)
   {
     static const std::string wide = "L$1";
-    return (name == "_T" || name == "TEXT") && buildDefines().count("UNICODE") ? wide : *known;
+    if (!buildDefines().count("UNICODE"))
+      return *known;
+    if (name == "_T" || name == "TEXT")
+      return wide;
+    auto w = wideFunctionMacros.find(name);
+    return w != wideFunctionMacros.end() ? w->second : *known;
   }
   // Macros that use an argument more than once or stringize it (`#NAME`): $N is argument N as
   // converted (with `this->` and the other rewrites), #N its original spelling as a string literal,
@@ -1865,6 +1877,12 @@
     // wingdi.h has `(DWORD)(BYTE)(x)`, which kpp asks to have written out).
     {"RGB", "((COLORREF)(((BYTE)($1) | ((WORD)((BYTE)($2)) << 8)) | (((DWORD)((BYTE)($3))) << 16)))"},
     {"MAKELANGID", "((((WORD)($2)) << 10) | (WORD)($1))"}, {"FD_ISSET", "__WSAFDIsSet((SOCKET)($1), (fd_set*)($2))"},
+    // minwindef.h's MAKEWORD, winnt.h's MAKELCID and winuser.h's DialogBox, which OpenTTD's Windows code uses (WSAStartup's
+    // version, its locale ids, its crash dialog): DialogBoxA's, DialogBoxW's in a build that defines UNICODE
+    // (wideArgumentMacros). They were undeclared.
+    {"MAKEWORD", "((WORD)(((BYTE)(((DWORD_PTR)($1)) & 0xff)) | ((WORD)((BYTE)(((DWORD_PTR)($2)) & 0xff))) << 8))"},
+    {"MAKELCID", "((DWORD)((((DWORD)((WORD)($2))) << 16) | ((DWORD)((WORD)($1)))))"},
+    {"DialogBox", "DialogBoxParamA(($1), ($2), ($3), ($4), 0)"},
     {"FD_SET", "kppFdSet((SOCKET)($1), (fd_set*)($2))"},
     // winnt.h's InterlockedIncrement and InterlockedDecrement, MSVC intrinsics on x64: the new value,
     // by the atomic add the library's Atomic is made of (stdlib/core/Thread.kpp, codegen's intrinsic).
@@ -1891,13 +1909,19 @@
     {"FD_ISSET",
      "((((__fd_mask*)($2))[($1) / (8 * (i32)sizeof(__fd_mask))] & ((__fd_mask)1 << (($1) % (8 * (i32)sizeof(__fd_mask))))) != 0)"}};
 
+  // winuser.h's DialogBox where UNICODE is defined (OpenTTD's Windows build): DialogBoxW's, as winuser.h names it there.
+  const std::map<std::string, std::string> wideArgumentMacros = {{"DialogBox", "DialogBoxParamW(($1), ($2), ($3), ($4), 0)"}};
+
   // The argument macro of this name for the platform converted for (convertPlatform), or null: off Windows
-  // posixArgumentMacros' before the tables' own.
+  // posixArgumentMacros' before the tables' own, and a wide build's wideArgumentMacros'.
   const std::string* argumentMacroFor(const std::string& name)
   {
     if (convertPlatform != "windows")
       if (auto p = posixArgumentMacros.find(name); p != posixArgumentMacros.end())
         return &p->second;
+    if (buildDefines().count("UNICODE"))
+      if (auto w = wideArgumentMacros.find(name); w != wideArgumentMacros.end())
+        return &w->second;
     auto a = argumentMacros.find(name);
     return a == argumentMacros.end() ? nullptr : &a->second;
   }
