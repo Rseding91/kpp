@@ -1,0 +1,12 @@
+// spec: a C header's macro of NULL (winhttp.h's `#define WINHTTP_NO_REFERER NULL`, which its functions take for a pointer parameter not given) is a null pointer constant, kpp's nullptr, as the converter writes NULL: it converts to every pointer type, and a macro of it is one too (`0 1 0 true`)
+// factorio: none; OpenTTD's Windows HTTP code (http_winhttp.cpp) gives WinHTTP's functions 8 of them, WINHTTP_NO_PROXY_NAME, WINHTTP_DEFAULT_ACCEPT_TYPES and the others: "'WINHTTP_NO_REFERER' is not declared"
+extern "C" import "c_macro_of_null_is_a_null_pointer.h";
+
+int main()
+{
+  const char* name = "x";
+  const char* none = KPP_SPEC_NO_NAME;
+  std::println(given(KPP_SPEC_NO_NAME, KPP_SPEC_NO_LIST), " ", given(name, KPP_SPEC_NO_LIST), " ", given(KPP_SPEC_NO_NAME_AGAIN, nullptr), " ",
+               none == nullptr);
+  return 0;
+}

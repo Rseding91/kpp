@@ -974,6 +974,16 @@ std::string macroConstants(const std::string& defines, const std::map<std::strin
     // 2026-12-02 an import of libpng's png.h had it, and SDL_thread.h's two macros of it: voidPointerCast's comment)
     if (name.empty() || body.empty() || (internal && !alias && !plainNumber) || name == "NULL")
       continue;
+    // A macro of NULL (winhttp.h's `#define WINHTTP_NO_REFERER NULL`, which its functions take for a pointer parameter not
+    // given): kpp's null pointer, as the converter writes NULL, which converts to every pointer type; a macro of it is an
+    // alias (laterAliases). Until 2026-12-05 none was a constant, "'WINHTTP_NO_REFERER' is not declared", 8 of them in
+    // OpenTTD's http_winhttp.cpp.
+    if (body == "NULL")
+    {
+      out += "const auto " + name + " = nullptr;\n";
+      constants.insert(name);
+      continue;
+    }
     // (until 2026-11-30 a `const char*` that kpp's C read without its value, PRId64 printed as "")
     if (std::string literals = concatenation(body, 0); !literals.empty())
     {
@@ -1903,7 +1913,7 @@ void importCHeaders(std::vector<SourceFile>& files, std::vector<LexResult>& lexe
   }
   uint64_t hash = 1469598103934665603ull;
   // the version of what the cache holds (macroConstants' rules, vaListForSysV: 12 for AAPCS64's va_list), then what it is made from
-  for (unsigned char c : "kpp import 22\n" + wrapper + includeArgs + "\n" + toolchain)
+  for (unsigned char c : "kpp import 23\n" + wrapper + includeArgs + "\n" + toolchain)
     hash = (hash ^ c) * 1099511628211ull;
   std::filesystem::path cacheDir = std::filesystem::temp_directory_path(ec) / "kpp-imports";
   std::filesystem::create_directories(cacheDir, ec);

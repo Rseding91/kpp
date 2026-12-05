@@ -515,6 +515,10 @@ builds win less unless machine code is cached per function.
   constant only in an import that took `void` for a function's name, as libpng's `extern void ( png_set_sig_bytes)
   (...)` made the game's, NULL among them, and libbacktrace's mmap.c was "'MAP_FAILED' is not declared" (spec
   interop/c_macro_casts_to_void_pointers).
+- A header's macro of NULL (winhttp.h's `#define WINHTTP_NO_REFERER NULL`, which its functions take for a pointer
+  parameter not given) is a null pointer constant, `const auto NAME = nullptr;`, as the converter writes NULL itself: it
+  converts to every pointer type, and a macro of it is one too. Until 2026-12-05 none was a constant, "'WINHTTP_NO_REFERER'
+  is not declared", 8 of them in OpenTTD's Windows HTTP code (spec interop/c_macro_of_null_is_a_null_pointer).
 - MS C's anonymous member of a named struct type (`MONITORINFO;` inside winuser.h's
   MONITORINFOEXW, whose C++ version derives from it): as a struct's first data member it becomes a
   base at offset 0, as C++ has it, so the layout is C's and its members are the struct's; anywhere
