@@ -16904,6 +16904,20 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
           checkCopyAmbiguity(argumentType(converted, toB ? then : other, types), types.unqualified(toB ? b : a), converted->token, converted);
           return record(e, types.unqualified(toB ? b : a));
         }
+        // Each converting to the other: ambiguous, an error as C++'s ([expr.cond] 4.3: both sequences formed). A String and
+        // a StringView are so (String's `implicit String(StringView)`, StringView's `implicit StringView(const String&)`),
+        // where C++'s std::string_view converts to a std::string only explicitly: OpenTTD's `crashlog ? _personal_dir :
+        // FiosGetScreenshotDir()`, a string_view in C++. Until 2026-12-05 the conditional had the then branch's type,
+        // silently: there a String temporary, which the StringView it initialized outlived (the screenshot's path was freed
+        // memory, and no file was made).
+        if (toB && toA && !types.isDependent(a) && !types.isDependent(b) && !Impl::mentionsUnknown(a) && !Impl::mentionsUnknown(b))
+        {
+          std::string first = types.toString(types.unqualified(a), &symbols);
+          std::string second = types.toString(types.unqualified(b), &symbols);
+          reportCheck(c->token, "the branches of ?: are a " + first + " and a " + second + ", each converting implicitly to the other: the "
+                                "conditional is ambiguous, as C++ has it ([expr.cond] 4.3); name the type meant, `" + second + "(...)` or `" +
+                                first + "(...)`");
+        }
       }
       return record(e, then);
     }

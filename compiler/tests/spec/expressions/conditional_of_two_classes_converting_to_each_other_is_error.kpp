@@ -1,0 +1,36 @@
+// spec: a conditional of two classes, each converting implicitly to the other, is an error, as C++'s "conditional expression is ambiguous" ([expr.cond] 4.3: both conversion sequences formed): `crashlog ? path : screenshotDirectory()` of a String and a StringView, which String's `implicit String(StringView)` and StringView's `implicit StringView(const String&)` both take, either way round, and `flag ? meters : feet` of two classes with implicit constructors from each other; naming the type meant is the fix, `std::StringView(path)` or `Feet(meters)`
+// openttd: screenshot.cpp's MakeScreenshotName, `std::string_view screenshot_dir = crashlog ? _personal_dir : FiosGetScreenshotDir();` (C++'s std::string converts to a string_view, a string_view to a string only explicitly, so the C++ conditional is a string_view): until 2026-12-05 it had the then branch's type, a String temporary, which the StringView outlived: the game's screenshot path was freed memory, and fopen made no file
+// error: conditional_of_two_classes_converting_to_each_other_is_error.kpp:29: error: the branches of ?: are a std::String and a std::StringView, each converting implicitly to the other: the conditional is ambiguous, as C++ has it ([expr.cond] 4.3); name the type meant, `std::StringView(...)` or `std::String(...)`
+// error: conditional_of_two_classes_converting_to_each_other_is_error.kpp:30: error: the branches of ?: are a std::StringView and a std::String, each converting implicitly to the other: the conditional is ambiguous, as C++ has it ([expr.cond] 4.3); name the type meant, `std::String(...)` or `std::StringView(...)`
+// error: conditional_of_two_classes_converting_to_each_other_is_error.kpp:31: error: the branches of ?: are a Meters and a Feet, each converting implicitly to the other: the conditional is ambiguous, as C++ has it ([expr.cond] 4.3); name the type meant, `Feet(...)` or `Meters(...)`
+// no-warning: conditional_of_two_classes_converting_to_each_other_is_error.kpp:32
+// no-warning: conditional_of_two_classes_converting_to_each_other_is_error.kpp:33
+struct Meters
+{
+  implicit Meters(const Feet& feet) : value(feet.value / 3) {}
+
+  i32 value = 0;
+};
+
+struct Feet
+{
+  implicit Feet(const Meters& meters) : value(meters.value * 3) {}
+
+  i32 value = 0;
+};
+
+std::String path = "screenshot/";
+std::StringView screenshotDirectory() { return "personal/screenshot/"; }
+
+i32 main(i32 argc, char**)
+{
+  Meters meters{2};
+  Feet feet{9};
+  std::StringView directory = argc > 5 ? path : screenshotDirectory();
+  std::StringView other = argc < 5 ? screenshotDirectory() : path;
+  Feet length = argc > 5 ? meters : feet;
+  std::StringView named = argc < 5 ? std::StringView(path) : screenshotDirectory();
+  Feet converted = argc > 5 ? Feet(meters) : feet;
+  std::println(directory, other, named, converted.value, length.value);
+  return 0;
+}

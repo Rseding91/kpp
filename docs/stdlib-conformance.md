@@ -141,6 +141,12 @@ differential test stdlib-g2/text1 lists it.
 design.md 14). The converter writes a std::string's `+=` as `<<`: an integer that C++ appends as one
 char as `char(x)`, C text as `StringView(x)`. Not silent: a `+=` left on a String fails to compile.
 
+**A StringView converts implicitly to a String** (core/String.kpp's `implicit String(StringView)`, where C++'s string
+takes a string_view only explicitly): a conditional of a String and a StringView is ambiguous, an error as C++'s of any
+two classes converting to each other ([expr.cond] 4.3), where C++'s is the string_view; `crashlog ?
+std::StringView(path) : directory()` names the type meant. Until 2026-12-05 the conditional was silently a String, a
+temporary that a StringView outlived in OpenTTD's screenshot path. A WString and a WStringView the same.
+
 ## Missing types and API
 
 None of the members specified in docs/stdlib/ are missing (2026-10-29). Map, Set, MultiMap and

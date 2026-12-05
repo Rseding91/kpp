@@ -1403,6 +1403,10 @@ struct S1 : B16 { int y; };   // 32 bytes; 16 with MSVC's layout
   program that names one does not compile. A pattern and a text are bytes in the C locale, its iterators are
   `const char*`, and there is no wregex, regex_traits or locale (`library/regex_grammar_other_than_ecmascript_is_error`,
   [stdlib/regex.md](stdlib/regex.md)).
+- **A StringView converts implicitly to a String**, which C++'s string takes only explicitly, so a conditional of the
+  two is ambiguous, an error as C++'s of any two classes converting to each other, where C++'s is the string_view:
+  `crashlog ? std::StringView(path) : directory()` names the type meant (2026-12-05;
+  `expressions/conditional_of_two_classes_converting_to_each_other_is_error`). A WString and a WStringView the same.
 - **Not in the library:** `<chrono>`'s calendars and time zones (`std::CivilTime` is the
   calendar). A duration is `std::Milliseconds(10)`, with no literals. No owning_view: a view of a temporary
   container is an error (`library/view_of_a_temporary_container_is_error`).

@@ -167,7 +167,10 @@ zero-terminated, valid while what it was made from is. From nothing (no bytes: `
 `[first, last)` pair of `const char*` (the bytes between them, as String's pair) or a String;
 `String(view)` copies it. `"text"sv` is a view of the literal's bytes, its zeros too (C++'s
 `operator""sv`, as `"text"s` above). Member types as common.md's, with `iterator` and `const_iterator`
-`const char*`; `npos`, the largest size.
+`const char*`; `npos`, the largest size. Each of String and StringView converting implicitly to the other
+(C++'s string_view converts to a string only explicitly), a conditional of the two is ambiguous, an error as
+C++'s of two such classes ([expr.cond] 4.3): `crashlog ? std::StringView(path) : directory()` names the type
+meant (a WString and a WStringView the same).
 
 - `size()`, `length()`, `empty()`, `max_size()`, `data()`; `[i]`, `front()`, `back()` (references to the
   bytes; not on an empty view); `at(i)` (OutOfRange outside [0, size())); `begin()`, `end()`, `cbegin()`,
