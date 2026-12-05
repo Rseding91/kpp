@@ -1,0 +1,110 @@
+// spec: the explicit specializations of a class template for constant arguments are as many classes as their values: those of `Traits<Kind::A>` and `Traits<Kind::B>` (an enumerator, a name the parser reads as a type), of `Num<-1>` and `Num<-2>`, and of `Sum<1 + 1>` and `Sum<1 + 2>` each have their own static members, member functions, member templates' instances, nested enumerations and nested classes' member templates' instances; clang and g++ print the same
+// found 2026-12-05 linking OpenTTD's dedicated server, which specializes CommandTraits for each command: until then a specialization's members were named by its arguments as the parser read them, an enumerator by its enumeration (`Traits<Kind>::scaled<int32>`) and anything else by its first token (`Num<->`, `Sum<1>`), so that a member template's instance of one served both, silently (`member templates 30 30 -1 -1 2 2`, `nested classes 1 2`), and so did the names of a nested enumeration (`enumerations Run Mode(2)`), while two static members or member functions of one name were defined twice, which clang refused
+enum class Kind : u8
+{
+  A,
+  B,
+};
+
+template <Kind K>
+struct Traits;
+
+template <>
+struct Traits<Kind::A>
+{
+  enum class Mode
+  {
+    Walk,
+    Run
+  };
+
+  struct Inner
+  {
+    template <typename T>
+    T get() const { return T(this.base); }
+
+    i32 base = 1;
+  };
+
+  static i32 made = 10;
+
+  static i32 id() { return 1; }
+
+  template <typename T>
+  static T scaled(T x) { return x * T(10); }
+};
+
+template <>
+struct Traits<Kind::B>
+{
+  enum class Mode
+  {
+    Sail,
+    Row,
+    Drift
+  };
+
+  struct Inner
+  {
+    template <typename T>
+    T get() const { return T(this.base) * T(10); }
+
+    i32 base = 2;
+  };
+
+  static i32 made = 20;
+
+  static i32 id() { return 2; }
+
+  template <typename T>
+  static T scaled(T x) { return x * T(20); }
+};
+
+template <i32 N>
+struct Num;
+
+template <>
+struct Num<-1>
+{
+  template <typename T>
+  static T get() { return T(-1); }
+};
+
+template <>
+struct Num<-2>
+{
+  template <typename T>
+  static T get() { return T(-2); }
+};
+
+template <i32 N>
+struct Sum;
+
+template <>
+struct Sum<1 + 1>
+{
+  template <typename T>
+  static T get() { return T(2); }
+};
+
+template <>
+struct Sum<1 + 2>
+{
+  template <typename T>
+  static T get() { return T(3); }
+};
+
+i32 main()
+{
+  Traits<Kind::A>::made += 1;
+  Traits<Kind::B>::made += 2;
+  std::println("static members ", Traits<Kind::A>::made, " ", Traits<Kind::B>::made);
+  std::println("member functions ", Traits<Kind::A>::id(), " ", Traits<Kind::B>::id());
+  std::println("member templates ", Traits<Kind::A>::scaled(3), " ", Traits<Kind::B>::scaled(3), " ", Num<-1>::get<i32>(), " ",
+               Num<-2>::get<i32>(), " ", Sum<2>::get<i32>(), " ", Sum<3>::get<i32>());
+  std::println("enumerations ", Traits<Kind::A>::Mode::Run, " ", Traits<Kind::B>::Mode::Drift);
+  Traits<Kind::A>::Inner a;
+  Traits<Kind::B>::Inner b;
+  std::println("nested classes ", a.get<i32>(), " ", b.get<i32>());
+  return 0;
+}

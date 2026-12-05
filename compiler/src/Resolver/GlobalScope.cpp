@@ -2263,6 +2263,16 @@ const Ty* GlobalScope::templateArgumentIn(Node* arg, Decl* param, Decl* context,
   return inTypeContextOf(arg, param, true, context, args, true, earlier);
 }
 
+Decl* GlobalScope::primaryTemplateOf(ClassDecl* spec)
+{
+  if (!spec || spec->name.empty() || spec->name.last().symbol == UINT32_MAX)
+    return nullptr;
+  Lookup l;
+  if (!impl->lookupAt(impl->lexicalScopeOf(spec), spec->name.last().symbol, l, 0) || !l.overloads)
+    return nullptr;
+  return Impl::primaryOf(*l.overloads);
+}
+
 std::optional<bool> GlobalScope::typeTraitValue(NameExpr* e, Decl* context, const TemplateArgs& args)
 {
   Impl::DeclContext dc;

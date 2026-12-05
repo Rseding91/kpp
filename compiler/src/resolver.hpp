@@ -751,6 +751,9 @@ public:
   // constant's value type (`&call<&Obj::weight>`: the member pointer's value, functionValue). earlier: the arguments of the
   // parameters before param and of its classes', which a constant parameter's type may name (`u16 (*F)(const Tspec*)`).
   const Ty* templateArgumentIn(Node* arg, Decl* param, Decl* context, const TemplateArgs& args, const TemplateArgs* earlier = nullptr);
+  // The primary template of the class template whose partial or explicit specialization spec is (`template<> struct
+  // Traits<Kind::A>`'s Traits), looked up where spec is declared, as the checker finds it; null when none is declared there.
+  Decl* primaryTemplateOf(ClassDecl* spec);
   // methods(T)'s descriptors of class cls, in declaration order (design.md 8.3); false when the compiler cannot list them.
   bool methodDescriptorsOf(const Ty* cls, std::vector<const Ty*>& out);
   // enumerators(E)'s descriptors of enumeration enumType, one per value (design.md 8.3); false when the compiler cannot list them.

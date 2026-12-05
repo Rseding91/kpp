@@ -26,38 +26,64 @@ auto codegen::Emitter::withSpecialisationArgs(std::string q, Decl* d) -> std::st
       break;
     end = pos;
     if (around->kind == NodeKind::ClassDecl && (around->flags & DF_Specialization))
-      q.insert(pos, "<" + specialisationArgs(static_cast<ClassDecl*>(around)) + ">");
+      q.insert(pos, specialisationArgs(static_cast<ClassDecl*>(around)));
   }
   return q;
 }
 
 auto codegen::Emitter::specialisationArgs(ClassDecl* spec) -> std::string
 {
+  // The specialisation's arguments in brackets, each as an instantiation takes it through the primary template's parameter: a
+  // type, or a constant's value as an instance's name has it (`Traits<Kind::A>` is `Traits<(Kind)0>`, `Sum<1 + 2>` is
+  // `Sum<3>`). Until 2026-12-05 a constant was spelled as the parser read it, an enumerator as its enumeration (`Traits<Kind>`)
+  // and anything else by its first token (`Num<->` for Num<-1> and Num<-2>, `Sum<1>`), so that two specialisations' members
+  // had one name: their static members and member functions were defined twice, which clang refused, and a member template's
+  // instance, or the function of an enumeration's names, of one served both, silently (OpenTTD's CommandTraits<Commands::...>).
+  // An argument not taken so is spelled as before, and the specialisation's number follows the brackets, as the type table
+  // names its class (`Flag<int>/spec6c1f0e2a_7`): two specialisations' names are never one.
   const NamePart& last = spec->name.last();
+  Decl* primary = global.primaryTemplateOf(spec);
+  size_t count = primary ? primary->templateParams.size() : 0;
+  auto* lastParam = count ? static_cast<TemplateParamDecl*>(primary->templateParams[count - 1]) : nullptr;
+  TemplateArgs none, earlier; // (earlier: the arguments before, which a constant parameter's type may name)
   std::string spelled;
-  for (Node* a : last.templateArgs)
+  bool numbered = false;
+  for (size_t i = 0; i < last.templateArgs.size(); ++i)
   {
-    const Ty* t = nullptr;
-    switch (a->kind)
-    {
-      case NodeKind::NamedType: case NodeKind::PointerType: case NodeKind::LRefType: case NodeKind::RRefType:
-      case NodeKind::ConstType: case NodeKind::ArrayType: case NodeKind::FunctionType: case NodeKind::BuiltinType:
-      case NodeKind::DecltypeType: case NodeKind::AutoType: case NodeKind::MemberPointerType:
-        t = global.typeOfAst(static_cast<Type*>(a), spec);
-        break;
-      default: break;
-    }
+    Node* a = last.templateArgs[i];
+    Decl* param = i < count ? primary->templateParams[i] : lastParam && lastParam->isPack ? lastParam : nullptr;
+    const Ty* t = param ? global.templateArgumentIn(a, param, spec, none, &earlier) : nullptr;
     std::string one;
     if (t && t->isKnown())
-      one = irString(t);
-    else if (spec->file && spec->file->tokens && a->token < spec->file->tokens->size())
     {
-      const Token& tok = (*spec->file->tokens)[a->token];
-      one = std::string(spec->file->text.substr(tok.offset, tok.length));
+      one = irString(t);
+      if (i < count && !static_cast<TemplateParamDecl*>(param)->isPack)
+        earlier.pairs.push_back({param, t});
+    }
+    else
+    {
+      numbered = true;
+      const Ty* written = nullptr;
+      switch (a->kind)
+      {
+        case NodeKind::NamedType: case NodeKind::PointerType: case NodeKind::LRefType: case NodeKind::RRefType:
+        case NodeKind::ConstType: case NodeKind::ArrayType: case NodeKind::FunctionType: case NodeKind::BuiltinType:
+        case NodeKind::DecltypeType: case NodeKind::AutoType: case NodeKind::MemberPointerType:
+          written = global.typeOfAst(static_cast<Type*>(a), spec);
+          break;
+        default: break;
+      }
+      if (written && written->isKnown())
+        one = irString(written);
+      else if (spec->file && spec->file->tokens && a->token < spec->file->tokens->size())
+      {
+        const Token& tok = (*spec->file->tokens)[a->token];
+        one = std::string(spec->file->text.substr(tok.offset, tok.length));
+      }
     }
     spelled += (spelled.empty() ? "" : ", ") + one;
   }
-  return spelled;
+  return "<" + spelled + ">" + (numbered ? "/spec" + numberInFile(spec) : std::string());
 }
 
 auto codegen::Emitter::computeFunctionName(FunctionDecl* f, const TemplateArgs& args, const Ty* classTy) -> std::string

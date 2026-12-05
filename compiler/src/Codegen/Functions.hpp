@@ -32,7 +32,8 @@
     // and for each specialisation around d's class after its name (`Box<f32>::Inner::get`).
     // Unchanged for a member of any other class.
     std::string withSpecialisationArgs(std::string q, Decl* d);
-    // The arguments written for a specialisation, as its members' names spell them (`int32, 3`).
+    // The arguments of a specialisation in brackets, as its members' names spell them (`<int32, 3>`, `<(Kind)0>`): each as an
+    // instantiation takes it, and the specialisation's number after them when one is not taken so (`<x>/spec6c1f0e2a_7`).
     std::string specialisationArgs(ClassDecl* spec);
 
     std::string computeFunctionName(FunctionDecl* f, const TemplateArgs& args, const Ty* classTy);
