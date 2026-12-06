@@ -2104,7 +2104,8 @@ Triggers (kovarex, 2026-10-31, chosen from the costs below):
       under a temporary name and renamed, so a reader never sees half of one.
   - **The forge's full release**, made through the forge's REST API with the job's token: every
     green master run's, push, nightly or by hand (kovarex, 2026-11-02), titled "kpp <version>",
-    with the three files. A push or hand-started run's tag is `v<version>`; the nightly run's is
+    with its six files and short notes: the run that built them, then one line per file (kovarex,
+    2026-12-06). A push or hand-started run's tag is `v<version>`; the nightly run's is
     `nightly-<date>` (UTC, as `nightly-20261103`; it builds a commit a push run has released, so
     its version is that one's; until 2026-11-02 it was `v0.1.<date>`), titled "kpp <version>
     (nightly <date>)", one durable release per day (a second nightly run on the same day replaces it). On GitHub a release that
