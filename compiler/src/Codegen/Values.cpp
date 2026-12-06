@@ -1223,14 +1223,14 @@ auto codegen::Emitter::lvalue(Expr* e) -> std::string
             if (named > 1)
               unsupported(e, "an overloaded static member function named through an object without a call (" + name + ")");
           }
-          if (owner && classDef(owner, e) != static_cast<ClassDecl*>(objectTy->decl))
-          {
-            const Ty* qualifier = memberQualifier(m, e);
-            if (const Ty* base = qualifier ? instantiationIn(qualifier, owner, e) : nullptr)
+          // (The qualifier's instance of the function's class, another instance of the object's own class template too:
+          // `this.TBase::depth` in Icon<Icon<Base, true>>, until 2026-12-06 the object's own instance's, as a call took it.)
+          const Ty* qualifier = owner ? memberQualifier(m, e) : nullptr;
+          if (const Ty* base = qualifier ? instantiationIn(qualifier, owner, e) : nullptr)
+            objectTy = base;
+          else if (owner && classDef(owner, e) != static_cast<ClassDecl*>(objectTy->decl))
+            if (const Ty* base = baseInstantiation(objectTy, owner, e))
               objectTy = base;
-            else if (const Ty* base = baseInstantiation(objectTy, owner, e))
-              objectTy = base;
-          }
           refuseCAddress(f, e);
           return useFunction(f, calleeArgs(f, objectTy, nullptr, e), objectTy, e);
         }

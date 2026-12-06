@@ -1125,14 +1125,20 @@ auto codegen::Emitter::callValue(CallExpr* c, const std::string& sret) -> Value
         {
           objectTy = canonicalClass(objectTy, c);
           Decl* owner = global.owningClass(f);
-          if (owner && classDef(owner, c) != static_cast<ClassDecl*>(objectTy->decl))
+          // A qualifier whose instance of the method's class is not the object's own: `this.TBase::height()` in
+          // Icon<Icon<Base, true>>, TBase another instance of the object's class template, or a class deriving from one.
+          // Until 2026-12-06 that call took the object's own instance's method, as an unqualified one does: the method
+          // called itself without end (OpenTTD's DropDownIcon<DropDownIcon<...>>::Height, the game ending without a word
+          // when a toolbar menu of companies opened).
+          const Ty* qualifier = owner ? memberQualifier(m, c) : nullptr;
+          const Ty* qualified = qualifier ? instantiationIn(qualifier, owner, c) : nullptr;
+          if (owner && (classDef(owner, c) != static_cast<ClassDecl*>(objectTy->decl) || (qualified && qualified != objectTy)))
           {
             // `r.Hook<Robot, TagB>::getId()`: the instance of the method's class template that
             // the qualifier is or derives from, not the first instance among the bases; `o.width(2.5)` of `using
             // Base<Ts>::width...;`, the instance the walk chose (CallExpr::calleeClass), reached through the qualifier.
-            const Ty* qualifier = memberQualifier(m, c);
             const Ty* chosen = calleeInstance(c, c);
-            const Ty* base = chosen ? instantiationIn(chosen, owner, c) : qualifier ? instantiationIn(qualifier, owner, c) : nullptr;
+            const Ty* base = chosen ? instantiationIn(chosen, owner, c) : qualified;
             if (!base)
               base = baseInstantiation(objectTy, owner, c);
             std::string addr;
@@ -1179,15 +1185,18 @@ auto codegen::Emitter::callValue(CallExpr* c, const std::string& sret) -> Value
           // (ComplexExpression<WithOperation<7, 2, 0>, 2, 0>): that base instance's member,
           // as for a call through the derived class's name.
           Decl* owner = global.owningClass(f);
-          if (owner && classDef(owner, c) != static_cast<ClassDecl*>(objectTy->decl))
+          // (A qualifier naming another instance of the object's own class template, `this.TBase::depth()` in
+          // Icon<Icon<Base, true>>: that instance's function, as for a method; until 2026-12-06 the object's own, silently.)
+          const Ty* qualifier = owner ? memberQualifier(m, c) : nullptr;
+          const Ty* qualified = qualifier ? instantiationIn(qualifier, owner, c) : nullptr;
+          if (owner && (classDef(owner, c) != static_cast<ClassDecl*>(objectTy->decl) || (qualified && qualified != objectTy)))
           {
             // `m.Pair<2, short>::make()` with the bases Pair<2, char> and Pair<2, short>: the instance the qualifier
             // is or derives from, as for a method (the first instance among the bases was called, silently).
-            const Ty* qualifier = memberQualifier(m, c);
             if (const Ty* chosen = calleeInstance(c, c))
-              qualifier = chosen; // (`o.size(2.5)` of `using Base<Ts>::size...;`: CallExpr::calleeClass, a base of the qualifier's)
-            if (const Ty* base = qualifier ? instantiationIn(qualifier, owner, c) : nullptr)
-              objectTy = base;
+              qualified = instantiationIn(chosen, owner, c); // (`o.size(2.5)` of `using Base<Ts>::size...;`: CallExpr::calleeClass, a base of the qualifier's)
+            if (qualified)
+              objectTy = qualified;
             else if (const Ty* base = baseInstantiation(objectTy, owner, c))
               objectTy = base;
           }

@@ -1,0 +1,53 @@
+// spec: in a class template deriving from its parameter, a member named through that parameter (`this.TBase::height()`) where the instance binds it to another instance of the same template (`Icon<Icon<Base, true>>`), or to a class deriving from one, is that instance's member, not the object's own: a member function, virtual or not, a static member function called through the object, and a data member; a qualifier naming the object's own instance calls its own; clang and g++ print the same
+// found by the OpenTTD thread (2026-12-06): dropdown_common_type.h's DropDownIcon, whose `Height() const override { return std::max(this->dbounds.height, this->TBase::Height()); }` in the toolbar's company items (DropDownIcon<DropDownIcon<DropDownString<DropDownListItem>, true>>) called itself until the stack ran out: the game ended without a word when the Stations, Finances or a vehicle list menu opened (the static call took the object's own instance's function, silently)
+class Base
+{
+public:
+  Base() {}
+  Base(i32 size) : size(size) {}
+
+  virtual i32 height() const { return 1; }
+  i32 width() const { return 2; }
+  static i32 depth() { return 3; }
+
+  i32 size = 4;
+};
+
+template<typename TBase, bool TEnd = false>
+class Icon : public TBase
+{
+public:
+  template<typename... Args>
+  Icon(i32 size, Args... args) : TBase(args...), size(size) {}
+
+  i32 height() const override { return 10 + this.TBase::height(); }
+  i32 width() const { return 20 + this.TBase::width(); }
+  static i32 depth() { return 30 + TBase::depth(); }
+  i32 depthThrough() const { return 300 + this.TBase::depth(); }
+  i32 sizes() const { return this.size * 100 + this.TBase::size; }
+  i32 own() const { return this.Icon<TBase, TEnd>::width(); }
+
+  i32 size = 0;
+};
+
+// A class between the two instances, with no member of its own of the names.
+template<typename TBase>
+class Plain : public TBase
+{
+public:
+  template<typename... Args>
+  Plain(Args... args) : TBase(args...) {}
+};
+
+i32 main()
+{
+  Icon<Icon<Base, true>> nested(7, 5);
+  const Base& base = nested;
+  std::println(nested.height(), " ", base.height(), " ", nested.width(), " ", Icon<Icon<Base, true>>::depth(), " ",
+               nested.depthThrough(), " ", nested.sizes(), " ", nested.own());
+  Icon<Icon<Base>> same(8, 6);
+  std::println(same.height(), " ", same.width(), " ", same.depthThrough(), " ", same.sizes());
+  Icon<Plain<Icon<Base, true>>> between(9, 7, 0);
+  std::println(between.height(), " ", between.width(), " ", between.depthThrough(), " ", between.sizes());
+  return 0;
+}
