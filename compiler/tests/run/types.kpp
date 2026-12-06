@@ -1,7 +1,7 @@
 // Arithmetic types, globals, arrays, pointers, references, new/delete, sizeof.
 extern "C" int printf(const char* format, ...);
 
-static int counter = 10;
+private int counter = 10;
 const int Limit = 3;
 
 double average(const int* values, int count)

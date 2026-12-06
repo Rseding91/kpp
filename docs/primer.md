@@ -44,7 +44,7 @@ std::println("x = {}", x);          // WRONG habit: prints `x = {}5`. Text is pi
 | `printf`, `std::cout`, `s += x` | `std::println("x = ", x)`, `s << x` (section 4) |
 | `using namespace std;` | `std::` written out |
 | an unused local, parameter, lambda capture or private field | remove it, leave the parameter unnamed, or keep it with `(void)x;` or `[[maybe_unused]]` |
-| `static` or an anonymous namespace for a file's helper | `private i32 helper() { ... }`; any other top-level name is global to the program, and a second one of that name in another file is an error, a `static` or `const` one too |
+| `static` or an anonymous namespace for a file's helper | `private i32 helper() { ... }` (a `static` there is an error); any other top-level name is global to the program, and a second one of that name in another file is an error, a `const` one too |
 | `f64 ratio = a / b;` of integers | `f64(a) / b` |
 | a `struct` with a private member or a virtual function | `class`: a struct is an all-public value type (constructors and methods are fine) |
 | a function that can reach its end without returning its value | an error: return or throw on every path |

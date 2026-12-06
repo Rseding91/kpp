@@ -1,0 +1,17 @@
+// spec: a top-level declaration is not `static` (kovarex, 2026-12-05: "We have private for file only stuff"): a name of its file is written `private` (design.md 15) and any other top-level name is the program's, so C++'s `static` has nothing to say there, and kpp took it as a global name, silently (a converted source file's static operators were candidates for every file's operators); a function's, a variable's, a template's and an anonymous union's `static` each is an error at the word
+// factorio: 644 in the game's kpp source (2026-12-05: 461 in named namespaces, 181 in zstd's converted C headers), 191 in OpenTTD's conversion: the converter writes private or nothing for each now
+// error: top_level_static_is_error.kpp:8: error: a top-level declaration is not static: write private for a name of its file (design.md 15), or nothing for a global one
+// error: top_level_static_is_error.kpp:9: error: a top-level declaration is not static
+// error: top_level_static_is_error.kpp:10: error: a top-level declaration is not static
+// error: top_level_static_is_error.kpp:11: error: a top-level declaration is not static
+// error: top_level_static_is_error.kpp:12: error: a top-level declaration is not static
+static int twice(int x) { return 2 * x; }
+const static int LIMIT = 3;
+template <typename T> static T half(T x) { return x / 2; }
+[[nodiscard]] static int counter = 0;
+static union { int whole; char bytes[4]; };
+int main()
+{
+  static int calls = 0; // (a local's static is C++'s: one variable for every call)
+  return twice(calls) + half(LIMIT) - 1 + counter + whole;
+}

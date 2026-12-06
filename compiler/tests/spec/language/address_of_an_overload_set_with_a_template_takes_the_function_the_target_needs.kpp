@@ -3,7 +3,7 @@
 template<typename InIt, typename OutIt, typename G>
 OutIt pick([[maybe_unused]] InIt first, [[maybe_unused]] InIt last, OutIt out, [[maybe_unused]] i64 n, [[maybe_unused]] G&& g) { return out; }
 
-static float pick(void* data, int index) { return ((float*)data)[index] * 2.0f; }
+float pick(void* data, int index) { return ((float*)data)[index] * 2.0f; }
 
 float call(float (*f)(void*, int), void* data) { return f(data, 1); }
 

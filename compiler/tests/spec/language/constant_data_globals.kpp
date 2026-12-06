@@ -18,15 +18,15 @@ struct Table
   const char* name;
   double scale;
 };
-static const Point origin{3, 4};
-static const Flags flags = {5, 17, true};
-static const Table table = {{{1, 2}, {5, 6}}, "table", 2.5};
-static int counter = 7;
-static int twice(int v) { return 2 * v; }
-static int* const counterAddress = &counter;
-static int (*const doubler)(int) = &twice;
-static const int numbers[4] = {10, 20, 30, 40};
-static const int* const third = &numbers[2];
+private const Point origin{3, 4};
+private const Flags flags = {5, 17, true};
+private const Table table = {{{1, 2}, {5, 6}}, "table", 2.5};
+private int counter = 7;
+private int twice(int v) { return 2 * v; }
+private int* const counterAddress = &counter;
+private int (*const doubler)(int) = &twice;
+private const int numbers[4] = {10, 20, 30, 40};
+private const int* const third = &numbers[2];
 int main()
 {
   std::println(origin.x, " ", origin.y, " ", flags.a, " ", flags.b, " ", flags.on);

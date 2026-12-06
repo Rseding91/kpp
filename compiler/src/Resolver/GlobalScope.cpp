@@ -1394,9 +1394,9 @@ std::vector<std::string> GlobalScope::topLevelClashes()
     std::vector<std::string> sa = constantSpelling(a);
     return !sa.empty() && sa == constantSpelling(b);
   };
-  // A file-local name (`static`, or in an unnamed namespace) is local to its file in C++ and in
-  // design.md; kpp gives every top-level name one entity, so one that another declaration also
-  // claims is two entities merged: an error until names local to their file are supported.
+  // A name local to its file in C++ (`static`, or in an unnamed namespace) is the program's in kpp, which writes a
+  // file's own names private (design.md 15; a top-level `static` is the parser's error since 2026-12-06), so one that
+  // another declaration also claims is two entities merged: an error, which says to write it private.
   auto clash = [&](const Decl* d, uint32_t symbol, const Decl* other)
   {
     std::string text = whereIs(d) + ": error: '" + std::string(impl->symbols.name(symbol)) + "' is declared here and " +
@@ -1408,7 +1408,7 @@ std::vector<std::string> GlobalScope::topLevelClashes()
     if (other->file->isImported)
       text += "; a C header's names are the program's, rename the program's";
     else if (fileLocal(d) || fileLocal(other))
-      text += "; a name local to its file (static, or in an unnamed namespace) is not supported yet (kpp gives every top-level name one entity), rename one of them";
+      text += "; a name local to its file in C++ (static, or in an unnamed namespace) is the program's in kpp: write private for a name of its file (design.md 15), or rename one of them";
     else
       text += "; top-level names are global, rename one of them";
     out.push_back(text);

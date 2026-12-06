@@ -6,14 +6,14 @@ struct Vec
   double y = 0;
   Vec(const double& x, const double& y) : x(x), y(y) {}
 };
-static double twice(const double& d) { return d * 2; }
-static int64_t widen(const int64_t& v) { return v; }
-static float asFloat(const float& f) { return f; }
-static double withDefault(const double& d = 3) { return d; }
+private double twice(const double& d) { return d * 2; }
+private int64_t widen(const int64_t& v) { return v; }
+private float asFloat(const float& f) { return f; }
+private double withDefault(const double& d = 3) { return d; }
 struct A { int a = 1; };
 struct B { int b = 2; };
 struct C : A, B { int c = 3; };
-static int fromB(const B* const& p) { return p->b; }
+private int fromB(const B* const& p) { return p->b; }
 int main()
 {
   Vec v(0, 7);

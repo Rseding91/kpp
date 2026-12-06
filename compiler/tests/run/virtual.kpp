@@ -2,7 +2,7 @@
 // destructor used through delete, pure virtual methods, and a derived class adding fields.
 extern "C" int printf(const char* format, ...);
 
-static int destroyed = 0;
+private int destroyed = 0;
 
 class Shape
 {

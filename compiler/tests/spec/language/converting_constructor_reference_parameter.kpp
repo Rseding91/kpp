@@ -6,8 +6,8 @@ public:
   implicit Constant(const double& value) : value(value) {}
   double value;
 };
-static double get(Constant c) { return c.value; }
-static double byRef(const double& d) { return d; }
+private double get(Constant c) { return c.value; }
+private double byRef(const double& d) { return d; }
 int main()
 {
   int two = 2;

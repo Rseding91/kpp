@@ -41,6 +41,10 @@ struct ParsedFile
   // their neighbours. Not sorted; a speculative parse may repeat one. Offsets, as a test's tokens
   // are spliced.
   std::vector<uint32_t> kppWords;
+  // The token of each `static` word of a declaration at namespace scope, an error (design.md 15: a file's own names
+  // are private, the others the program's): the converter's last pass drops those it left (ProgramPasses.inl's
+  // withTopLevelStaticsDropped).
+  std::vector<uint32_t> topLevelStatics;
   // A test or a suite in it, parsed (--tests) or skipped: the language server checks a program whose
   // own files have one with --tests (docs/ide.md). A test declaration alone is none (the game's
   // ReleaseAssert.kpp has one, and its cell is no test build).

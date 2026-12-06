@@ -7,7 +7,7 @@ struct Reg
   const char* name;
   int (*open)(int);
 };
-static const Reg loadedlibs[] = {{"base", luaopenBase}, {"math", luaopenMath}, {nullptr, nullptr}};
+private const Reg loadedlibs[] = {{"base", luaopenBase}, {"math", luaopenMath}, {nullptr, nullptr}};
 int main()
 {
   for (const Reg* r = loadedlibs; r->open; ++r)

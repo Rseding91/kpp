@@ -12,7 +12,7 @@ union enum State
 {
   { {Walk, Walking}, {Rest, Resting} }
 };
-static constexpr size_t RestIndex = 1;
+private constexpr size_t RestIndex = 1;
 static_assert(std::isSame<std::VariantAlternative<0, State>, Walking>);
 static_assert(std::isSame<std::VariantAlternative<RestIndex, State>, Resting>);
 int main()

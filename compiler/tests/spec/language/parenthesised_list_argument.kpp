@@ -8,7 +8,7 @@ public:
   implicit Widths(const std::Vector<Item>& data) : data(data) {}
   std::Vector<Item> data;
 };
-static int first(const Widths& w) { return w.data[0].minimalWidth; }
+private int first(const Widths& w) { return w.data[0].minimalWidth; }
 int main()
 {
   Widths parenthesised = Widths(std::Vector<Widths::Item>{{120, 0}});

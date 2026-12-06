@@ -1,7 +1,7 @@
 // spec: importing C standard headers and using their functions, types and callbacks (qsort)
 extern "C" import "stdlib.h";
 extern "C" import "string.h";
-static int compareInts(const void* a, const void* b) { return *(const int*)a - *(const int*)b; }
+private int compareInts(const void* a, const void* b) { return *(const int*)a - *(const int*)b; }
 int main()
 {
   int values[] = {4, 1, 3, 2};

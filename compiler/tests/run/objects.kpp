@@ -5,7 +5,7 @@ extern "C" void* malloc(unsigned long long size);
 extern "C" void free(void* p);
 extern "C" void* memcpy(void* dst, const void* src, unsigned long long size);
 
-static int liveBuffers = 0;
+private int liveBuffers = 0;
 
 struct Buffer
 {

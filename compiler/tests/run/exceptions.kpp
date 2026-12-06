@@ -3,7 +3,7 @@
 // a handler, return and break out of a handler, exceptions crossing several frames.
 extern "C" int printf(const char* format, ...);
 
-static int live = 0;
+private int live = 0;
 
 struct Tracker
 {

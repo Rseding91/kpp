@@ -13,8 +13,8 @@ public:
 };
 using Fast = Flag<class FastTag>;
 using Loud = Flag<class LoudTag>;
-static int pick(Fast) { return 1; }
-static int pick(Loud) { return 2; }
+private int pick(Fast) { return 1; }
+private int pick(Loud) { return 2; }
 struct Settings
 {
   template<typename... Args>

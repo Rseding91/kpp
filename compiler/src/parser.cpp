@@ -2488,6 +2488,47 @@ namespace
       expect(P::RBrace, "expected '}' closing if constexpr");
     }
 
+    // A declaration at namespace scope is not static (kovarex, 2026-12-05: "We have private for file only stuff"): a
+    // file's own names are private (design.md 15), a suite's are its own (8.7), a namespace's and C's are the program's.
+    // kpp took C++'s `static` there as a global name, silently (OpenTTD's static operators, converted with it, were
+    // candidates for every file's operators). The declarations parsed from `start` (scratch from `mark`); the error is
+    // at the word, the first `static` of the declaration's tokens outside its parentheses, brackets and braces (its
+    // specifiers, after a template header, attributes or a `when`'s condition), whose token goes to
+    // ParsedFile::topLevelStatics: the converter's last pass drops those its conversion left (withTopLevelStaticsDropped).
+    // Once per declaration: those of an if constexpr's or extern "C"'s block were their own parseDeclaration's, which
+    // checked them (staticsChecked) before the block's.
+    void checkNamespaceStatic(Scope scope, size_t mark, uint32_t start)
+    {
+      if (!isKpp() || scope != Scope::Namespace || inRecovery)
+        return;
+      Decl* d = nullptr;
+      for (size_t i = mark; i < scratch.size(); ++i)
+        if (Decl* each = static_cast<Decl*>(scratch[i]);
+            (each->flags & DF_Static) && !(each->flags & DF_Friend) && staticsChecked.insert(each).second && !d)
+          d = each;
+      if (!d)
+        return;
+      uint32_t keyword = start;
+      for (int depth = 0; keyword < pos && !(depth == 0 && toks[keyword].is(Kw::static_)); ++keyword)
+        if (toks[keyword].is(P::LParen) || toks[keyword].is(P::LBracket) || toks[keyword].is(P::LBrace))
+          ++depth;
+        else if (toks[keyword].is(P::RParen) || toks[keyword].is(P::RBracket) || toks[keyword].is(P::RBrace))
+          --depth;
+      if (keyword < pos)
+        out.topLevelStatics.push_back(keyword);
+      else
+        keyword = d->token; // (no word of its own: said at the declaration)
+      out.diagnostics.push_back({keyword, (d->flags & DF_ExternC) ? "a declaration of C linkage is not static: C's names are the program's "
+                                                                    "(write nothing, or private outside extern \"C\" for a name of its file)"
+                                          : inSuite && currentParent == suiteParent
+                                            ? "a suite's declaration is not static: its names are its own already, seen by its tests "
+                                              "(design.md 8.7), write nothing"
+                                          : currentParent ? "a namespace's declaration is not static: its names are global, write nothing "
+                                                            "(private is for a file's top-level declarations)"
+                                                          : "a top-level declaration is not static: write private for a name of its file "
+                                                            "(design.md 15), or nothing for a global one"});
+    }
+
     void parseDeclaration(Scope scope)
     {
       DepthGuard guard(*this);
@@ -2552,6 +2593,7 @@ namespace
             out.diagnostics.push_back({d->token, "a private declaration declares a name of its file: no namespace, import or extern \"C\""});
           d->filePrivate = true;
         }
+      checkNamespaceStatic(scope, mark, start);
       if (inRecovery)
       {
         scratch.resize(mark);
@@ -6311,11 +6353,15 @@ namespace
       {
         // Format mode: the declarations as written, no namespace or registration.
         advance();
-        bool savedInTest = inTest;
-        inTest = true;
+        bool savedInTest = inTest, savedInSuite = inSuite;
+        const Decl* savedSuiteParent = suiteParent;
+        inTest = inSuite = true;
+        suiteParent = currentParent;
         while (!at(P::RBrace) && !at(TokenKind::End))
           parseDeclaration(Scope::Namespace);
         inTest = savedInTest;
+        inSuite = savedInSuite;
+        suiteParent = savedSuiteParent;
         expect(P::RBrace, "expected '}' to close the suite");
         return;
       }
@@ -6346,11 +6392,15 @@ namespace
       currentSuite = &suite;
       size_t mark = scratch.size();
       // Everything declared in a suite is test code (design.md 8.7): check and require are statements.
-      bool savedInTest = inTest;
-      inTest = true;
+      bool savedInTest = inTest, savedInSuite = inSuite;
+      const Decl* savedSuiteParent = suiteParent;
+      inTest = inSuite = true;
+      suiteParent = ns;
       while (!at(P::RBrace) && !at(TokenKind::End))
         parseDeclaration(Scope::Namespace);
       inTest = savedInTest;
+      inSuite = savedInSuite;
+      suiteParent = savedSuiteParent;
       ns->decls = makeSpan<Decl*>(mark);
       currentSuite = savedSuite;
       currentParent = savedParent;
@@ -10199,6 +10249,11 @@ namespace
     std::vector<std::pair<ParamDecl*, FunctionDecl*>> defaultArgumentFunctions;
     std::unordered_set<uint32_t> testBodies; // The '{' of the bodies spliceAround wrote around (a test's).
     ParsedFile::TestSuite* currentSuite = nullptr; // The suite being parsed (design.md 8.7).
+    // In a suite's block, in roles mode too, and the parent of its own declarations there (not a namespace's in it):
+    // checkNamespaceStatic's message.
+    bool inSuite = false;
+    const Decl* suiteParent = nullptr;
+    std::unordered_set<const Decl*> staticsChecked; // The static declarations checkNamespaceStatic has seen.
     // The test-related declarations parsed so far in this file, by name (testSuffix): a count of their own, so that a test added,
     // removed or renamed leaves the others' names as they were (a compile server's build adds and removes the test alone).
     std::unordered_map<std::string, uint32_t> testNames;

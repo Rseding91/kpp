@@ -18,8 +18,8 @@ struct Size
 	i32 value;
 };
 
-static const Size _size_small{3 + (0)};
-static const Size _size_large{3 + (2)};
+const Size _size_small{3 + (0)};
+const Size _size_large{3 + (2)};
 
 i32 CmdBuild(i32 x) { return x + 1; }
 i32 CmdRemove(i32 x) { return x - 1; }

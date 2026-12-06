@@ -3140,6 +3140,22 @@ As built (thread A, 2026-11-01; specs `kpp/private_*`):
 - Only in the global namespace: `private` inside a namespace is an error ("private is for a file's
   top-level declarations, not a namespace's"; the game's 7 anonymous namespaces are all at file
   scope), and so is a private namespace, import or `extern "C"` declaration.
+- A declaration at namespace scope is never `static` (kovarex, 2026-12-05: "Does static on a global function make
+  even sense in kpp? We have private for file only stuff.", and "Agreed" to the error; built 2026-12-06). At the
+  top level the word is "a top-level declaration is not static: write private for a name of its file (design.md
+  15), or nothing for a global one", in a namespace "a namespace's declaration is not static: its names are
+  global, write nothing (private is for a file's top-level declarations)", in a test suite "a suite's declaration
+  is not static: its names are its own already, seen by its tests (design.md 8.7), write nothing", and with C
+  linkage "a declaration of C linkage is not static: C's names are the program's (write nothing, or private outside
+  extern "C" for a name of its file)", each at the word, also after a template header, attributes or a `when`'s
+  condition, and once for a declaration in a declaration-scope `if constexpr` or `extern "C"` block. Until then kpp
+  took the word there as nothing, silently: the name was the program's (a suite's, the suite's), where C++ keeps it
+  to its translation unit (OpenTTD's converted static operators were candidates for every file's operators,
+  2026-12-02). A class's static members and a function's static locals are C++'s. The converter writes private or
+  drops the word (below). The game's 792 (kpp branch: 465 in namespaces, 285 at the top level, 42 in suites, every
+  `when` and `if constexpr` branch read) went in wube/kpp-factorio, the word dropped. Specs
+  kpp/top_level_static_is_error, kpp/static_in_a_namespace_is_error, kpp/static_in_a_suite_is_error,
+  kpp/static_with_c_linkage_is_error.
 - A file's private names are a scope of their own. A lookup made for the file (from its functions,
   its global classes' members, its namespaces' functions, and `::name`) finds them before the
   global scope, so they hide a global or standard-library name of the same spelling there. A global
@@ -3260,14 +3276,25 @@ As converted (thread C, 2026-11-02; the C libraries' harnesses byte-identical):
   the private one (2026-12-01, above: until then they found the private overload alone, an error, as OpenTTD's
   settings.cpp `GetSettingFromName(name)` beside its static GetSettingFromName(name, settings)).
 - Not yet: declarations the converter's parse does not read (zstd_compress.c's
-  ZSTD_encodeSequences family, after a parse error at `FSE_CTable const*`), which keep their
-  `static`.
+  ZSTD_encodeSequences family, after a parse error at `FSE_CTable const*`), which are not made
+  private: the last pass drops their `static` (below), and their names stay global.
 - A source file's own declaration of a function that the program defines nowhere with its parameters, and that the
   file never names again, goes (2026-12-02): C++ sees it in that translation unit only, where nothing calls it (a call
   would not link), and in kpp every file would see it beside the program's function of its name. OpenTTD's
   dedicated_v.cpp declares `extern bool SafeLoad(..., struct LoadFilter *lf = nullptr);`, which openttd.cpp defines
   with a std::shared_ptr<LoadFilter>: openttd.cpp's two calls were ambiguous between the two. One the file names
   stays, as before.
+- The conversion's last pass over each output file's text (2026-12-06, ProgramPasses.inl's
+  withTopLevelStaticsDropped, before an override's hand-written part is appended) drops every `static` at namespace
+  scope the conversion left, which kpp now refuses (above): the text is parsed as kpp, both sides of every `when` and
+  declaration-scope `if constexpr` read, and the parser's words of the error go. One a macro's use writes (OpenTTD's
+  AIRPORT_GENERIC, squirrel's SINGLE_ARG_FUNC), one in a declaration the C++ parse did not read (its
+  table/*_land.h rows by TILE_SEQ_LINE, 160), one in a named namespace, a header's, a template's whose header has a
+  default argument (dropStatic stopped at its `=`; the declaration was written private beside it), a C header's.
+  The name stays global, as kpp took it while the word was ignored there, so the conversion's code is what it was;
+  the report counts them ("statics at namespace scope the conversion left, dropped"): 191 in OpenTTD's Linux
+  server's conversion (kovarex/OpenTTD c51da066), which checks and builds its IR with no error as before.
+  cppinput case statics_the_conversion_leaves_lose_the_word.
 
 ### 16. Library scopes: qualified by default, a library may be unscoped (decided 2026-11-01)
 
@@ -4874,21 +4901,21 @@ extended to the library.
   both packages and both locations:
   `error: 'Pair' is declared in Program > Tests (tests/pair.kpp:3) and in Standard Library >
   Utility (stdlib/core/Utility.kpp:12); top-level names are global, rename one of them`.
-  Overloads of a function are not a clash (they are one name, as in C++), and neither are
-  `static` functions or names in an unnamed namespace, which are local to their file.
+  Overloads of a function are not a clash (they are one name, as in C++), and neither are two
+  files' `private` names (section 15), which are local to their file.
 - Checked between the program's own files too: two files declaring one name, or a variable and a
   function of one name, are the same error, at the later file (they were silently one entity: two
   files' `int total` were one variable). Two declarations that are one entity are no clash: one
   type named twice (`typedef struct Cell {...} Cell;`, an alias written in two files), one constant
   written alike in two files with no other name in it (`const auto M_1_2_PI = 0.159...;`, a macro of
   the game's and one of Lua's), a variable template's partial specialisation.
-- Names local to their file are not implemented yet: the resolver and the code generator give
-  every top-level name one entity, so a `static` variable or a name in an unnamed namespace that
-  another declaration also claims (another file's, or the standard library's `empty`) is an error,
-  "a name local to its file ... is not supported yet", until they are. (`static` functions of one
-  name are one overload set; two of them with the same parameters are "defined twice".) The
-  converted game has none. A build with a clash generates no code: lookup takes the name as one
-  of the two, and what codegen made of that was only the clash's echo.
+- A name local to its file in C++ is the program's in kpp unless it is written `private` (section 15): a
+  name in an unnamed namespace that another declaration also claims (another file's, or the standard library's
+  `empty`) is an error, "a name local to its file in C++ (static, or in an unnamed namespace) is the program's in
+  kpp: write private for a name of its file (design.md 15), or rename one of them" (until 2026-12-06 "... is not
+  supported yet", from before `private`; a top-level `static` is the parser's error since then, section 15). A
+  build with a clash generates no code: lookup takes the name as one of the two, and what codegen made of that was
+  only the clash's echo.
 - This settles the open question "Library names and program names share one global scope" with
   the "distinct names" option, made into a rule the compiler checks instead of a convention. It
   also replaces the `kpp::` namespace floated in the Speed-test prototype thread: that one needs

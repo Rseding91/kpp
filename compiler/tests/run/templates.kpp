@@ -5,7 +5,7 @@ extern "C" void* malloc(unsigned long long size);
 extern "C" void free(void* p);
 extern "C" void* memcpy(void* dst, const void* src, unsigned long long size);
 
-static int allocations = 0;
+private int allocations = 0;
 
 template<typename T>
 struct Sequence

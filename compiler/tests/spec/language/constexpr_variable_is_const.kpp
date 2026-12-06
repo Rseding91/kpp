@@ -7,10 +7,10 @@ struct Plain
   static constexpr int count = 3;
   static constexpr int limits[] = {1, 2};
 };
-static int kind(int&) { return 1; }
-static int kind(const int&) { return 2; }
-static int kind(double&) { return 3; }
-static int kind(const double&) { return 4; }
+private int kind(int&) { return 1; }
+private int kind(const int&) { return 2; }
+private int kind(double&) { return 3; }
+private int kind(const double&) { return 4; }
 int main()
 {
   constexpr double half = 0.5;

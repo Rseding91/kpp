@@ -1,0 +1,26 @@
+// spec: a suite's declaration is not `static` either: a suite's names are its own already, seen by its tests (design.md 8.7), and `private` is for a file's top-level declarations only; kpp took C++'s `static` there as nothing, silently; one in an if constexpr block of the suite is said once
+// factorio: 42 in the game's test suites (2026-12-06: TestLuaEquals 7, TestHeatBuffer 4, TestUndoRedoTiles 3, ...)
+// kpp: --tests
+// error: static_in_a_suite_is_error.kpp:11: error: a suite's declaration is not static: its names are its own already, seen by its tests (design.md 8.7), write nothing
+// error: static_in_a_suite_is_error.kpp:15: error: a suite's declaration is not static
+// error: static_in_a_suite_is_error.kpp:18: error: a namespace's declaration is not static
+struct Position { i32 x = 0; i32 y = 0; };
+
+suite Undo
+{
+  static const Position center{3, 3};
+
+  if constexpr (true)
+  {
+    static i32 checks = 0;
+  }
+
+  namespace corners { static const Position origin{0, 0}; }
+
+  test Moves
+  {
+    check(center.x == 3);
+  }
+}
+
+i32 main() { return 0; }

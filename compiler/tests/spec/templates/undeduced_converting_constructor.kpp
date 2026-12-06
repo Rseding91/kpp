@@ -6,10 +6,10 @@ public:
   virtual ~Widget() {}
   int id = 0;
 };
-static int collapsible([[maybe_unused]] std::UniquePtr<Widget> collapsed, [[maybe_unused]] std::UniquePtr<Widget> expanded) { return 1; }
-static int collapsible([[maybe_unused]] std::UniquePtr<Widget> expanded) { return 2; }
-static int collapsible([[maybe_unused]] const std::String& collapsed, [[maybe_unused]] std::UniquePtr<Widget> expanded) { return 3; }
-static int collapsible([[maybe_unused]] std::String&& collapsed, [[maybe_unused]] std::UniquePtr<Widget> expanded) { return 4; }
+private int collapsible([[maybe_unused]] std::UniquePtr<Widget> collapsed, [[maybe_unused]] std::UniquePtr<Widget> expanded) { return 1; }
+private int collapsible([[maybe_unused]] std::UniquePtr<Widget> expanded) { return 2; }
+private int collapsible([[maybe_unused]] const std::String& collapsed, [[maybe_unused]] std::UniquePtr<Widget> expanded) { return 3; }
+private int collapsible([[maybe_unused]] std::String&& collapsed, [[maybe_unused]] std::UniquePtr<Widget> expanded) { return 4; }
 int main()
 {
   bool loaded = true;

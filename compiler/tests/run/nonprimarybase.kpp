@@ -28,7 +28,7 @@ struct Holder : Targeter
   void set(T* t) { this.attachTo(t); }
 };
 
-static int tagOf(const Base* b) { return b->tag; }
+private int tagOf(const Base* b) { return b->tag; }
 
 int main()
 {

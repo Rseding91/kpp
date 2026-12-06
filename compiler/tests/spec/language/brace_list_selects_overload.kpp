@@ -7,13 +7,13 @@ struct Named
   std::String name;
   int count;
 };
-static int pick(Pos) { return 1; }
-static int pick(Named) { return 2; }
-static int pick(std::Vector<std::String>) { return 3; }
-static int take(const Pos&) { return 4; }
-static int take(Pos&&) { return 5; }
-static int scalar(int value) { return value; }
-static int scalar(Named) { return -1; }
+private int pick(Pos) { return 1; }
+private int pick(Named) { return 2; }
+private int pick(std::Vector<std::String>) { return 3; }
+private int take(const Pos&) { return 4; }
+private int take(Pos&&) { return 5; }
+private int scalar(int value) { return value; }
+private int scalar(Named) { return -1; }
 int main()
 {
   std::println(pick(Pos{1, 2}), " ", pick(Named{std::String("a"), 2}), " ", pick(Named{"a", 2}), " ", pick(std::Vector<std::String>{std::String("a"), std::String("b"), std::String("c")}));

@@ -88,9 +88,11 @@ const int limit = 2;   // error: top-level names are global
 ### `private` makes a name local to its file (built)
 
 - **C++:** file-level `static` and anonymous namespaces.
-- **kpp:** `private` before a top-level declaration. Neither `static` nor an anonymous namespace makes
-  a name local: two files' `static int helper()` are "defined twice". `private` works in the global
-  namespace only; inside a namespace it is an error. A private function overloads the global functions of its
+- **kpp:** `private` before a top-level declaration. A declaration at namespace scope is never `static`: the
+  word is an error that says to write `private` for a name of its file, or nothing for a global one (in a
+  namespace, or with C linkage, nothing: kovarex, 2026-12-05); until 2026-12-06 kpp took it as nothing, so the
+  name was global, silently. An anonymous namespace makes no name local: two files' names in one are a clash.
+  `private` works in the global namespace only; inside a namespace it is an error. A private function overloads the global functions of its
   name in its file's calls, as a static one does those its headers declare, but a call it takes that a global
   one takes better is an error, where C++ calls the global one if the file includes it: kpp sees every file's
   global names, so it cannot tell. A library template's instance made in a file does not see that file's private
@@ -99,7 +101,8 @@ const int limit = 2;   // error: top-level names are global
   kovarex, 2026-12-05).
 - **Why:** one word for every kind of declaration, and C's many reused static names convert directly.
 - **See:** [design 15][d15]; specs `kpp/private_names_of_two_files_do_not_clash`,
-  `kpp/private_name_from_another_file_is_error`, `kpp/private_operators_of_two_files`,
+  `kpp/private_name_from_another_file_is_error`, `kpp/top_level_static_is_error`,
+  `kpp/static_in_a_namespace_is_error`, `kpp/private_operators_of_two_files`,
   `kpp/private_function_taking_a_call_a_global_function_takes_better_is_error`,
   `kpp/private_operator_of_a_global_class_in_an_instance_made_in_its_file_is_error`.
 

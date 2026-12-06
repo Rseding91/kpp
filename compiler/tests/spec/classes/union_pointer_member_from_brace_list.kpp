@@ -19,7 +19,7 @@ struct TValue
   int tt_;
 };
 const TValue nilObject = {{nullptr}, 0};
-static const TValue dummy = {{nullptr}, 3};
+private const TValue dummy = {{nullptr}, 3};
 int main()
 {
   TValue local = {{nullptr}, 5};

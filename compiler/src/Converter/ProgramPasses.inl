@@ -226,6 +226,58 @@ static void noteNotEqualsAcross(const std::string& text, NotEqualsAcross& across
   collect(parsed.decls);
 }
 
+// A declaration at namespace scope is never static in kpp (design.md 15, kovarex 2026-12-05: "We have private for file
+// only stuff"): the conversion writes a source file's own static names private (FileConverterC.inl's writePrivate) and
+// drops a header's `static`; one it left (a declaration a macro writes, one its parse did not read, one in a named
+// namespace, a template's whose header has a default argument) loses the word here, the last pass over an output
+// file's text, which is parsed as kpp with both sides of every `when` and declaration-scope `if constexpr` read
+// (format mode): its name is global, as kpp took it while the word was allowed there and ignored.
+static std::string withTopLevelStaticsDropped(const std::string& text, Counts& counts)
+{
+  if (text.find("static") == std::string::npos)
+    return text;
+  SymbolTable symbols;
+  LexResult lexed = lex(text, symbols);
+  std::vector<uint8_t> roles(text.size() + 1, 0);
+  ParsedFile parsed;
+  parsed.formatRoles = &roles;
+  parseFile(lexed.tokens, text, symbols, parsed, Dialect::KppSource);
+  if (parsed.topLevelStatics.empty())
+    return text;
+  std::vector<uint32_t> offsets;
+  for (uint32_t t : parsed.topLevelStatics)
+    offsets.push_back(lexed.tokens[t].offset);
+  std::sort(offsets.begin(), offsets.end());
+  offsets.erase(std::unique(offsets.begin(), offsets.end()), offsets.end());
+  std::string out;
+  size_t from = 0;
+  for (uint32_t offset : offsets)
+  {
+    if (text.compare(offset, 6, "static") != 0 || offset < from)
+      continue;
+    // (the word and the blanks after it; a line it leaves blank goes with it)
+    size_t end = offset + 6;
+    while (end < text.size() && (text[end] == ' ' || text[end] == '\t'))
+      ++end;
+    size_t lineStart = offset;
+    while (lineStart > from && (text[lineStart - 1] == ' ' || text[lineStart - 1] == '\t'))
+      --lineStart;
+    if ((lineStart == 0 || text[lineStart - 1] == '\n') && (end == text.size() || text[end] == '\n' || text[end] == '\r'))
+    {
+      offset = uint32_t(lineStart);
+      while (end < text.size() && text[end] != '\n')
+        ++end;
+      if (end < text.size())
+        ++end;
+    }
+    out.append(text, from, offset - from);
+    from = end;
+    counts.add("statics at namespace scope the conversion left, dropped (their names global, as kpp took them)");
+  }
+  out.append(text, from, std::string::npos);
+  return out;
+}
+
 // `a != b` is only ever `!(a == b)` (design.md 4, kovarex 2026-11-09): a declared operator!= that returns bool goes
 // where it provably is the negation of the class's ==, so that the checker's coming error finds none and no call
 // changes meaning. On an output file's text, after resolveInlineBodies (an out-of-line body is at its declaration):

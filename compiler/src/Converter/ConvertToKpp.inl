@@ -4054,6 +4054,8 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
       text = withTestDeclarationsMarked(std::move(text), total, true);
     else if (convertNativeTests && key.rfind("tests/", 0) == 0)
       text = withTestDeclarationsMarked(withLocalChecksRenamed(std::move(text), total), total);
+    // (the last pass over the converted text, not over the hand-written part an override appends: kpp says its own)
+    text = withTopLevelStaticsDropped(text, total);
     if (ov)
     {
       // The hand-written part: appended, its definitions replaced the converted ones above.

@@ -7,7 +7,7 @@ struct Holder
   static constexpr std::Array accessors = { &S::a, &S::b };
   static constexpr auto limit = 7;
 };
-static constexpr std::Array numbers = { 4, 5, 6 };
+private constexpr std::Array numbers = { 4, 5, 6 };
 int main()
 {
   constexpr std::Array local = { 1, 2, 3 };

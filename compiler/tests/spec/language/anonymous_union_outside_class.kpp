@@ -1,5 +1,5 @@
-// spec: an anonymous union in a function or a namespace, `union { int a; char b; };`: its members' names are the union's members, one storage (a written, b read), an anonymous struct inside it too, `static union { ... };` at namespace scope; until 2026-11-06 the names were undeclared in a function, and a namespace's were "a member used outside a method"
-static union
+// spec: an anonymous union in a function or a namespace, `union { int a; char b; };`: its members' names are the union's members, one storage (a written, b read), an anonymous struct inside it too, `private union { ... };` at a file's top level (C++'s `static union`); until 2026-11-06 the names were undeclared in a function, and a namespace's were "a member used outside a method"
+private union
 {
   int whole;
   unsigned char bytes[4];

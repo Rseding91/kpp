@@ -1,8 +1,8 @@
 // spec: kpp functions as C callbacks (function pointers with C signatures) and C function pointers stored in kpp
 typedef int (*BinaryOp)(int, int);
-static int add(int a, int b) { return a + b; }
-static int mul(int a, int b) { return a * b; }
-static int apply(BinaryOp op, int a, int b) { return op(a, b); }
+private int add(int a, int b) { return a + b; }
+private int mul(int a, int b) { return a * b; }
+private int apply(BinaryOp op, int a, int b) { return op(a, b); }
 struct Table { BinaryOp ops[2]; };
 int main()
 {

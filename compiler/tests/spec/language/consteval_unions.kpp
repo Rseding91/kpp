@@ -42,7 +42,7 @@ constexpr int stored()
   s.value = 7;
   return s.value;
 }
-static constexpr Navigation navigation = { { .closest = Zoom(Zoom::Scale(2)), .furthest = Zoom(Zoom::Distance(4, 8)) }, true };
+private constexpr Navigation navigation = { { .closest = Zoom(Zoom::Scale(2)), .furthest = Zoom(Zoom::Distance(4, 8)) }, true };
 static_assert(Small().chars[15] == 3 && Small(9).length == 9 && Small(9).capacity == 5);
 static_assert(stored() == 7);
 static_assert(navigation.zooms.closest.data.tag() == Zoom::Data::ByScale && navigation.zooms.furthest.data.tag() == Zoom::Data::ByDistance);

@@ -9,7 +9,7 @@ struct Tracker
   Tracker(Tracker&&) { ++live; }
   ~Tracker() { --live; }
 };
-static void store(std::Function<void()> f) { f(); }
+private void store(std::Function<void()> f) { f(); }
 int main()
 {
   {

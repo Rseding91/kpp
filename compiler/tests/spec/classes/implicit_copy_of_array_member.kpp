@@ -33,7 +33,7 @@ struct Tracked
 struct Three { Tracked items[3]; };
 struct Grid { Tracked cells[2][2]; };
 struct Many { Tracked items[20]; };
-static Three make()
+private Three make()
 {
   Three t;
   t.items[0] = Tracked(1);

@@ -1,0 +1,11 @@
+// spec: a declaration of C linkage is not `static`: its name is the program's, as C's names are, and a name of its file (`private`, design.md 15) has no C linkage (kpp/private_variable_in_extern_c_is_error), so the error says to write nothing, or private outside extern "C"
+// factorio: none in the game's kpp source; the converter closes an `extern "C" { }` block around a C++ file's static declarations and writes them private (FileConverterC.inl's writePrivate)
+// error: static_with_c_linkage_is_error.kpp:6: error: a declaration of C linkage is not static: C's names are the program's (write nothing, or private outside extern "C" for a name of its file)
+extern "C"
+{
+  static int counter = 5;
+}
+int main()
+{
+  return counter - 5;
+}

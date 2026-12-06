@@ -9,7 +9,7 @@ struct Undo
 };
 struct Shape { int sides = 3; };
 struct Square : Shape { Square() { this.sides = 4; } };
-static std::Optional<Undo> merge(const std::Optional<Undo>& first, const std::Optional<Undo>& second)
+private std::Optional<Undo> merge(const std::Optional<Undo>& first, const std::Optional<Undo>& second)
 {
   return first && second ? Undo(first->start, second->end) : first ? first : second;
 }

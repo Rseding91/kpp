@@ -1,10 +1,10 @@
 // Each name here is declared again in b.kpp: two entities of one top-level name, an error at the
-// second (docs/design.md, "One global scope, so clashes are errors"). A static name and one in an
-// unnamed namespace are local to their file in C++, which kpp does not support yet: an error too,
-// where they were one variable that both files read.
+// second (docs/design.md, "One global scope, so clashes are errors"). A name in an unnamed namespace is
+// local to its file in C++ and the program's in kpp: an error too, where they were one variable that
+// both files read. Two files' private names (counter, design.md 15) never clash.
 int total = 1;
 struct Crate { int v = 1; };
 int measure() { return 1; }
-static int counter = 1;
+private int counter = 1;
 namespace { int depth = 10; }
 int useA() { return total + Crate{}.v + measure() + counter + depth; }

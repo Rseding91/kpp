@@ -12,8 +12,8 @@ template<class T>
 struct Holder : Flag<T> {};
 struct Shape {};
 struct Square : Shape {};
-static int pick(const Flag<DragTag>*) { return 1; }
-static int pick(const Flag<BeltTag>*) { return 2; }
+private int pick(const Flag<DragTag>*) { return 1; }
+private int pick(const Flag<BeltTag>*) { return 2; }
 int main()
 {
   static_assert(!std::isBaseOf<Flag<BeltTag>, Flag<DragTag>>);
