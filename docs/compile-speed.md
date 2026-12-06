@@ -992,7 +992,13 @@ before relying on the recorded uses.
   too and fails it on any difference (incremental.ps1, servers.ps1, watchstress.ps1 set it). The
   game's edit build listed its 3,500 files in 37 to 68 ms, about 1 ms watched; watchstress.ps1: 500
   rounds of a write and a server build at once, every processor busy (idle-priority spinners), and 150
-  with a normal-priority spinner per processor: none stale and none missed.
+  with a normal-priority spinner per processor: none stale and none missed. Linux, macOS and FreeBSD have no
+  watch yet: each build lists every root, its stamps appended to those of the roots before it. Until 2026-12-06
+  each root's listing cleared them first, so a build's stamps were the program's alone beside paths that begin
+  with the standard library's, and a file's text came from the kept build by the stamp of the file as many places
+  after it as the standard library has files: an edit to a program of more files than that was replayed as
+  unchanged, silently (kovarex/OpenTTD's 1,172 files, every edit missed); ci.yml's linux_host and macos_host build
+  a program of 500 files after such an edit.
 - **3a** (resolver thread, landed): a request whose inputs are all as the previous build's is
   answered with that build's stdout, stderr and exit code, nothing built. The inputs: every
   source file's path and text (the stdlib's and the configuration's included), the environment

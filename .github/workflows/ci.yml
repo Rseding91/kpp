@@ -871,6 +871,23 @@ jobs:
           "$kpp" --stop-server --exe app main.kpp | grep -q "compile server stopped"
           "$kpp" --stop-server --exe app main.kpp | grep -q "no compile server runs for these arguments"
 
+      # The compile server on Linux with a program of more files than the standard library: an edit to its first file, of the
+      # same size, is built each time (until 2026-12-06 a POSIX server's listing kept its last root's stamps alone, beside
+      # paths that begin with the standard library's, so a file's text came from the kept build by the stamp of the
+      # file as many places after it as the standard library has files: the edit was replayed as unchanged).
+      - name: the compile server, a program of many files
+        run: |
+          mkdir -p /tmp/many/src && cd /tmp/many
+          kpp="$GITHUB_WORKSPACE/compiler/build/kpp"
+          for i in $(seq 1 500); do printf 'i32 value%d() { return %d; }\n' "$i" "$i" > "src/f$i.kpp"; done
+          printf 'i32 main()\n{\n  std::println(word(), " ", value250());\n  return 0;\n}\n' > src/main.kpp
+          for text in one two one; do
+            printf 'std::StringView word() { return "%s"; }\n' "$text" > src/a.kpp
+            "$kpp" --server --exe app src > build.log
+            [ "$(./app)" = "$text 250" ] || { echo "after a.kpp became \"$text\" the program printed \"$(./app)\""; exit 1; }
+          done
+          "$kpp" --stop-server --exe app src | grep -q "compile server stopped"
+
       # The compile server's crash report on Linux: a request with KPP_SERVER_CRASH_TEST=1 crashes the
       # server on purpose; its client says so and builds in its own process; the server's log has the
       # signal and a stack naming the function that crashed.
@@ -1526,6 +1543,23 @@ jobs:
           grep -q "no input changed, the previous build's output sent again" "$logs"/*.log
           grep -q "incremental:" "$logs"/*.log
           "$kpp" --stop-server --exe app main.kpp | grep -q "compile server stopped"
+
+      # The compile server on macOS with a program of more files than the standard library: an edit to its first file, of the
+      # same size, is built each time (until 2026-12-06 a POSIX server's listing kept its last root's stamps alone, beside
+      # paths that begin with the standard library's, so a file's text came from the kept build by the stamp of the
+      # file as many places after it as the standard library has files: the edit was replayed as unchanged).
+      - name: the compile server, a program of many files
+        run: |
+          mkdir -p /tmp/many/src && cd /tmp/many
+          kpp="$GITHUB_WORKSPACE/compiler/build/kpp"
+          for i in $(seq 1 500); do printf 'i32 value%d() { return %d; }\n' "$i" "$i" > "src/f$i.kpp"; done
+          printf 'i32 main()\n{\n  std::println(word(), " ", value250());\n  return 0;\n}\n' > src/main.kpp
+          for text in one two one; do
+            printf 'std::StringView word() { return "%s"; }\n' "$text" > src/a.kpp
+            "$kpp" --server --exe app src > build.log
+            [ "$(./app)" = "$text 250" ] || { echo "after a.kpp became \"$text\" the program printed \"$(./app)\""; exit 1; }
+          done
+          "$kpp" --stop-server --exe app src | grep -q "compile server stopped"
 
       - name: the language server
         run: python3 compiler/tests/lsp_smoke.py

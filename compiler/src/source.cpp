@@ -370,12 +370,16 @@ std::vector<std::filesystem::path> collectFilesWatched(const std::filesystem::pa
   return give(w);
 }
 #else
-// No watch on POSIX yet (inotify, kqueue): a compile server, whose builds alone list through it, is
-// Windows-only so far (host::compileServer). The listing is collectFiles', with its stamps.
+// No watch on POSIX yet (inotify, kqueue): a compile server's listing there is collectFiles', with its stamps,
+// appended to those of the roots listed before it as Windows' watched listing appends them (give), so that stamps[i]
+// stays paths[i]'s. Until 2026-12-06 it cleared them first: a build's stamps were its last root's alone, the
+// program's, beside paths that begin with the standard library's, and a compile server on Linux, macOS or FreeBSD
+// took a file's text from the kept build by the stamp of the file as many places after it as the standard library
+// has files: an edit to a program of more files than that was missed, its build replayed as unchanged ("no input
+// changed"), silently (kovarex/OpenTTD's 1,172 files: an edit to town_cmd.kpp built nothing, 0.03 s).
 std::vector<std::filesystem::path> collectFilesWatched(const std::filesystem::path& root, const std::vector<std::string>& extensions,
                                                        std::vector<FileStamp>& stamps, std::string& note, std::string& missed)
 {
-  stamps.clear();
   return collectFiles(root, extensions, &stamps);
 }
 #endif
