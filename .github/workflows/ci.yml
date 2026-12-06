@@ -903,6 +903,26 @@ jobs:
           grep -q "crashed in build 1: signal 11" "$log"
           grep -q "kppServerCrashForTest" "$log"
 
+      # A project's build whose compile server ends without finishing it (KPP_SERVER_CRASH_TEST=1 crashes it on purpose,
+      # as running out of memory ended OpenTTD's after an edit to a class, on a machine of 15 GB): built in a kpp process
+      # of its own, then linked. Until 2026-12-06 it was built in the project build's own process, whose end a build's
+      # end is (buildDone), before the link: exit code 0, and the program the one before the edit.
+      - name: a project's build after its compile server ended
+        run: |
+          kpp="$GITHUB_WORKSPACE/compiler/build/kpp"
+          mkdir -p /tmp/ended && cd /tmp/ended
+          "$kpp" new > /dev/null
+          for text in one two; do
+            printf 'i32 main()\n{\n  std::println("%s");\n  return 0;\n}\n' "$text" > src/main.kpp
+            if [ "$text" = two ]; then export KPP_SERVER_CRASH_TEST=1; fi
+            "$kpp" debug 2> err.txt || { cat err.txt; exit 1; }
+            [ "$(build/debug/ended)" = "$text" ] || { cat err.txt; echo "main.kpp prints \"$text\", the program \"$(build/debug/ended)\""; exit 1; }
+          done
+          cat err.txt
+          grep -q "the compile server ended without finishing the build .*; building in a kpp process of its own" err.txt
+          unset KPP_SERVER_CRASH_TEST
+          "$kpp" debug --clean
+
       # An interrupted build on Linux: a build cut short once a module's new object is written, before its hash file
       # (KPP_TEST_STOP_AFTER_OBJECT=1 ends it there, as Ctrl+C or a crash would), leaves no object under another
       # text's hash: the program, an edit's build cut short, the edit undone and built again prints what its source

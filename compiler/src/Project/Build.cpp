@@ -6,7 +6,8 @@
 namespace projects
 {
   // One kpp compile: through the compile server (runClient), or a kpp process of its own. Never
-  // compile() in this process: a build that is no server's ends its process when it is done.
+  // compile() in this process: a build that is no server's ends its process when it is done. So also
+  // where the server is not reached or ends without finishing the build: runClient builds as --no-server.
   int invoke(std::vector<std::string> args, bool server, CompileFunction compile, bool stop)
   {
     if (stop)
@@ -17,18 +18,20 @@ namespace projects
       argv.push_back(nullptr);
       return stopServer(int(args.size()), argv.data());
     }
-    if (!server)
+    auto ownProcess = [&]
     {
       std::string command;
       for (const std::string& a : args)
         command += (command.empty() ? "" : " ") + quoteArg(a);
       return host::shell(command);
-    }
+    };
+    if (!server)
+      return ownProcess();
     std::vector<char*> argv;
     for (std::string& a : args)
       argv.push_back(a.data());
     argv.push_back(nullptr);
-    return runClient(int(args.size()), argv.data(), compile);
+    return runClient(int(args.size()), argv.data(), compile, ownProcess);
   }
 
   std::string withExe(std::string command, const fs::path& exe, const std::string& configuration)

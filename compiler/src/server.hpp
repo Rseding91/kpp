@@ -14,8 +14,10 @@
 using CompileFunction = int (*)(int argc, char** argv);
 
 // The client: argv without --server. Builds in this process if no server can be reached or the
-// server ends without an answer.
-int runClient(int argc, char** argv, CompileFunction compile);
+// server ends without an answer, or by withoutServer where its caller gives one: a project's build
+// (Project/Build.cpp), which links after kpp's build and reports it, builds in a kpp process of its
+// own, since a build in this process ends the process when it is done (buildDone).
+int runClient(int argc, char** argv, CompileFunction compile, const std::function<int()>& withoutServer = {});
 
 // The server (`--serve KEY ORIGIN STAMP`): serves builds for its key until it has been idle for an
 // hour, the kpp it was started from (ORIGIN) no longer has the size and time STAMP, or a client asks

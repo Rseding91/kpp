@@ -881,7 +881,11 @@ set (they are in its key, or hashed and checked per build).
   edit per round, 10 interleaved rounds (C:\kpp-sandbox\scratch\resolver\small): master d98f13b9's server 186 to
   194 ms, with the console 116 to 128 ms; a new process 146 to 157 ms.) A second server for a key fails to create the pipe
   (FILE_FLAG_FIRST_PIPE_INSTANCE) and exits, so racing clients share one. A client that reaches no
-  server, or loses it before the answer, says so on stderr and builds in its own process.
+  server, or loses it before the answer, says so on stderr and builds in its own process; a project's
+  build (Project/Build.cpp), whose link and report follow kpp's build, in a kpp process of its own, as
+  `--no-server` builds. (Until 2026-12-06 in the project build's process, whose end a build's end is,
+  buildDone's exit: no link, exit code 0, and the executable the one before, as OpenTTD's after an edit
+  to a class whose build from scratch ran its server out of memory on a machine of 15 GB.)
 - **Request:** `KPS1`, a u32 kind (1 build, 2 stop, 3 query); for a build the kpp path the client ran
   (argv[0]: the stdlib is found next to it, not next to the copy), the working directory, the
   arguments (u32 count, then each) and the environment block (UTF-16, as

@@ -1791,9 +1791,14 @@ namespace
   }
 }
 
-int runClient(int argc, char** argv, CompileFunction compile)
+int runClient(int argc, char** argv, CompileFunction compile, const std::function<int()>& withoutServer)
 {
   std::string exe = modulePath(), cwd = currentDirectory();
+  // The build when no server builds it: in this process, or the caller's way (a project's build: a kpp process of its
+  // own, whose end is not the project build's, so that the link follows it; in the project build's process the build's
+  // end, buildDone's exit, came first: no link, exit code 0, the executable the one before or none, 2026-12-06).
+  auto buildWithout = [&] { return withoutServer ? withoutServer() : compile(argc, argv); };
+  const char* where = withoutServer ? "in a kpp process of its own" : "in this process";
   std::vector<std::string> args = argumentsOf(argc, argv);
   std::string key = serverKey(exe, cwd, args);
   std::string noServer; // why no server could be reached
@@ -1811,9 +1816,10 @@ int runClient(int argc, char** argv, CompileFunction compile)
   };
   if (pipe == noChannel)
   {
-    fprintf(stderr, "kpp: no compile server could be reached (%s; its log, if it wrote one: %s); building in this process\n", noServer.empty() ? "no reason known" : noServer.c_str(), logPath(key).c_str());
+    fprintf(stderr, "kpp: no compile server could be reached (%s; its log, if it wrote one: %s); building %s\n",
+            noServer.empty() ? "no reason known" : noServer.c_str(), logPath(key).c_str(), where);
     printSteps();
-    return compile(argc, argv);
+    return buildWithout();
   }
   std::string request = requestHeader(buildRequest);
   putString(request, exe);
@@ -1899,9 +1905,9 @@ int runClient(int argc, char** argv, CompileFunction compile)
   }
 #endif
   std::string why = lastLogLine(logPath(key));
-  fprintf(stderr, "kpp: the compile server ended without finishing the build (read error %lu; its log, %s, ends: %s); building in this process\n",
-          readError, logPath(key).c_str(), why.empty() ? "(nothing)" : why.c_str());
-  return compile(argc, argv);
+  fprintf(stderr, "kpp: the compile server ended without finishing the build (read error %lu; its log, %s, ends: %s); building %s\n",
+          readError, logPath(key).c_str(), why.empty() ? "(nothing)" : why.c_str(), where);
+  return buildWithout();
 }
 
 bool queryThroughServer(const std::string& cwd, const std::vector<std::string>& args, const std::string& tool, const std::string& arguments,
