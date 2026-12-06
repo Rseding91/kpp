@@ -1720,7 +1720,7 @@ jobs:
 
           - `kpp-{v}-setup.exe`: Windows installer, toolchain included; puts kpp on PATH
           - `kpp-{v}.zip`: the same, to unzip anywhere
-          - `kpp-{v}-linux-x86_64.tar.gz`: Linux x86-64; needs glibc 2.39 or later, clang 19 and lld
+          - `kpp-{v}-linux-x86_64.tar.gz`: Linux x86-64; needs glibc 2.39 or later, clang 19 and lld 19
           - `kpp-{v}-macos-arm64.tar.xz`: macOS 14 or later on Apple Silicon, toolchain included; needs Apple's Command Line Tools or Xcode; not signed: run `xattr -dr com.apple.quarantine` on its folder first
           - `kpp-vscode.vsix`: VS Code extension (`code --install-extension kpp-vscode.vsix`)
           - `kpp-visualstudio.vsix`: Visual Studio 2022 extension, 17.14 or later
