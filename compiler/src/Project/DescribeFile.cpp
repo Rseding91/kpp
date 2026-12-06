@@ -123,7 +123,8 @@ namespace projects
       // A kpp library's.
       {"version", InLibrary, [](Reading& r, const std::string& v) { r.d.libraries.back().version = v; }},
       {"license", InLibrary, [](Reading& r, const std::string& v) { r.d.libraries.back().license = v; }},
-      {"minimum-kpp", InLibrary, [](Reading& r, const std::string& v) { r.d.libraries.back().minimumKpp = v; }},
+      {"minimum-kpp", None | InLibrary,
+       [](Reading& r, const std::string& v) { (r.section == InLibrary ? r.d.libraries.back().minimumKpp : r.d.minimumKpp) = v; }},
       {"unscoped", InLibrary, [](Reading& r, const std::string& v) { r.d.libraries.back().unscoped = v == "1"; }},
       {"this-reference", InLibrary, [](Reading& r, const std::string& v) { r.d.libraries.back().thisReference = v == "1"; }},
       {"test-root", InLibrary, [](Reading& r, const std::string& v) { r.d.libraries.back().testRoots.push_back(v); }},

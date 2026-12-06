@@ -174,6 +174,7 @@ namespace projects
     std::vector<KppLibrary> libraries;
     Measurement measurement;
     std::vector<std::string> solutionFiles; // Project::solutionFile's, relative to the project
+    std::string minimumKpp;                 // Project::minimumKpp: the lowest kpp that builds the project ("": any)
     std::vector<std::string> errors;
   };
 
@@ -387,6 +388,8 @@ namespace projects
   fs::path rooted(const fs::path& root, const std::string& path);
   bool isInside(const fs::path& directory, const fs::path& path);
   bool versionNumbers(const std::string& text, std::vector<unsigned long>& numbers);
+  std::vector<std::string> literalMinimums(const std::string& text);
+  bool kppNewEnough(const std::string& minimum, const std::string& file, const std::string& what);
   bool resolveUses(const fs::path& project, const fs::path& by, const std::vector<Use>& uses, const Request& request, Registry& registry,
                    std::vector<Found>& found, std::vector<ProjectLibrary>& libraries);
   std::string setBy(const std::string& from, const Program& p);

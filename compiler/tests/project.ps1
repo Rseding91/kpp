@@ -479,6 +479,18 @@ void build(Project& project)
       Set-Content 'libraries\greet\build.kpp' ($greet -replace '0\.1\.0', $next)
       $output = (Kpp @('--no-server')) -join "`n"
       if ($code -eq 0 -or $output -notmatch "the library greet needs kpp $([regex]::Escape($next)) or later, and this is kpp $([regex]::Escape($own))") { Fail "a minimum kpp one patch above this one ($next): exit $code`n$output" }
+      # The project's own (project.minimumKpp, docs/build.md, "The lowest kpp a project builds with"): its next patch
+      # is refused with that one error before anything is compiled, build.kpp included (the setting of a later kpp
+      # in it, which this kpp's projectlib lacks, is not reported), and this kpp's own version builds.
+      Set-Content 'libraries\greet\build.kpp' $greet
+      $later = "void build(Project& project)`n{`n  project.minimumKpp = `"$next`";`n  project.executable(`"app`", {`"src`"});`n  project.use(`"greet`");`n  project.settingOfALaterKpp = true;`n}"
+      Set-Content 'build.kpp' $later
+      $output = @(Kpp @('--no-server'))
+      if ($code -eq 0 -or $output.Count -ne 1 -or $output[0] -notmatch "build\.kpp: error: this project needs kpp $([regex]::Escape($next)) or later, and this is kpp $([regex]::Escape($own))") { Fail "a project's minimum kpp one patch above this one ($next): exit $code`n$($output -join "`n")" }
+      Set-Content 'build.kpp' "void build(Project& project)`n{`n  project.minimumKpp = `"$own`";`n  project.executable(`"app`", {`"src`"});`n  project.use(`"greet`");`n}"
+      $output = (Kpp @('--no-server')) -join "`n"
+      if ($code -ne 0) { Fail "a project's minimum kpp equal to this one ($own): exit $code`n$output" }
+      Set-Content 'build.kpp' $appBuild
     }
     else { Fail "kpp --version names no version: $(& $KppExe --version | Select-Object -First 1)" }
     Set-Content 'libraries\greet\build.kpp' $greet

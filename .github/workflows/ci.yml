@@ -958,6 +958,56 @@ jobs:
           if grep -q "kpp: built" out.txt; then echo "kpp debug built a program"; exit 1; fi
           "$kpp" --stop-server
 
+      # A project's lowest kpp (docs/build.md, "The lowest kpp a project builds with"; tests/project.ps1's libraries on
+      # Windows): project.minimumKpp one patch above this kpp stops it with that one error before anything is compiled,
+      # build.kpp included (a setting of a later kpp in it is not reported), also when build() computes the value, and a
+      # used library's names the library; this kpp's own version builds and runs.
+      - name: a project's lowest kpp
+        run: |
+          kpp="$GITHUB_WORKSPACE/compiler/build/kpp"
+          mkdir -p /tmp/minimum/src && cd /tmp/minimum
+          own=$("$kpp" --version | sed -n '1s/^kpp \([0-9]*\.[0-9]*\.[0-9]*\).*$/\1/p')
+          next=$(echo "$own" | awk -F. '{ print $1 "." $2 "." $3 + 1 }')
+          printf 'i32 main()\n{\n  std::println("built");\n  return 0;\n}\n' > src/main.kpp
+          # build.kpp with minimumKpp = $1 and the statements $2
+          write() { printf 'void build(Project& project)\n{\n  project.minimumKpp = %s;\n  project.executable("app", {"src"});\n%b}\n' "$1" "$2" > build.kpp; }
+          # kpp stops with one line, $2 for the build.kpp $1, and builds nothing
+          refused() {
+            rm -rf build
+            if "$kpp" --no-server > out.txt 2>&1; then cat out.txt; echo "kpp built with build.kpp:"; cat build.kpp; exit 1; fi
+            cat out.txt
+            grep -qF "/tmp/minimum/$1: error: $2" out.txt
+            [ "$(grep -c . out.txt)" = 1 ] || { echo "more than the one error"; exit 1; }
+            [ ! -e build/debug ] || { echo "it built"; exit 1; }
+          }
+          # this kpp's own version builds
+          write "\"$own\"" ""
+          "$kpp" --no-server --run > out.txt 2>&1 || { cat out.txt; exit 1; }
+          grep -qx built out.txt
+          # its next patch: refused before anything is compiled, also when build.kpp names what this kpp's projectlib lacks
+          needs="this project needs kpp $next or later, and this is kpp $own"
+          write "\"$next\"" ""
+          refused build.kpp "$needs"
+          write "\"$next\"" '  project.settingOfALaterKpp = true;\n'
+          refused build.kpp "$needs"
+          # a value build() computes: refused once build.kpp has run
+          write "needed" ""
+          sed -i "s/^{\$/{\n  std::String needed = \"$next\";/" build.kpp
+          refused build.kpp "$needs"
+          # a commented assignment is no minimum; 0.2 is 0.2.0; a value that is no version is an error
+          printf 'void build(Project& project)\n{\n  // project.minimumKpp = "%s";\n  project.executable("app", {"src"});\n}\n' "$next" > build.kpp
+          "$kpp" --no-server > out.txt 2>&1 || { cat out.txt; exit 1; }
+          write '"0.2"' ""
+          "$kpp" --no-server > out.txt 2>&1 || { cat out.txt; exit 1; }
+          write '"two"' ""
+          refused build.kpp "this project's minimumKpp is \"two\", not a version (major.minor.patch)"
+          # a used library's: refused naming it, before its build.kpp is compiled
+          mkdir -p libraries/greet/src
+          printf 'void build(Project& project)\n{\n  Library& greet = project.library("greet");\n  greet.version = "1.0.0";\n  greet.minimumKpp = "%s";\n  greet.settingOfALaterKpp = true;\n}\n' "$next" > libraries/greet/build.kpp
+          printf 'std::String greeting() { return "hello"; }\n' > libraries/greet/src/Greeting.kpp
+          printf 'void build(Project& project)\n{\n  project.executable("app", {"src"});\n  project.use("greet");\n}\n' > build.kpp
+          refused libraries/greet/build.kpp "the library greet needs kpp $next or later, and this is kpp $own"
+
       # kpp publish on Linux (docs/build.md, "Publishing a library"): tests/project.ps1's section publish, which runs
       # with PowerShell on Linux too (the runner's pwsh): a release written into a store in a directory, its tree hash
       # tree_hash.py's, its signature OpenSSH's, what a release refuses, and a library's targets().

@@ -635,6 +635,10 @@ struct Measure
 
 struct Project
 {
+  // The lowest kpp that builds the project, major.minor.patch ("": any): an older one stops with one error naming
+  // both versions before it compiles anything, build.kpp included when the value is written as a string literal
+  // (docs/build.md, "The lowest kpp a project builds with").
+  std::String minimumKpp;
   // For every executable, before its own.
   std::Vector<std::String> arguments;
   std::Vector<std::String> libraries;
@@ -1068,6 +1072,7 @@ void kppCell(std::String& out, const Project& project, const Executable& target,
 std::String describe(const Project& project)
 {
   std::String out;
+  kppLine(out, "minimum-kpp", project.minimumKpp);
   kppLines(out, "solution-file", project.solutionFiles);
   std::Vector<Configuration> resolved;
   for (std::StringView builtIn : {"debug", "release", "coverage"})

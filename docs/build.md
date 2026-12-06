@@ -604,6 +604,39 @@ kept in memory, 2 by default (design.md 12). `compiler/src/Project/UserSettings.
   release's away; the limit lowered to 1 leaves debug's alone; `maxConfigurationsInMemory = 0` builds
   nothing.
 
+### The lowest kpp a project builds with (2026-12-06)
+
+kovarex, 2026-12-06: "Does build.kpp support minimal compiler version? I got the openttd, but got
+compile errors, probably because my old kpp, but it would be nice to get a clear error instead".
+`project.minimumKpp` is the lowest kpp that builds the project, `major.minor.patch` (a missing part
+is 0); empty, the default, is any. An older kpp stops with one error before it compiles anything:
+
+```cpp
+void build(Project& project)
+{
+  project.minimumKpp = "0.2.2199"; // kpp 0.2.2199 or newer
+  project.executable("openttd", {"src"});
+}
+```
+
+    build.kpp: error: this project needs kpp 0.2.2199 or later, and this is kpp 0.2.2190 (the releases: https://github.com/kovarex/kpp/releases)
+
+- **Before build.kpp is compiled.** kpp reads each `minimumKpp = "VERSION"` from build.kpp's text (a
+  string literal, outside `//` comments) before it compiles build.kpp, so the error comes first and alone
+  also when build.kpp uses a setting the older kpp's projectlib lacks, which would otherwise stop it with
+  that setting's error. A value build() computes is checked once build.kpp has run, before the sources
+  compile. A used library's `minimumKpp` (below) is read the same way, and the error names the library.
+- **Compared with** kpp's own version, as a library's (`kpp --version`'s; 0.2.N+dirty counts as 0.2.N): a
+  kpp built outside a git checkout has no version, and a project with a `minimumKpp` is an error there,
+  not a guess. A value that is not a version is an error naming it.
+- **A kpp from before 0.2.2199** has no `minimumKpp` in its projectlib: it stops at that line of build.kpp
+  with an error that names the setting, so a comment there saying which kpp is needed is the message it
+  shows.
+- **Tested by** tests/project.ps1 (libraries) and CI's Linux step "a project's lowest kpp": this kpp's
+  own version builds; its next patch is refused with the one error, also beside a setting of a later kpp
+  and when build() computes the value; a commented assignment is none; `"two"` is no version; a used
+  library's names the library.
+
 ### kpp libraries (working now, 2026-10-31)
 
 **A library is a project without an executable.** Its build.kpp declares it with
@@ -630,7 +663,9 @@ void build(Project& project)
   below: `kpp --version`'s; a build with changes, 0.2.N+dirty, counts as 0.2.N) and refuses a
   library that needs a newer one. A kpp built outside a git checkout has no version: a library with a
   `minimumKpp` is then an error, not a guess. (Until 2026-11-03 the version compared was a constant,
-  0.1.0, so every library needing 0.2 was refused.)
+  0.1.0, so every library needing 0.2 was refused.) A `minimumKpp` written as a string literal is read
+  from the library's build.kpp before it is compiled, as a project's is ("The lowest kpp a project
+  builds with", above).
 - **Fields decided on 2026-12-03** (library-registry.md, "The libraries the game uses, on kpp.net"),
   built on 2026-12-03: `revision`, the package revision (0 when not given; a
   port's version is upstream's, `zlib 1.3.2#1`); `upstream(NAME, VERSION, URL, SHA256)`, where a

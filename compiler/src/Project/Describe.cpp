@@ -323,9 +323,16 @@ namespace projects
     fs::path library = defaultStdlib(self).parent_path() / "projectlib";
     fs::path directory = descriptionCache(root, cache);
     std::error_code ec;
+    std::string buildKpp = readText(root / "build.kpp");
+    // The project's minimumKpp, as build.kpp's text gives it, before anything is compiled (a used library's,
+    // described with a cache of its own, resolveUses checks naming the library).
+    if (cache.empty())
+      for (const std::string& minimum : literalMinimums(buildKpp))
+        if (!kppNewEnough(minimum, (root / "build.kpp").string(), "this project"))
+          return false;
     std::string source = settingsSource(root, request);
     uint64_t key = hashText(1469598103934665603ull, source);
-    key = hashText(key, readText(root / "build.kpp"));
+    key = hashText(key, buildKpp);
     for (const fs::path& file : collectFiles(library, {".kpp"}))
       key = hashText(key, readText(file));
     key = hashText(key, self.string() + std::to_string(fs::file_size(self, ec)) +
@@ -349,6 +356,8 @@ namespace projects
     }
     out = parse(readText(described));
     std::string file = (root / "build.kpp").string();
+    if (cache.empty() && !kppNewEnough(out.minimumKpp, file, "this project"))
+      return false;
     for (const std::string& error : out.errors)
       fprintf(stderr, "%s: error: %s\n", file.c_str(), error.c_str());
     for (const std::string& target : targetNames(out))
@@ -535,6 +544,70 @@ namespace projects
     return true;
   }
 
+  // The versions a build.kpp's text gives a minimumKpp as a string literal (`project.minimumKpp = "0.2.2199";`,
+  // `json.minimumKpp = "0.1.0";`), outside // comments: read before build.kpp is compiled, so that a kpp too old
+  // for it says so first and alone, also when build.kpp uses what that kpp's projectlib lacks (docs/build.md, "The
+  // lowest kpp a project builds with"). A value build() computes is checked after it runs (describe, resolveUses).
+  std::vector<std::string> literalMinimums(const std::string& text)
+  {
+    static const std::string name = "minimumKpp";
+    std::vector<std::string> found;
+    auto identifier = [](char c) { return isalnum((unsigned char)c) || c == '_'; };
+    for (size_t at = text.find(name); at != std::string::npos; at = text.find(name, at + name.size()))
+    {
+      size_t lineStart = text.rfind('\n', at);
+      lineStart = lineStart == std::string::npos ? 0 : lineStart + 1;
+      if (text.substr(lineStart, at - lineStart).find("//") != std::string::npos)
+        continue;
+      size_t p = at + name.size();
+      if ((at > 0 && identifier(text[at - 1])) || (p < text.size() && identifier(text[p])))
+        continue;
+      while (p < text.size() && (text[p] == ' ' || text[p] == '\t'))
+        ++p;
+      if (p + 1 >= text.size() || text[p] != '=' || text[p + 1] == '=')
+        continue;
+      for (++p; p < text.size() && (text[p] == ' ' || text[p] == '\t');)
+        ++p;
+      size_t close = p < text.size() && text[p] == '"' ? text.find_first_of("\"\n", p + 1) : std::string::npos;
+      if (close != std::string::npos && text[close] == '"')
+        found.push_back(text.substr(p + 1, close - p - 1));
+    }
+    return found;
+  }
+
+  // Whether this kpp builds what needs kpp minimum ("": any), its own version against it ("Versions" in
+  // docs/build.md: 0.2.N+dirty, a build with changes, counts as 0.2.N); else the error, for file, naming what
+  // needs it ("this project", "the library json"). It was a constant, 0.1.0, which refused every library needing
+  // 0.2 (2026-11-03). A kpp built outside a git checkout has no version, and the check is an error, not a guess.
+  bool kppNewEnough(const std::string& minimum, const std::string& file, const std::string& what)
+  {
+    if (minimum.empty())
+      return true;
+    std::string own = ::kppVersion();
+    own = own.substr(0, own.find('+'));
+    std::vector<unsigned long> need, kpp;
+    if (!versionNumbers(minimum, need))
+    {
+      fprintf(stderr, "%s: error: %s's minimumKpp is \"%s\", not a version (major.minor.patch)\n", file.c_str(), what.c_str(),
+              minimum.c_str());
+      return false;
+    }
+    if (!versionNumbers(own, kpp))
+    {
+      fprintf(stderr, "%s: error: %s needs kpp %s or later, and this kpp's version is unknown (built outside a git checkout)\n",
+              file.c_str(), what.c_str(), minimum.c_str());
+      return false;
+    }
+    if (kpp < need)
+    {
+      fprintf(stderr, "%s: error: %s needs kpp %s or later, and this is kpp %s (the releases: "
+                      "https://github.com/kovarex/kpp/releases)\n",
+              file.c_str(), what.c_str(), minimum.c_str(), ::kppVersion());
+      return false;
+    }
+    return true;
+  }
+
   // The libraries uses names (by's build.kpp says use()), each found at its path, or else in the
   // project's libraries/NAME, or else next to by when by is in a directory named libraries (the
   // libraries of one libraries/ directory use each other), or else among kpp's own (defaultLibraries:
@@ -591,6 +664,9 @@ namespace projects
         fprintf(stderr, "%s: error: the library %s: %s has no build.kpp\n", user.c_str(), use.name.c_str(), directory.string().c_str());
         return false;
       }
+      for (const std::string& minimum : literalMinimums(readText(directory / "build.kpp")))
+        if (!kppNewEnough(minimum, (directory / "build.kpp").string(), "the library " + use.name))
+          return false;
       Request serverless = request; // no compile server left running in a library for its description
       serverless.server = false;
       Description d;
@@ -614,7 +690,7 @@ namespace projects
                 (directory / "build.kpp").string().c_str(), use.name.c_str());
         return false;
       }
-      std::vector<unsigned long> have, need, kpp;
+      std::vector<unsigned long> have, need;
       if (!versionNumbers(library->version, have))
       {
         fprintf(stderr, "%s: error: the library %s has version \"%s\", not major.minor.patch\n",
@@ -636,23 +712,9 @@ namespace projects
                 use.minimum.c_str(), directory.string().c_str(), library->version.c_str());
         return false;
       }
-      // minimum-kpp against kpp's own version (docs/build.md, "Versions"; 0.2.N+dirty is 0.2.N with
-      // changes). It was a constant, 0.1.0, which refused every library needing 0.2 (2026-11-03). A
-      // kpp built outside a git checkout has no version, and the check is an error, not a guess.
-      std::string own = ::kppVersion();
-      own = own.substr(0, own.find('+'));
-      if (!library->minimumKpp.empty() && !versionNumbers(own, kpp))
-      {
-        fprintf(stderr, "%s: error: the library %s needs kpp %s or later, and this kpp's version is unknown (built outside a git checkout)\n",
-                (directory / "build.kpp").string().c_str(), use.name.c_str(), library->minimumKpp.c_str());
+      // minimum-kpp against kpp's own version (kppNewEnough).
+      if (!kppNewEnough(library->minimumKpp, (directory / "build.kpp").string(), "the library " + use.name))
         return false;
-      }
-      if (!library->minimumKpp.empty() && (!versionNumbers(library->minimumKpp, need) || kpp < need))
-      {
-        fprintf(stderr, "%s: error: the library %s needs kpp %s or later, and this is kpp %s\n",
-                (directory / "build.kpp").string().c_str(), use.name.c_str(), library->minimumKpp.c_str(), ::kppVersion());
-        return false;
-      }
       std::vector<std::pair<std::string, std::string>> configs;
       for (const std::string& c : use.configs)
         configs.push_back({c, "use(\"" + use.name + "\") in " + user});
