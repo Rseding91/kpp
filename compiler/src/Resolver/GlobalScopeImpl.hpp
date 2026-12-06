@@ -184,11 +184,42 @@ struct Nesting
 };
 inline thread_local std::vector<CollectedUse>* usesCollector = nullptr;
 
-// A lookup visits a chain of scopes with one symbol, and a walk asks for one declaration's type
-// many times in a row: what was recorded last is not recorded again (tidy() drops the other
-// repeats). A unit starting or ending forgets it, so that nothing is taken as recorded that the
-// current unit did not record.
-inline thread_local uint32_t lastName = UINT32_MAX;
+// The unit and the collection this thread records into, numbered (0: none; RecordInto, CollectUses): each one's list is
+// on the stack, where a later unit's or collection's may be. A unit's or a collection's list only grows while it is
+// recorded into, and one inside it ends leaving it as it was: the outer's number comes back when the inner ends, and
+// what was taken under it is still in its list. (64 bits: no number comes back in a compile server's life.)
+inline thread_local uint64_t unitNumber = 0, unitNumbers = 0, collectionNumber = 0, collectionNumbers = 0;
+
+// What the current unit and collection took already, the last of 4096 in each slot: a name (a lookup's, a replayed
+// one's), or a cached answer's collected list whole (replayCollected: by its storage, which no two cached answers share,
+// an answer being forgotten only between builds, GlobalScope::invalidateReaders). Until 2026-12-06 a unit took each
+// lookup's name but the one before it, and each cached answer's whole list at each ask: OpenTTD's network command
+// dispatch table (a walk and 1,600 instances converting written names that name specializations, which the
+// specialization cache answers, 6 M times) recorded 977 M names, 2.6 M of them different within their units: the resolve
+// 19.4 s instead of 10.2, a compile server of 10.5 GB instead of 2.4 (docs/compile-speed.md).
+template<typename Key>
+struct Recent
+{
+  // Whether key is the current unit's and collection's already; if not, it is taken as theirs.
+  bool taken(Key key, size_t hash)
+  {
+    uint64_t unit = recordingInto ? unitNumber : 0, collection = usesCollector ? collectionNumber : 0;
+    Slot& s = slots[hash % std::size(slots)];
+    if (s.key == key && s.unit == unit && s.collection == collection)
+      return true;
+    s = {key, unit, collection};
+    return false;
+  }
+
+  struct Slot
+  {
+    Key key{};
+    uint64_t unit = 0;
+    uint64_t collection = 0;
+  } slots[4096];
+};
+inline thread_local std::unique_ptr<Recent<RecordedName>> recentNames;
+inline thread_local std::unique_ptr<Recent<const void*>> recentLists;
 inline thread_local const void* lastUse = nullptr;
 
 inline void collectName(RecordedName n)
@@ -197,32 +228,34 @@ inline void collectName(RecordedName n)
     usesCollector->push_back({0, reinterpret_cast<const void*>(uintptr_t(n))});
 }
 
+// A name into the current unit and collection, unless they took it already (a lookup visits a chain of scopes with one
+// symbol, a walk asks for one declaration's type many times in a row).
+inline void takeName(RecordedName n)
+{
+  if (!recordingInto && !usesCollector)
+    return;
+  if (!recentNames)
+    recentNames = std::make_unique<Recent<RecordedName>>();
+  if (recentNames->taken(n, size_t((n * 0x9E3779B97F4A7C15ull) >> 52)))
+    return;
+  collectName(n);
+  if (recordingInto)
+    recordingInto->names.push_back(n);
+}
+
 inline void recordName(uint32_t symbol)
 {
   if (!recordingDependencies) // (a build in its own process: nothing to look at, not even a thread's state)
     return;
-  collectName(symbol);
-  DependencyList* r = recordingInto;
-  if (!r || symbol == lastName)
-    return;
-  lastName = symbol;
-  r->names.push_back(symbol);
+  takeName(symbol);
 }
 
-// A lookup in a class's scope: recorded with the scope (memberName). The last one is not recorded
-// again (a walk looks one member up in one class many times in a row).
-inline thread_local RecordedName lastMember = 0;
+// A lookup in a class's scope: recorded with the scope (memberName).
 inline void recordMember(uint32_t scopeId, uint32_t symbol)
 {
   if (!recordingDependencies)
     return;
-  DependencyList* r = recordingInto;
-  RecordedName n = memberName(scopeId, symbol);
-  collectName(n);
-  if (!r || n == lastMember)
-    return;
-  lastMember = n;
-  r->names.push_back(n);
+  takeName(memberName(scopeId, symbol));
 }
 
 // Uses repeat less in a row than names (a walk asks for the types of the declarations it meets in
@@ -273,10 +306,15 @@ inline void recordUse(uint8_t kind, const void* what)
 // well. In a build that records nothing, the bodies it ran alone (recordUse).
 struct CollectUses
 {
-  CollectUses() { usesCollector = &uses; }
+  CollectUses()
+  {
+    usesCollector = &uses;
+    collectionNumber = ++collectionNumbers;
+  }
   ~CollectUses()
   {
     usesCollector = saved;
+    collectionNumber = savedNumber;
     if (saved)
       saved->insert(saved->end(), uses.begin(), uses.end());
   }
@@ -284,23 +322,24 @@ struct CollectUses
 
   std::vector<CollectedUse> uses;
   std::vector<CollectedUse>* saved = usesCollector;
+  uint64_t savedNumber = collectionNumber;
   CollectUses& operator=(const CollectUses&) = delete;
 };
 
 // A cached answer's collected reads, replayed into the asker's unit (and an outer collection).
 // (Impl::replayUses: a body run tells the code generator's hooks too.)
+// (Once into a unit and a collection: an answer asked again replays nothing new, recentLists.)
 inline void replayCollected(const std::vector<CollectedUse>& uses)
 {
-  if (!recordingInto && !usesCollector)
+  if ((!recordingInto && !usesCollector) || uses.empty())
+    return;
+  if (!recentLists)
+    recentLists = std::make_unique<Recent<const void*>>();
+  if (recentLists->taken(uses.data(), size_t(reinterpret_cast<uintptr_t>(uses.data()) >> 4)))
     return;
   for (const auto& [kind, what] : uses)
     if (kind == 0)
-    {
-      RecordedName n = RecordedName(reinterpret_cast<uintptr_t>(what));
-      collectName(n);
-      if (recordingInto)
-        recordingInto->names.push_back(n);
-    }
+      takeName(RecordedName(reinterpret_cast<uintptr_t>(what)));
     else if (kind != USE_ReportedError) // (Impl::replayUses reports that, which collects it again)
       recordUse(kind, what);
 }

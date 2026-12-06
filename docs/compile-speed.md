@@ -1358,6 +1358,46 @@ build in its own process 1.323 to 1.345 s of resolve against 1.328 to 1.347 s, p
 1.894 to 1.978 s against 1.854 to 1.904 s, names 11.8 M -> 19.5 M (the caches' replays), uses
 7.2 M -> 8.4 M.
 
+**The caches' replays taken once per unit (2026-12-06).** A cached answer's collected reads were
+replayed into the asker's unit at each hit, and a unit dropped a repeated name only when it was the
+one taken last (`lastName`, `lastMember`). OpenTTD's recording build (the fork's committed tree,
+kovarex/OpenTTD's branch kpp) took 977 M names, 2.6 M of them different within their units, and
+6.0 M hits of the specialization cache replayed 877 M of them: its network command dispatch table
+(146 commands by 27 callbacks) converts written names that name specializations
+(`std::tuple_element_t<Tcb, decltype(_callback_tuple)>`, CallbackArgsHelper's arguments), which
+`typeOfTypeDecl` matches through that cache since 2026-12-01. The walk of `_cmd_dispatch` took
+165.7 M names over 871 different ones, and each of about 1,600 instances of
+MakeUnpackNetworkCommandCallback about 400 k over 150 to 200. Each thread now keeps, in 4,096 slots,
+the last name and the last replayed list (known by its storage) that its current unit and collection
+took (`Recent`): the unit and the collection are numbered (`RecordInto`, `CollectUses`; one ending
+gives the one around it its number back, and what that one took is still in its list), and what they
+took already is not taken again. A cached answer's list is never moved or freed while a build runs
+(node containers, `emplace`; `forgetCachedAnswers` runs between builds), so no other list has its
+storage. The record is the same: each unit's sorted names and uses, c82422ba against this, the front
+end at -j 1, 183,013 units, none differs. On OpenTTD's tree (fork e9d71a8, 4 cores and 15 GB;
+kpp/build-bench.sh's kpp-record and kpp-server phases, c82422ba and this interleaved), clean debug
+builds:
+
+| | c82422ba | this |
+|---|---:|---:|
+| names recorded | 977.2 M | 3.5 to 3.6 M |
+| recording, in its own process (`KPP_DEPENDENCY_STATS=1`, 2 rounds) | 48.6 to 50.9 s | 40.2 to 40.9 s |
+| its resolve | 19.3 to 19.6 s | 10.1 to 10.4 s |
+| its peak | 10.6 GB | 2.6 GB |
+| through the compile server (3 rounds) | 47.4 to 49.1 s | 39.2 to 40.5 s |
+| the compile servers after it (peak) | 10.5 GB (10.6) | 2.4 GB (2.6) |
+| recording nothing, in its own process (5 rounds) | 38.1 to 40.8 s | 38.4 to 41.5 s |
+| its resolve | 9.3 to 10.3 s | 9.7 to 10.5 s |
+
+A build that records nothing runs the same code but for `CollectUses` numbering its collections
+(`takeName` is a function of its own in Linux's build). The game's front end (wube/kpp-factorio
+84e3b64c3f7, `kpp --check` of what factorio-test builds, recording, 2 rounds each interleaved):
+names 92.5 M -> 9.5 M, uses 23.9 M -> 23.0 to 23.1 M, peak 8.4 -> 7.2 GB, resolve 9.8 to 10.9 s
+against 10.0 to 10.7 s. This kpp's compile server on OpenTTD, `--verify-incremental`, each edit made
+and undone: two function bodies (GetNormalGrowthRate's, the Clamp template's) and a function that 14
+other files call given a parameter more (SndPlayTileFx, `bool = false`: 15 files walked again), each
+build the same as from scratch.
+
 **The resolver's half of a layout edit (landed, the second piece).** A changed file whose differences
 are whole functions and data members (`functionsOnly`): a kept data member whose tokens, its `;`
 included, all have places side by side at a new one's is the same, the others are removed and the

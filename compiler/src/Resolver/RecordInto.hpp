@@ -13,8 +13,8 @@ struct RecordInto
       return;
     }
     recordingInto = into ? &part : nullptr;
-    lastName = UINT32_MAX;
-    lastMember = 0;
+    savedNumber = unitNumber;
+    unitNumber = into ? ++unitNumbers : 0;
     lastUse = nullptr;
     if (into && !recentUses)
       recentUses = std::make_unique<RecentUses>();
@@ -28,9 +28,8 @@ struct RecordInto
     if (!recordingDependencies)
       return;
     recordingInto = saved;
+    unitNumber = savedNumber;
     reportingUnit = savedReporting;
-    lastName = UINT32_MAX;
-    lastMember = 0;
     lastUse = nullptr;
     recordingUnit = ++unitCounter; // the outer unit's remembered uses may have been overwritten
     (void)savedUnit;
@@ -43,6 +42,7 @@ struct RecordInto
   DependencyList* saved;
   DependencyList part;
   uint32_t savedUnit = 0;
+  uint64_t savedNumber = 0;
   const void* savedReporting = nullptr;
   RecordInto& operator=(const RecordInto&) = delete;
 };
