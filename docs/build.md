@@ -15,7 +15,11 @@ next to the executable are the object cache), and links. A module compiled again
 file first and gets the new one once its new object is whole, so that a build cut short (Ctrl+C, a
 crash, a compile server that died) leaves no object under another text's hash (until 2026-12-02 the
 next build of the earlier text linked the cut build's object, silently; CI's linux_host "an
-interrupted build"). A debug build for Windows (windows or windows-gnu) compiles its modules in
+interrupted build"). The object a module's new text replaces is kept, under its text's hash, in
+`EXE.versions` beside the executable, so that an edit taken back, or made again, takes its modules'
+objects from there instead of compiling them (each module keeps its last four, all of them together no
+more than the build's own objects take; CI's linux_host "an edit taken back takes its earlier objects").
+A debug build for Windows (windows or windows-gnu) compiles its modules in
 kpp, with LLVM's back end linked in (src/backend.cpp, docs/codegen-speed.md), when kpp was built
 with it; every other build runs the bundled clang per module on its `.N.ll` file. In kpp, a module's
 text is read by kpp's own reader of its IR (src/irreader.cpp), which makes the module LLVM's parser makes
@@ -393,8 +397,9 @@ run_tests.cmd.
     executable alone, so the objects and the compile server's kept build survived both): every
     compile server whose build writes the cell's executable stopped, then the executable and what kpp
     and the link write beside it deleted: under its name (`EXE.N.o` and `.hash`, the modules'
-    objects; `.ll`; `.link.pending`, `.command`, `.inputs` and the response files; `.debug`) and
-    under its stem (`.pdb`, `.ilk`, `.natvis`, `.lib`, `.exp`). It says how many files went. The C
+    objects; `.ll`; `.link.pending`, `.command`, `.inputs` and the response files; `.debug`; the
+    directory `EXE.versions`, the modules' earlier objects) and under its stem (`.pdb`, `.ilk`,
+    `.natvis`, `.lib`, `.exp`). It says how many files went. The C
     libraries' objects stay (`build\clib\`, shared by every cell: a Rebuild of one Visual Studio
     project rebuilds no other project, and `kpp measure`'s clean build keeps them too), and so does
     the opt-in shared object cache (KPP_OBJECT_CACHE: keyed by all an object is made of, the compiler

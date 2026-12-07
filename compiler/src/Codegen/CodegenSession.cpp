@@ -508,6 +508,69 @@ static std::vector<unsigned> editPiecesOf(const Shared& sh, unsigned k)
   return pieces;
 }
 
+// Which of module k's pieces an owner's texts go in (a debug build in pieces): 0 its program piece, 1 its instance piece, 2 + e
+// edit piece e (as programPieceText's edit and moduleText's instancePiece take them).
+static unsigned pieceOfOwner(const Shared& sh, unsigned k, const std::string& owner)
+{
+  if (!sh.programOwned(owner))
+    return 1;
+  int piece = sh.editPieceOf(owner);
+  return piece >= 0 && sh.editModule(unsigned(piece)) == k ? 2 + unsigned(piece) : 0;
+}
+
+// A debug build in pieces (Shared::splitPieces): what each of module k's pieces is assembled from, one hash a piece, into inputs
+// by output number (its program piece k, its instance piece M + k, its edit pieces 2M + e; never 0). A piece's own texts
+// (pieceOfOwner's): its definitions, and a program or edit piece's owned entries (an instance's are its module's declarations);
+// the instance piece's also the names the module's other pieces define (it declares those it names), the debug definitions of
+// the classes homed in it and, module 0's, the startup list. Each text's hash is summed into its piece's, as the pieces sort
+// their texts. Then what a piece takes units from by name: its module's own declarations (the kept entries and the instances'
+// owned entries), and shared: the shared declarations and definitions, and how many builds made a text that pieces take by key
+// or name again otherwise (Shared::takenTextChanges: a debug type, a global's debug text, a function's declare line). What else
+// a piece takes by name, a literal (named by its contents), a type line (a layout replaced takes every piece again), its name
+// gives the same in every build. A piece whose inputs are those its last assembly took has the text it had (rebuildModules).
+static void pieceInputsOf(Emitter& e, const Shared& sh, unsigned k, uint64_t shared, std::vector<uint64_t>& inputs)
+{
+  const size_t slots = 2 + sh.editFiles.size();
+  std::vector<uint64_t> sums(slots, 0), counts(slots, 0);
+  auto add = [&](unsigned slot, uint64_t kind, std::string_view text)
+  {
+    uint64_t h = NameHash::hash(text.data(), text.size()) ^ kind;
+    h = (h ^ (h >> 30)) * 0xBF58476D1CE4E5B9ull; // (splitmix64's finish: the sum's terms each well mixed)
+    h = (h ^ (h >> 27)) * 0x94D049BB133111EBull;
+    sums[slot] += h ^ (h >> 31);
+    ++counts[slot];
+  };
+  for (const Shared::Definition& d : sh.definitions[k])
+  {
+    unsigned slot = pieceOfOwner(sh, k, d.owner);
+    add(slot, 1, d.text);
+    if (slot != 1 && !d.name.empty())
+      add(1, 2, d.name);
+  }
+  for (const Shared::OwnedEntry& o : sh.ownedEntries[k])
+    if (sh.programOwned(o.owner))
+      add(pieceOfOwner(sh, k, o.owner), 3, o.text);
+  if (k == 0)
+    add(1, 4, e.ctorsText(0));
+  if (k < sh.debugHomes.size())
+    for (uint64_t key : sh.debugHomes[k])
+      if (const Shared::DebugTypeText* type = sh.findDebugType(key))
+      {
+        add(1, 5 + key * 0x9E3779B97F4A7C15ull, type->definition);
+        add(1, 6 + key * 0x9E3779B97F4A7C15ull, type->text);
+      }
+  const std::string& own = sh.moduleDecls[k].text;
+  const uint64_t module = NameHash::hash(own.data(), own.size());
+  for (unsigned slot = 0; slot < slots; ++slot)
+  {
+    if (slot >= 2 && sh.editModule(slot - 2) != k)
+      continue;
+    const uint64_t parts[] = {sums[slot], counts[slot], module, shared, std::min(slot, 2u)};
+    const uint64_t h = NameHash::hash(reinterpret_cast<const char*>(parts), sizeof parts);
+    inputs[slot == 0 ? k : slot == 1 ? sh.moduleCount + k : 2 * sh.moduleCount + (slot - 2)] = h ? h : 1;
+  }
+}
+
 CodegenResult generateLLVM(std::vector<std::unique_ptr<ParsedFile>>& files, GlobalScope& global, const SymbolTable& symbols,
                            const CodegenOptions& options, CodegenSessionPtr* keep, PieceStream* stream)
 {
@@ -2481,6 +2544,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   session.usable = false; // until this rebuild is done: one that fails leaves the session to a build from scratch
   Shared& sh = *session.shared;
   ++sh.debugGeneration; // (--debug-info's types are made again as this build names them)
+  sh.takenTextChanged = false;
   std::vector<std::unique_ptr<Emitter>>& emitters = session.emitters;
   Emitter& e = *emitters[0];
   for (auto& em : emitters)
@@ -3497,10 +3561,15 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       sh.finalDestruction.clear();
     }
   }
+  // (a debug build in pieces: their declare lines kept until the texts are emitted again, for the pieces that declare them)
+  NameKeyMap<std::string> droppedDeclarations;
   for (const std::string& name : droppedNames.names)
   {
     sh.lambdaInstances.erase(name);
     sh.definedIn.erase(name);
+    if (sh.splitPieces)
+      if (auto line = sh.declareLines.find(name); line != sh.declareLines.end())
+        droppedDeclarations.emplace(name, std::move(line->second));
     sh.declareLines.erase(name);
   }
   // After errors, a lambda's operator that failed is marked emitted without a definition: emitted
@@ -4165,13 +4234,28 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   sh.erroring = std::move(erroring);
   sh.erroringInstances = std::move(erroringInstances);
   sh.unassembled.resize(sh.moduleCount);
+  sh.unassembledInputs.resize(sh.moduleCount);
+  // (a function emitted again with another declare line, its return type changed under the same name: the pieces that declare
+  // it take that line by its name, Shared::takenTextChanges)
+  for (const auto& [name, line] : droppedDeclarations)
+    if (auto now = sh.declareLines.find(name); now != sh.declareLines.end() && now->second != line)
+    {
+      sh.takenTextChanged = true;
+      break;
+    }
+  if (sh.takenTextChanged.exchange(false))
+    ++sh.takenTextChanges;
+  // A debug build in pieces, its pieces each taken by its inputs (pieceInputsOf): not with the release's placement, which
+  // moves definitions between modules (Emitter::placeShortDefinitions), nor once layouts were replaced.
+  const bool byInputs = sh.splitPieces && !sh.importableModules && !sh.reachShared && !layoutsReplaced;
   if (errors || !assembleModules || !unreachedNow.empty())
   {
     // Nothing assembled (a build with errors writes no module, nor does a check: assembleModules false; nor one that left
     // functions made on demand unreached, which rebuildLLVM drops in a rebuild that follows this one at once): the modules
-    // that changed are assembled by the first build without errors that writes them.
+    // that changed are assembled by the first build without errors that writes them, those of their pieces whose inputs
+    // changed since the last build that assembled them when taken by their inputs.
     for (unsigned k : which)
-      sh.unassembled[k] = true;
+      (byInputs ? sh.unassembledInputs : sh.unassembled)[k] = true;
     for (auto& em : emitters)
     {
       out.errors.insert(out.errors.end(), em->errors.begin(), em->errors.end());
@@ -4186,25 +4270,61 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     rebuilt = true;
     return out;
   }
+  // (each piece of a module an earlier build left unassembled as it was told, unassembled: a module whose debug definitions
+  // changed (Emitter::homeDebugClasses), or whose objects a build did not make)
+  std::vector<char> everyPiece(sh.moduleCount, 0);
   for (unsigned k = 0; k < sh.moduleCount; ++k)
-    if (sh.unassembled[k])
+    if (sh.unassembled[k] || sh.unassembledInputs[k])
     {
       which.push_back(k);
+      everyPiece[k] = sh.unassembled[k];
       linesOnly[k] = false; // (what an earlier build left unassembled changed otherwise)
     }
   std::sort(which.begin(), which.end());
   which.erase(std::unique(which.begin(), which.end()), which.end());
   sh.unassembled.assign(sh.moduleCount, false);
-  // A module changed: both its pieces assembled again (the one whose text is the same keeps its object).
+  sh.unassembledInputs.assign(sh.moduleCount, false);
+  // A module changed: its pieces assembled again (the one whose text is the same keeps its object), in a debug build in pieces
+  // those whose inputs changed since their last assembly (pieceInputsOf). The body edit of a function assembled its module's
+  // three pieces again, two of them only to find them the same: the game's Linux debug build on 4 cores, 0.24 to 0.28 s of the
+  // edit's 0.33 to 0.39 s of codegen, for an instance piece of 52 MB and a program piece of 29 MB (2026-12-07).
+  // KPP_CHECK_PIECES: those whose inputs are the same are assembled too, and each one's text compared with its last.
   const unsigned outputs = sh.outputModules();
-  std::vector<unsigned> assembled = which;
-  if (sh.splitPieces)
-    for (unsigned k : which)
+  std::vector<uint64_t> inputs;
+  if (byInputs)
+  {
+    inputs.assign(outputs, 0);
+    sh.pieceInputs.resize(outputs, 0);
+    const uint64_t parts[] = {NameHash::hash(sh.decls.text.data(), sh.decls.text.size()), NameHash::hash(sh.shared.text.data(), sh.shared.text.size()),
+                              sh.takenTextChanges};
+    const uint64_t shared = NameHash::hash(reinterpret_cast<const char*>(parts), sizeof parts);
+    std::atomic<size_t> nextInputs{0};
+    auto take = [&](unsigned t)
     {
-      assembled.push_back(k + sh.moduleCount);
+      for (size_t i; (i = nextInputs++) < which.size();)
+        pieceInputsOf(*emitters[t], sh, which[i], shared, inputs);
+    };
+    onThreads(std::max(1u, std::min(session.threads, unsigned(which.size()))), take);
+  }
+  const bool checkPieces = byInputs && getenv("KPP_CHECK_PIECES");
+  std::vector<unsigned> assembled, compared; // (compared: KPP_CHECK_PIECES' pieces whose inputs are the same)
+  for (unsigned k : which)
+  {
+    std::vector<unsigned> pieces{k};
+    if (sh.splitPieces)
+    {
+      pieces.push_back(k + sh.moduleCount);
       for (unsigned i : editPiecesOf(sh, k))
-        assembled.push_back(i);
+        pieces.push_back(i);
     }
+    for (unsigned i : pieces)
+      if (!byInputs || everyPiece[k] || inputs[i] != sh.pieceInputs[i])
+        assembled.push_back(i);
+      else if (checkPieces)
+        compared.push_back(i);
+  }
+  const size_t toAssemble = assembled.size();
+  assembled.insert(assembled.end(), compared.begin(), compared.end());
   out.modules.resize(outputs);
   out.changedModules.assign(outputs, false);
   std::optional<PieceSources> sources;
@@ -4224,8 +4344,29 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       out.declined = errors.substr(0, errors.find('\n')); // (the build from scratch reports them all)
       return out;
     }
+  if (checkPieces)
+  {
+    sh.pieceTexts.resize(outputs, 0);
+    for (size_t n = toAssemble; n < assembled.size(); ++n)
+    {
+      unsigned i = assembled[n];
+      if (uint64_t h = NameHash::hash(out.modules[i].data(), out.modules[i].size()); sh.pieceTexts[i] && h != sh.pieceTexts[i])
+        fprintf(stderr, "kpp: KPP_CHECK_PIECES: output module %u's text changed, yet what it is assembled from is what it was\n", i);
+      else
+        out.modules[i].clear(); // (the same: it keeps its object, as a piece not assembled does)
+    }
+    std::erase_if(assembled, [&](unsigned i) { return out.modules[i].empty(); });
+  }
   for (unsigned i : assembled)
+  {
     out.changedModules[i] = true;
+    if (byInputs)
+      sh.pieceInputs[i] = inputs[i];
+    else if (i < sh.pieceInputs.size())
+      sh.pieceInputs[i] = 0; // (assembled otherwise: its next assembly by its inputs takes it again)
+    if (checkPieces)
+      sh.pieceTexts[i] = NameHash::hash(out.modules[i].data(), out.modules[i].size());
+  }
   out.linesOnlyModules.assign(outputs, false);
   for (unsigned k : which)
     if (linesOnly[k])

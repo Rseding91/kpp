@@ -569,6 +569,19 @@ namespace codegen
     NameKeyMap<FunctionDecl*> erroring;
     NameKeyMap<Instantiation> erroringInstances;
     std::vector<bool> unassembled;
+    // A debug build in pieces (splitPieces), the server's: per output piece (outputText's numbering), the hash of what its last
+    // assembly took its text from (rebuildModules' pieceInputsOf; 0 before its first, as after a build in full), so that a piece
+    // whose inputs are the ones it had keeps its text and its object, unassembled; per module, whether a build that assembled
+    // nothing changed it, the next one that assembles taking its pieces by their inputs (unassembled: each of them).
+    std::vector<uint64_t> pieceInputs;
+    std::vector<bool> unassembledInputs;
+    // KPP_CHECK_PIECES: per output piece, its text's hash when last assembled (each piece kept is assembled too, and compared).
+    std::vector<uint64_t> pieceTexts;
+    // A text a piece takes by key or name that a build made again otherwise than it was: a debug type's or a global's debug text
+    // (Emitter::debugType's, debugGlobal's), a function's declare line (its return type changed under the same name,
+    // rebuildModules). A piece holds those only once assembled, so each such build is counted, in every piece's inputs.
+    std::atomic<bool> takenTextChanged{false};
+    uint64_t takenTextChanges = 0;
     // A build with errors, or a check, dropped texts that named functions made on demand, and did not ask which of those no
     // text reaches now (the functions that failed have no text; a check writes no module): the first build without errors
     // that writes its modules asks (rebuildModules, unreachedOnDemand).

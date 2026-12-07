@@ -309,6 +309,57 @@ void reportAccessWarnings(Build& build)
     }
   }
 
+  // A build's earlier objects (EXE.versions): each object a build replaces is kept there under its text's hash file text and the
+  // compiler that made it, as `K.HASH.o` for module K, so that a module whose text is one it had again (an edit taken back, or
+  // made again) takes that object instead of compiling it. Each module keeps its few last, and all of them together take no more
+  // room than the build's own objects; --clean takes them away.
+  namespace objectversions
+  {
+    std::filesystem::path of(const std::string& exe) { return exe + ".versions"; }
+
+    std::string name(size_t k, const std::string& hashText, const std::string& stamp)
+    {
+      std::string keyed = hashText + "\n" + stamp;
+      char hex[17];
+      snprintf(hex, sizeof hex, "%016llx", (unsigned long long)NameHash::hash(keyed.data(), keyed.size()));
+      return std::to_string(k) + "." + hex + ".o";
+    }
+
+    // The objects kept beyond `perModule` of a module, then beyond `limit` bytes in all, go, the least recently kept or taken
+    // first (each one's time is when it was kept); files of builds that died half way (`.part`) too.
+    void trim(const std::filesystem::path& dir, size_t perModule, uintmax_t limit)
+    {
+      struct Entry
+      {
+        std::filesystem::path path;
+        std::filesystem::file_time_type time;
+        uintmax_t size;
+        std::string module;
+      };
+      std::vector<Entry> entries;
+      std::error_code ec;
+      for (const auto& e : std::filesystem::directory_iterator(dir, ec))
+      {
+        std::error_code fe;
+        std::string file = e.path().filename().string();
+        if (!e.is_regular_file(fe) || e.path().extension() != ".o" || file.find('.') == std::string::npos)
+        {
+          std::filesystem::remove(e.path(), fe);
+          continue;
+        }
+        entries.push_back({e.path(), e.last_write_time(fe), e.file_size(fe), file.substr(0, file.find('.'))});
+      }
+      std::sort(entries.begin(), entries.end(), [](const Entry& a, const Entry& b) { return a.time > b.time; });
+      std::unordered_map<std::string, size_t> kept;
+      uintmax_t total = 0;
+      for (const Entry& e : entries)
+        if (++kept[e.module] > perModule || total + e.size > limit)
+          std::filesystem::remove(e.path, ec);
+        else
+          total += e.size;
+    }
+  }
+
 // The clang driver's one job for a response file (`clang -###`), as its arguments, the tool first: each as the
 // driver quotes it, a backslash or a quote in one escaped with a backslash. None when the driver failed, or
 // gave no job, or more than one.
@@ -638,7 +689,18 @@ void runCodegen(Build& build)
   }
   std::vector<std::string> objectCacheKeys(outputModules);
   std::atomic<int> sharedHits{0};
-  auto unchangedObject = [&](size_t k, std::string& text, const char* level, std::string& hashText)
+  // The build's earlier objects (objectversions): what keys one besides its hash file's text, the compiler that made it and
+  // the directory it was compiled in (its debug information names it).
+  const std::filesystem::path versionsDir = objectversions::of(options.exe);
+  std::string versionsStamp;
+  {
+    std::error_code cwdError;
+    versionsStamp = (inProcess ? "kpp " + objectcache::stamp(compilerPath()) : "clang " + objectcache::stamp(clangPath())) + " " + targetFlags(options) + " " +
+                    compileFlags + " in " + std::filesystem::current_path(cwdError).string();
+  }
+  std::atomic<int> versionHits{0}, versionsKept{0};
+  // keepOld: the object being replaced goes to the versions (not one whose line tables a build patches in place).
+  auto unchangedObject = [&](size_t k, std::string& text, const char* level, std::string& hashText, bool keepOld)
   {
     if (brokenModule && std::to_string(k) == brokenModule)
       text += "\ndefine void @kpp.test.broken() {\n  %a = add i32 %b, 1\n  %b = add i32 %a, 1\n  ret void\n}\n";
@@ -670,7 +732,39 @@ void runCodegen(Build& build)
     // died) leaves no object under another text's hash. Until 2026-12-02 the old hash stayed beside the new object, and
     // the next build of the old text linked the new text's object: a program printed what an edit since undone printed,
     // silently (CI's "an interrupted build", KPP_TEST_STOP_AFTER_OBJECT; seen when ASan killed a compile server).
+    std::string oldHash = readWholeFile(hashPath);
     std::filesystem::remove(hashPath, ec);
+    // The object it replaces kept with the build's earlier ones (objectversions), and the new text's taken from there when it
+    // has one: an edit taken back (or made again) compiled the modules it changes again, the game's instance pieces of 50 MB
+    // of text 4 s on Linux (2026-12-07). Each one's time the time it was kept, or taken (an incremental link, link.exe's,
+    // takes an object no newer than its last link for one it has).
+    std::filesystem::path earlier = versionsDir / objectversions::name(k, hashText, versionsStamp);
+    bool hasEarlier = std::filesystem::exists(earlier, ec);
+    if ((keepOld || hasEarlier) && !oldHash.empty() && std::filesystem::exists(objects[k], ec))
+    {
+      std::filesystem::create_directories(versionsDir, ec);
+      std::filesystem::path kept = versionsDir / objectversions::name(k, oldHash, versionsStamp);
+      std::filesystem::rename(objects[k], kept, ec);
+      if (!ec)
+      {
+        std::filesystem::last_write_time(kept, std::filesystem::file_time_type::clock::now(), ec);
+        ++versionsKept;
+      }
+    }
+    if (hasEarlier)
+    {
+      std::filesystem::rename(earlier, objects[k], ec);
+      if (!ec)
+      {
+        std::filesystem::last_write_time(objects[k], std::filesystem::file_time_type::clock::now(), ec);
+        if (!ec && writeFile(hashPath, hashText))
+        {
+          ++cached;
+          ++versionHits;
+          return true;
+        }
+      }
+    }
     // Another output's object of the same text, flags and compiler (the shared cache), and of the
     // same module number: an object holds its IR file's name (its .file symbol; a release build's
     // bitcode its source file name, which ThinLTO's names of internal functions are made from), so
@@ -760,7 +854,7 @@ void runCodegen(Build& build)
         backEnd->push([&, k, text = std::move(text)]() mutable
         {
           std::string hashText;
-          if (!unchangedObject(k, text, level, hashText))
+          if (!unchangedObject(k, text, level, hashText, true))
             compileInProcess(k, text, hashText);
         }, true, weight);
       };
@@ -1129,11 +1223,12 @@ void runCodegen(Build& build)
     std::string hashText;
     if (!inProcess)
       forTarget(cg.modules[k], options); // (before its hash: an object made without them is made again)
-    if (unchangedObject(k, cg.modules[k], level, hashText))
-      return;
     // A text that changed only in its lines (an edit moved them: debug lines, assert lines): the kept object's line tables and
     // assert lines patched, as the edit's line maps say (kovarex, 2026-11-10), its hash file written once it is.
-    if (k < cg.linesOnlyModules.size() && cg.linesOnlyModules[k] && !build.lineMaps.empty() && options.target.windows() && !options.viaCpp)
+    const bool patchable = k < cg.linesOnlyModules.size() && cg.linesOnlyModules[k] && !build.lineMaps.empty() && options.target.windows() && !options.viaCpp;
+    if (unchangedObject(k, cg.modules[k], level, hashText, !patchable))
+      return;
+    if (patchable)
     {
       std::string hashPath = options.exe + "." + std::to_string(k) + ".hash", why;
       std::error_code ec;
@@ -1290,6 +1385,21 @@ void runCodegen(Build& build)
   link += splitDebugInfoCommand(options); // (an optimized ELF build's DWARF into NAME.debug)
   if (int shared = sharedHits.load())
     during = ", " + std::to_string(shared) + " of them from KPP_OBJECT_CACHE" + during;
+  if (int earlier = versionHits.load())
+  {
+    during = ", " + std::to_string(earlier) + " of them an earlier build's (" + objectversions::of(options.exe).filename().string() + ")" + during;
+    logBuildNote(std::to_string(earlier) + " object(s) of texts an earlier build had taken from its objects kept, not compiled");
+  }
+  // (the earlier objects past each module's last four, or past the room the build's own objects take, go)
+  if (versionsKept.load())
+  {
+    std::error_code ec;
+    uintmax_t room = 0;
+    for (const std::string& object : objects)
+      if (uintmax_t size = std::filesystem::file_size(object, ec); !ec)
+        room += size;
+    objectversions::trim(versionsDir, 4, room);
+  }
   // One build in 16 trims the shared cache to the most recently used 768 MB once it is past 1 GB.
   if (!objectCacheDir.empty() && (uint64_t(host::processId()) * 2654435761u + uint64_t(Clock::now().time_since_epoch().count())) % 16 == 0)
     objectcache::trim(objectCacheDir, uintmax_t(1) << 30, uintmax_t(3) << 28);

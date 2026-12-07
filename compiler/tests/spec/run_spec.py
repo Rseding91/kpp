@@ -78,7 +78,9 @@ text is the whole of the snippet's program at that point, written over one file 
 server (`kpp --server --verify-incremental`, so each step's build is also compared with a build from
 scratch, and any difference fails it), the server stopped at the end. In a step, `// expect: TEXT`
 lines are what its program prints (none: nothing), `// error: TEXT` lines what its build must say
-instead (it must fail). The header above the first step applies to all (`kpp:`, `pending:`). Windows
+instead (it must fail), `// log: TEXT` lines what lines of the server's log for its build must contain
+(what the build did, where the program cannot tell: its objects taken from an earlier build's). The
+header above the first step applies to all (`kpp:`, `pending:`). Windows
 only (the server is). A step's `//--- file: NAME` lines start further files of its program, written into
 a directory beside it (given as a source); each step has all of them, and its expectations come before
 its first file, written into the program's file as empty lines (a step that edits only another file
@@ -643,9 +645,10 @@ def run_steps(path, info, work, options, result):
             body, files = sections[0], {sections[k]: sections[k + 1] for k in range(1, len(sections), 2)}
             expect = re.findall(r"^//\s*expect:[ \t]?(.*)$", body, flags=re.M)
             errors = [e.strip() for e in re.findall(r"^//\s*error:(.*)$", body, flags=re.M)]
+            logged = [e.strip() for e in re.findall(r"^//\s*log:(.*)$", body, flags=re.M)]
             if has_files:
                 # (its expectations written as empty lines: a step that edits only a file leaves this one as it was)
-                body = re.sub(r"^//\s*(expect|error):.*$", "", body, flags=re.M)
+                body = re.sub(r"^//\s*(expect|error|log):.*$", "", body, flags=re.M)
             with open(source, "w", encoding="utf-8", newline="\n") as f:
                 f.write(body.lstrip("\n"))
             if has_files:
@@ -668,6 +671,11 @@ def run_steps(path, info, work, options, result):
             except subprocess.TimeoutExpired:
                 result["status"] = "FAIL"; result["note"] = f"{step}: the compiler timed out"; return result
             output = c.stdout + c.stderr
+            if logged:
+                log = server_log_since(started, arguments[-1])
+                missing = [e for e in logged if not any(e in line for line in log)]
+                if missing:
+                    result["status"] = "FAIL"; result["note"] = f"{step}: no line of the server's log says `{missing[0]}`"; return result
             if incremental and i > 1:
                 for line in server_log_since(started, arguments[-1]):
                     m = re.search(r"(not incremental: .*|codegen in full: .*|rebuildLLVM declined .*)", line)

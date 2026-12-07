@@ -942,6 +942,42 @@ jobs:
           echo "built again after the cut build: $(./app)"
           [ "$(./app)" = "one" ]
 
+      # A build's earlier objects on Linux (docs/build.md, "Today"): an edit taken back takes the changed module's object
+      # from those the edit replaced (EXE.versions), and so does the edit made again, each program printing what its source
+      # says; a project's --clean takes them away. Until 2026-12-07 each was compiled again.
+      - name: an edit taken back takes its earlier objects
+        run: |
+          mkdir -p /tmp/versions && cd /tmp/versions
+          kpp="$GITHUB_WORKSPACE/compiler/build/kpp"
+          write() { printf 'i32 main()\n{\n  std::println("%s");\n  return 0;\n}\n' "$1" > main.kpp; }
+          n=0
+          for text in one two one two; do
+            write $text
+            "$kpp" --modules 2 --exe app main.kpp > build.log
+            [ "$(./app)" = "$text" ] || { cat build.log; echo "main.kpp prints \"$text\", the program \"$(./app)\""; exit 1; }
+            n=$((n + 1))
+            if [ $n -gt 2 ]; then grep -q "1 of them an earlier build's (app.versions)" build.log || { cat build.log; exit 1; }; fi
+          done
+          ls app.versions
+          # The same through a compile server, each build checked against one from scratch (--verify-incremental compares
+          # their output without where the objects came from: until 2026-12-07 a build that took one "differed", exit 1)
+          for text in one two one two; do
+            write $text
+            "$kpp" --server --verify-incremental --modules 2 --exe served main.kpp > build.log 2>&1 || { cat build.log; exit 1; }
+            [ "$(./served)" = "$text" ] || { cat build.log; exit 1; }
+          done
+          grep -q "of them an earlier build's (served.versions)" build.log || { cat build.log; exit 1; }
+          "$kpp" --stop-server --verify-incremental --modules 2 --exe served main.kpp > /dev/null
+          mkdir -p /tmp/versioned && cd /tmp/versioned
+          "$kpp" new > /dev/null
+          for text in one two; do
+            printf 'i32 main()\n{\n  std::println("%s");\n  return 0;\n}\n' "$text" > src/main.kpp
+            "$kpp" debug
+          done
+          [ -d build/debug/versioned.versions ] || { ls build/debug; exit 1; }
+          "$kpp" debug --clean
+          [ ! -e build/debug/versioned.versions ] || { ls -R build/debug; exit 1; }
+
       # build.kpp.user on Linux (docs/build.md, "build.kpp.user"; tests/project.ps1's usersettings on Windows): a
       # project's first command writes it with maxConfigurationsInMemory = 2. Two targets built in debug, release and
       # third: debug's two compile servers exit, each log saying why; app built in debug again makes release the

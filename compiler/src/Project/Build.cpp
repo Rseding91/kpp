@@ -714,7 +714,8 @@ namespace projects
   // its executable is stopped (the cell's own, and one started with other options: --verbose), and the
   // files go: the executable, what kpp and the link write beside it under its name (EXE.N.o and .hash,
   // the modules' objects and hashes; .ll; .link.pending, .command, .inputs and the response files;
-  // .debug), and under its stem the .pdb, .ilk, .natvis, .lib and .exp. The C libraries' objects stay
+  // .debug; EXE.versions, the modules' earlier objects), and under its stem the .pdb, .ilk, .natvis, .lib
+  // and .exp. The C libraries' objects stay
   // (build\clib\, shared by the cells: Visual Studio's Rebuild of one project rebuilds no other, and kpp
   // measure's clean build is the same), and so does the opt-in shared object cache (KPP_OBJECT_CACHE,
   // keyed by everything an object is made of). The files removed, and whether a server was stopped.
@@ -747,6 +748,13 @@ namespace projects
         ours = ours || file == stem + extension;
       if (ours && it->is_regular_file(ec))
         doomed.push_back(it->path());
+      else if (file == name + ".versions" && it->is_directory(ec) && !it->is_symlink(ec))
+      {
+        std::error_code inside; // (its own: one that fails there ends no more than that directory's listing)
+        for (fs::directory_iterator kept(it->path(), inside), last; !inside && kept != last; kept.increment(inside))
+          if (kept->is_regular_file(inside))
+            doomed.push_back(kept->path());
+      }
     }
     // (and what kpp remembers of its command steps' last runs: they run again)
     for (fs::directory_iterator it(root / "build" / "kpp" / "steps" / p.name / p.configuration, ec), end; !ec && it != end; it.increment(ec))
@@ -757,6 +765,7 @@ namespace projects
         ++cleaned.files;
       else if (ec)
         fprintf(stderr, "warning: %s: %s could not be removed (%s)\n", p.name.c_str(), f.string().c_str(), ec.message().c_str());
+    fs::remove(exe.parent_path() / (name + ".versions"), ec); // (emptied above; a file of someone else's in it keeps it)
     return cleaned;
   }
 

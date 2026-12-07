@@ -1,0 +1,49 @@
+// spec: a compile server's builds after each edit are what a build from scratch gives, and an edit taken back, then made again, takes the objects of the modules it changes from those the edit replaced (EXE.versions, docs/build.md): an instance a call adds, taken out and added again, each step printing what its source says
+// steps: incremental
+//--- step: the program
+template <typename T> T twice(T value) { return value + value; }
+
+i32 main()
+{
+  std::println(twice(21));
+  return 0;
+}
+// expect: 42
+//--- step: a call of a new instance added
+template <typename T> T twice(T value) { return value + value; }
+
+i32 main()
+{
+  std::println(twice(21), " ", twice(i64(1) << 40));
+  return 0;
+}
+// expect: 42 2199023255552
+//--- step: the call taken back
+template <typename T> T twice(T value) { return value + value; }
+
+i32 main()
+{
+  std::println(twice(21));
+  return 0;
+}
+// expect: 42
+//--- step: the call made again
+template <typename T> T twice(T value) { return value + value; }
+
+i32 main()
+{
+  std::println(twice(21), " ", twice(i64(1) << 40));
+  return 0;
+}
+// expect: 42 2199023255552
+// log: object(s) of texts an earlier build had taken from its objects kept
+//--- step: taken back again
+template <typename T> T twice(T value) { return value + value; }
+
+i32 main()
+{
+  std::println(twice(21));
+  return 0;
+}
+// expect: 42
+// log: object(s) of texts an earlier build had taken from its objects kept
