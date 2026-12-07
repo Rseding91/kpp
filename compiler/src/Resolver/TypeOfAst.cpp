@@ -3405,15 +3405,19 @@ auto GlobalScope::Impl::findStaticBoolValue(ClassDecl* c, int depth) -> Variable
   return nullptr;
 }
 
-// `path:line` of a token, `path:line:column` with --diagnostic-columns (sourceLocation).
+// `path:line` of a token, `path:line:column` with --diagnostic-columns (sourceLocation). The line breaks before the
+// token counted: until 2026-12-07 the file's LineStarts was made for each call, every line of the file, and the notes of
+// the uses a friend declaration allows asked for one at each such use (0.66% of kpp's CPU in the game's debug build).
 static std::string placeOf(const ParsedFile* file, uint32_t token)
 {
   if (!file || !file->tokens || file->tokens->empty())
     return file ? file->path : std::string("?");
   const Token& t = (*file->tokens)[std::min<size_t>(token, file->tokens->size() - 1)];
   size_t offset = std::min<size_t>(t.offset, file->text.size());
-  LineStarts starts(file->text);
-  return sourceLocation(file->path, starts.line(offset), starts.column(offset));
+  std::string_view before(file->text.data(), offset);
+  size_t lineStart = before.rfind('\n');
+  lineStart = lineStart == std::string_view::npos ? 0 : lineStart + 1;
+  return sourceLocation(file->path, size_t(1 + std::count(before.begin(), before.end(), '\n')), offset - lineStart + 1);
 }
 
 auto GlobalScope::Impl::locationOf(const ParsedFile* file, uint32_t token) -> std::string { return placeOf(file, token); }

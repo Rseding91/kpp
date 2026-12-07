@@ -66,9 +66,9 @@ std::string withoutComdats(const std::string& text)
   return out;
 }
 
-std::string withUnwindTables(const std::string& text, const char* attributes);
+void withUnwindTables(std::string& text, std::string_view attributes);
 
-// A module's text as its target takes it: every function with unwind tables (and the sanitizer's
+// A module's text as its target takes it, changed in place: every function with unwind tables (and the sanitizer's
 // attribute, without which clang's instrumentation leaves a function out: --sanitize), and no COMDAT
 // on Mach-O. On macOS the tables are compact unwind's, as clang makes them there: synchronous
 // (`uwtable(sync)`, a call's place alone, which an exception needs) and every function that calls keeping its
@@ -77,24 +77,28 @@ std::string withUnwindTables(const std::string& text, const char* attributes);
 // compact unwind cannot, and without a frame record an optimized frame is none it can: that unwind information
 // was DWARF's, an FDE, which ld64.lld dropped from a ThinLTO build's objects, main's among them, whose handlers no
 // exception then reached ("unhandled exception", thread O's macOS release runs, 2026-11-13).
-std::string forTarget(const std::string& text, const Options& options)
+void forTarget(std::string& text, const Options& options)
 {
   bool mac = options.target.mac();
   std::string attributes = mac ? " uwtable(sync)" : " uwtable";
   attributes += options.sanitizeAddress ? " sanitize_address" : options.sanitizeThread ? " sanitize_thread" : "";
   if (mac)
     attributes += options.target.arm64() ? " \"frame-pointer\"=\"non-leaf\"" : " \"frame-pointer\"=\"all\"";
-  std::string out = mac ? withoutComdats(withUnwindTables(text, attributes.c_str())) : withUnwindTables(text, attributes.c_str());
+  withUnwindTables(text, attributes);
+  if (mac)
+    text = withoutComdats(text);
   if (options.sanitizeThread) // (the vtable pointer accesses' TBAA tag, codegen::vptrAccess)
-    out += vptrAccessMetadata;
-  return out;
+    text += vptrAccessMetadata;
 }
 
-std::string withUnwindTables(const std::string& text, const char* attributes)
+// The attributes go in where each definition's parameter list closes: the text grows by them once, and its parts move
+// back from its end inside the block it has, which a module's text reserves past its definitions for its debug
+// metadata (codegen::debugMetadataRoom). A text with no room is copied, as every text was until 2026-12-07: a second
+// copy of each module, the game's Linux debug build's 1.37 GB copied and as much memory touched anew (driver::forTarget
+// took 15% of its page faults, at the end of codegen, on two of four threads).
+void withUnwindTables(std::string& text, std::string_view attributes)
 {
-  std::string out;
-  out.reserve(text.size() + text.size() / 64);
-  size_t from = 0;
+  std::vector<size_t> places;
   for (size_t at = text.starts_with("define ") ? 0 : text.find("\ndefine "); at != std::string::npos; at = text.find("\ndefine ", at + 1))
   {
     size_t name = text.find('@', at + 1);
@@ -111,14 +115,37 @@ std::string withUnwindTables(const std::string& text, const char* attributes)
         close = i;
         break;
       }
-    if (close == std::string::npos)
-      continue; // (no definition kpp writes)
-    out.append(text, from, close + 1 - from);
-    out += attributes;
-    from = close + 1;
+    if (close != std::string::npos) // (else no definition kpp writes)
+      places.push_back(close + 1);
   }
-  out.append(text, from, std::string::npos);
-  return out;
+  if (places.empty())
+    return;
+  size_t end = text.size(), grown = end + places.size() * attributes.size();
+  if (grown > text.capacity())
+  {
+    std::string out;
+    out.reserve(grown);
+    size_t from = 0;
+    for (size_t place : places)
+    {
+      out.append(text, from, place - from);
+      out += attributes;
+      from = place;
+    }
+    out.append(text, from, std::string::npos);
+    text = std::move(out);
+    return;
+  }
+  text.resize(grown);
+  char* data = text.data();
+  for (size_t i = places.size(), to = grown; i-- > 0;)
+  {
+    to -= end - places[i];
+    memmove(data + to, data + places[i], end - places[i]);
+    to -= attributes.size();
+    memcpy(data + to, attributes.data(), attributes.size());
+    end = places[i];
+  }
 }
 
 size_t reportCheckerErrors(GlobalScope& global, bool laidOut, size_t instancesChecked)
@@ -911,7 +938,7 @@ void runCodegen(Build& build)
   {
     writeNatvis();
     std::string llPath = options.emitLLVM.empty() ? options.exe + ".ll" : options.emitLLVM;
-    cg.ir = forTarget(cg.ir, options);
+    forTarget(cg.ir, options);
     if (!writeFile(llPath, cg.ir) || options.exe.empty() || stop)
       return;
     placeSanitizerRuntime(options);
@@ -1101,7 +1128,7 @@ void runCodegen(Build& build)
     }
     std::string hashText;
     if (!inProcess)
-      cg.modules[k] = forTarget(cg.modules[k], options); // (before its hash: an object made without them is made again)
+      forTarget(cg.modules[k], options); // (before its hash: an object made without them is made again)
     if (unchangedObject(k, cg.modules[k], level, hashText))
       return;
     // A text that changed only in its lines (an edit moved them: debug lines, assert lines): the kept object's line tables and
