@@ -24,8 +24,9 @@ simple templates, own standard library, C-only interop.
   (`kpp` finds it next to the compiler; `--std DIR` or `--no-std` override that).
 - `programs/`: real kpp programs, one directory each (`kpplex`: the lexer in kpp, with its C++
   transliteration and `run.cmd` timing both on the Factorio corpus).
-- `kppnet/`: the kpp.net hosting kit (site, registry, git hosting; nothing deployed by threads);
-  `kppnet/site/`: kppsite, the static site generator in kpp.
+- `kppnet/registry/`: the format of the library registry's store (layout.md, its reference tree_hash.py), which
+  kpp's own commands read and write. kpp.net's service (kppsite, the site generator in kpp; the hosting's
+  runbook) is github.com/kovarex/kpp-net, moved there 2026-12-07; nothing deployed by threads.
 - `libraries/`: the official kpp libraries (json, sha256, base64, html, markdown, url, bcrypt, net, mariadb, http, httpclient), each a
   library project with its tests; run_tests.cmd tests them all.
 - `tools/`: editor integration (VS, VS Code), release packaging. `projectlib/`: build.kpp's package.

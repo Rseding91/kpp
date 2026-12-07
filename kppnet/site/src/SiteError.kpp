@@ -1,7 +1,0 @@
-// A file or directory that should be there and is not, a file that cannot be written.
-class SiteError : public std::RuntimeError
-{
-public:
-  SiteError() {}
-  SiteError(const std::String& message) : RuntimeError(message) {}
-};

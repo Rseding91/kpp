@@ -1,5 +1,0 @@
-# Run on FreeBSD (NFS): LF whatever the checkout machine does.
-*.sh text eol=lf
-post-receive text eol=lf
-# Run on Windows.
-*.ps1 text eol=crlf

@@ -1,7 +1,7 @@
 @echo off
 rem run_tests' own checks, one per call (tests\run_tests.ps1 runs them side by side, each a process):
 rem   inline.cmd e2e NAME | access | diagnostics plain|msvc | clashes | missing | runbuild | allowed |
-rem              rejected | library NAME | kppsite
+rem              rejected | library NAME
 rem Run from compiler\. Prints "ok   ..." or "FAIL ..." and exits 0 or 1.
 setlocal EnableDelayedExpansion
 cd /d "%~dp0.."
@@ -174,31 +174,4 @@ if !LIBRARY_EXIT! neq 0 (
   exit /b 1
 )
 echo ok   library %L%
-exit /b 0
-
-rem kpp.net's site generator (kppnet\site\README.md): its tests, and a run over this repository with
-rem fixture\registry as the registry's store, which must write the fixture's library pages.
-:kppsite
-pushd ..\kppnet\site
-..\..\compiler\%KPP% --no-server --test > ..\..\compiler\build\tests\kppsite-tests.txt 2>&1
-set SITE_TESTS=!errorlevel!
-..\..\compiler\%KPP% --no-server --debug > ..\..\compiler\build\tests\kppsite-build.txt 2>&1
-build\debug\kppsite.exe --out ..\..\compiler\build\tests\site --repository ..\.. --registry fixture\registry > ..\..\compiler\build\tests\kppsite-run.txt 2>&1
-set SITE_RUN=!errorlevel!
-popd
-if !SITE_TESTS! neq 0 (
-  echo FAIL kppsite tests
-  type build\tests\kppsite-tests.txt
-  exit /b 1
-)
-if !SITE_RUN! neq 0 (
-  echo FAIL kppsite run
-  type build\tests\kppsite-build.txt build\tests\kppsite-run.txt
-  exit /b 1
-)
-if not exist build\tests\site\libraries\thirdparty.html (
-  echo FAIL kppsite run: no page for the fixture registry's library
-  exit /b 1
-)
-echo ok   kppsite
 exit /b 0

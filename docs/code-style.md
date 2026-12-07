@@ -4,9 +4,9 @@ kpp code is written in Factorio's style (kovarex, 2026-11-05: "Look at factorio 
 official kpp code style"). The rules below are Factorio's code style guide (C:\Factorio's
 doc/style-guide/factorio-basic-style-guide.md) carried over to kpp, where kpp has no headers and no
 includes, plus kovarex's own rules for kpp code. They hold for the standard library (stdlib/), the
-libraries (libraries/), the programs (programs/, kppnet/), build.kpp files, the spec snippets where a
-snippet does not test the layout itself, and gorating. `tools\style\kppstyle.py` checks the rules a
-program can check (see "Checking").
+libraries (libraries/), the programs (programs/, and kppsite in kovarex/kpp-net), build.kpp files,
+the spec snippets where a snippet does not test the layout itself, and gorating.
+`tools\style\kppstyle.py` checks the rules a program can check (see "Checking").
 
 The aim is Factorio's: no bloat, code as compact as it can be without losing readability.
 
@@ -187,8 +187,9 @@ the spaces at line ends (it adds and removes empty lines only, never inside a st
 that spans lines); the rest it reports. `--summary` counts by rule, `--rule NAME` keeps one rule.
 
 run_tests checks the rules `--fix` corrects in the kpp files git tracks under stdlib/, libraries/,
-programs/, projectlib/ and kppnet/ (`--fixable --tracked`): a function added without its empty lines
-fails it, and `python tools\style\kppstyle.py --fix PATH` corrects it.
+programs/ and projectlib/ (`--fixable --tracked`; kovarex/kpp-net's CI checks kppsite's the same
+way): a function added without its empty lines fails it, and `python tools\style\kppstyle.py --fix
+PATH` corrects it.
 
 The spec snippets are not reformatted by `--fix`: their expected messages name line numbers. A new
 snippet is written in the style.

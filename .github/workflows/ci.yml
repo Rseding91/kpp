@@ -513,7 +513,7 @@ jobs:
           }
           if ($failed.Count) { throw "run_spec.py failed for $($failed -join ', ')" }
 
-  # The libraries' tests and kppsite's on FreeBSD (libraries/targets.md; kovarex, 2026-11-04: "If we
+  # The libraries' tests on FreeBSD (libraries/targets.md; kovarex, 2026-11-04: "If we
   # want to make sure freeBSD binaries are correct, it should be part of kpp workflow testing"): each
   # project's tests built for FreeBSD 14.3 here (libraries\target-tests.ps1: kpp --target freebsd
   # --no-run --test; a project that does not build fails unless target-known-failures.txt lists it),
@@ -578,7 +578,7 @@ jobs:
         run: if ($env:KPP_LIBRARIES_BUILD -ne '0') { throw 'a library fails to build for FreeBSD that target-known-failures.txt does not list, or a listed one builds (libraries built for FreeBSD, above)' }
 
   # The bundle in a FreeBSD 14.3 VM, as freebsd_run, with the checkout beside it: the tests read files
-  # of their projects (kppsite's fixture, json's suite). httpclient's TLS test gets two HTTPS servers
+  # of their projects (json's suite). httpclient's TLS test gets two HTTPS servers
   # of its own in the VM (with-tls-servers.sh), and a run in which it was skipped fails: no site
   # outside decides this job (until 2026-11-25 it read a page of EGD's, which answered once with
   # something else).

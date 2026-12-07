@@ -27,7 +27,7 @@ setting at its default (from `kpp format --list-settings`, so a new setting or v
 once and needs its golden file); and each combinations/NAME.kppstyle, the settings that interact.
 
 The corpus: `snippets` (this directory's *.kpp, settings/*.kpp, combinations/*.kpp: one construct or
-difficulty each), `ours` (the .kpp files git tracks in stdlib, libraries, programs, kppnet and projectlib, each
+difficulty each), `ours` (the .kpp files git tracks in stdlib, libraries, programs and projectlib, each
 first formatted in the default style, in a copy: our code is not reformatted until wrapping lands
 and kovarex has seen the counts, Q9), or a directory.
 
@@ -78,7 +78,7 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.normpath(os.path.join(HERE, "..", "..", ".."))
-OURS = ["stdlib", "libraries", "programs", "kppnet", "projectlib"]
+OURS = ["stdlib", "libraries", "programs", "projectlib"]
 
 
 class Failure(Exception):

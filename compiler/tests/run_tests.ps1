@@ -106,7 +106,7 @@ Add 'project' (PsCheck 'tests\project.ps1') -part 2 -seconds 133
 Add 'lower case' @('powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', 'tests\lowercase.ps1') -seconds 1
 # kpp's code style (docs/code-style.md): the empty lines and line ends of the kpp code in the repository,
 # what `python tools\style\kppstyle.py --fix` corrects.
-Add 'code style' @('python', '-I', '..\tools\style\kppstyle.py', '--fixable', '--tracked', '..\stdlib', '..\libraries', '..\programs', '..\projectlib', '..\kppnet') -seconds 2 -note 'FAIL code style: python tools\style\kppstyle.py --fix PATH corrects it (docs/code-style.md)'
+Add 'code style' @('python', '-I', '..\tools\style\kppstyle.py', '--fixable', '--tracked', '..\stdlib', '..\libraries', '..\programs', '..\projectlib') -seconds 2 -note 'FAIL code style: python tools\style\kppstyle.py --fix PATH corrects it (docs/code-style.md)'
 # The formatter's test runner (tests\format\run_format.py) against a toy kpp format made wrong one way at
 # a time: each way is reported (tests\format\selftest\selftest.py).
 Add 'format runner' @('python', '-I', 'tests\format\selftest\selftest.py') -seconds 15
@@ -139,7 +139,6 @@ Add 'incremental' (PsCheck 'tests\incremental.ps1') -seconds 108 -fullOnly $true
 $libraries = @(Get-ChildItem -Directory '..\libraries' | Sort-Object Name | ForEach-Object { "library $($_.Name)" })
 foreach ($l in $libraries) { Add $l (Inline @('library', $l.Substring(8))) -seconds 10 }
 # (after the libraries: it reads the repository, where their builds write)
-Add 'kppsite' (Inline @('kppsite')) -seconds 10 -after $libraries
 
 $leftOut = @($checks | Where-Object { -not $Full -and $_.FullOnly } | ForEach-Object Name)
 $run = @($checks | Where-Object { (-not $Part -or $_.Part -eq [int]$Part) -and ($Full -or -not $_.FullOnly) } | Sort-Object -Property @{ Expression = 'Seconds'; Descending = $true })

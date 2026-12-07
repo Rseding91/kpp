@@ -2025,7 +2025,7 @@ or on the runner named by the repository variable `KPP_CI_RUNNER`, as parallel j
   request packages nothing.
 - **libraries_freebsd_build, libraries_freebsd_run:** on every run, after build; publish
   does not wait for them (kovarex, 2026-11-04: FreeBSD binaries' correctness belongs to kpp's own
-  tests). `libraries\target-tests.ps1 -Target freebsd` builds every library's tests and kppsite's for
+  tests). `libraries\target-tests.ps1 -Target freebsd` builds every library's tests for
   FreeBSD 14.3 (`kpp --target freebsd --no-run --test` in each project; a project that does not
   build fails the job unless `libraries\target-known-failures.txt` lists it, and a listed one that
   builds fails it too); the bundle (each test program, `run.sh`) then runs in a FreeBSD 14.3 VM

@@ -601,7 +601,10 @@ downloads of a 50 KB library.
   3. `registry-index.git`: dropped on 2026-12-03, with phase 1; the store's public log keeps the
      index's history.
   4. The website's sources: `kppsite` and its pages, in `kpp.git` (under `kppnet/site/`) until
-     they need a repository of their own.
+     they need a repository of their own. Since 2026-12-07 (kovarex) kpp.net's service is a
+     repository of its own, [kovarex/kpp-net](https://github.com/kovarex/kpp-net): kppsite, the
+     runbook, the mirror's hook and the backup script, moved with their history. The store's format
+     stays in `kpp.git` (`kppnet/registry/`), beside the client that reads and writes it.
 
   Not on kpp.net: factorio-in-kpp (above).
 - **Where they live:** bare repositories in the site's private area
@@ -846,7 +849,8 @@ also be protected from someone denying me from continuing providing the service.
 
 **What is under which license.**
 - **kpp:** the compiler, the standard library, projectlib, the tools, kppnet, the documentation and
-  the official libraries in `libraries/` are under **Apache-2.0 WITH LLVM-exception**, as LLVM and
+  the official libraries in `libraries/` (and kpp.net's service, kovarex/kpp-net, since it left
+  kppnet/ on 2026-12-07) are under **Apache-2.0 WITH LLVM-exception**, as LLVM and
   clang are. The canonical text is [LICENSE](../LICENSE): LLVM's LICENSE.TXT [45], whose Apache
   part is word for word SPDX's Apache-2.0 [46].
   - The exception's first paragraph is why this variant was chosen. A program compiled with kpp
@@ -960,7 +964,7 @@ Estimates are in weeks of one thread, assuming thread E's project description ex
 | Phase | Contents | Effort |
 |---|---|---|
 | 0. Local libraries | `--path`/`--git` dependencies in the project description, cache, lockfile with SHA-256, `kpp add/remove/sync/vendor`, `kpp --exports` and the clash pre-check, C source parts compiled by kpp (moving `programs/factorio/native`'s build into this is the test) | 2 to 3 |
-| H. Hosting | kpp.net on NFS: bare repositories, the mirror to GitHub, the static store, daily backups ([kppnet/RUNBOOK.md](../kppnet/RUNBOOK.md)) | half a day of kovarex's time |
+| H. Hosting | kpp.net on NFS: bare repositories, the mirror to GitHub, the static store, daily backups ([kpp-net's RUNBOOK.md](https://github.com/kovarex/kpp-net/blob/master/RUNBOOK.md)) | half a day of kovarex's time |
 | S1. Static site and registry in kpp | `kppsite` and `kpp publish` running on Windows, with the libraries json, sha256, zlib/zip, markdown, html | 4 to 6 |
 | S2. CGI on FreeBSD | `registry.cgi`, `site.cgi`, libraries url, cgi, sqlite; needs thread B's FreeBSD target (CGI subset) | 3 to 4 after the target |
 | S3. kpp HTTP daemon | the `http` library and the site as an NFS daemon; needs sockets and threads on FreeBSD | 3 to 5 after the target |

@@ -1,4 +1,4 @@
-# The libraries' tests and kppsite's (kppnet\site) built for another target (targets.md): each
+# The libraries' tests built for another target (targets.md): each
 # project's `kpp --target T --sysroot S --no-run --test`, its test program copied to OUT\NAME.elf, and
 # run.sh beside them (target-tests.sh), which runs them there from a checkout. A project that does
 # not build is a failure unless target-known-failures.txt lists it for the target ("freebsd NAME");
@@ -25,7 +25,7 @@ New-Item -ItemType Directory -Force $Out | Out-Null
 $Out = (Resolve-Path $Out).Path
 $known = @(Get-Content "$PSScriptRoot\target-known-failures.txt" | Where-Object { $_ -match "^$Target " } | ForEach-Object { ($_ -split ' ')[1] })
 
-$projects = @(Get-ChildItem -Directory "$repo\libraries" | ForEach-Object { , @($_.Name, "libraries/$($_.Name)") }) + @(, @('kppsite', 'kppnet/site'))
+$projects = @(Get-ChildItem -Directory "$repo\libraries" | ForEach-Object { , @($_.Name, "libraries/$($_.Name)") })
 $failed = @()
 $list = @()
 $built = 0
