@@ -919,7 +919,8 @@ void runCodegen(Build& build)
                                   .target = &options.target,
                                   .optimize = options.optimize != 0, // (resolved to 0 or 1 by now)
                                   .assemble = !options.check, // (a check writes nothing: no module text, CodegenOptions::assemble)
-                                  .editPieces = editPieces ? edits : std::vector<std::string>()};
+                                  .editPieces = editPieces ? edits : std::vector<std::string>(),
+                                  .foldInstances = !options.noFold && !options.viaCpp}; // (C++'s compiler gets each instance)
     cg = generateLLVM(parsed, global, symbols, codegenOptions, servingBuild() ? &build.codegen : nullptr, backEnd ? &stream : nullptr);
     cg.changedModules.clear();
     if (backEnd)
@@ -948,6 +949,8 @@ void runCodegen(Build& build)
   }
   report("codegen: %.3f s, %zu functions, %zu structs, %zu bytes of IR in %zu module(s)\n", t, cg.functions, cg.structs, irBytes,
          std::max<size_t>(1, cg.modules.size()));
+  if (cg.folded)
+    report("fold:    %zu instances are aliases of another whose code is theirs (%.3f s; --no-fold compiles each)\n", cg.folded, cg.foldSeconds);
   if (options.keepGoing && options.stubMissing && !options.check)
     printf("stubs: %zu functions left out are stubs that abort when called (--stub-missing)\n", cg.stubs);
   // The checker's errors first, then codegen's: a failure of codegen that follows from one of them (one it

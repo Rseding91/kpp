@@ -81,6 +81,7 @@
     bool keepGoing = false;        // --keep-going: compile and link what codegen emitted despite its errors
     bool stubMissing = false;      // --stub-missing (with --keep-going): what was left out aborts with its name when called
     bool noInline = false;         // --no-inline: every call stays a call (no trivial callee emitted in its caller)
+    bool noFold = false;           // --no-fold: a debug build compiles each instance, also one whose code another's is
     bool coverage = false;         // --coverage: the program's own functions record which of their code ran (design.md 28)
     std::string coverageFile;      // --coverage-file: where the run writes it unless told (kpp-coverage.json in its directory)
     std::string clangFlags;        // --clang-flags: more flags for compiling the modules

@@ -1902,6 +1902,8 @@ auto codegen::Emitter::moduleText(unsigned k, const std::string& prefix, bool in
             programPrivate.insert(line.substr(0, line.find(" = ")));
         });
   }
+  // An instance whose code another's is (Shared::folded): its definition is left out, and declared where a text names it.
+  auto leftOut = [&](const Shared::Definition& d) { return !sh.folded.empty() && sh.folded.count(d.name) != 0; };
   std::string ctors = ctorsText(k); // module 0 runs the startup functions of every module
   std::string decls; // (the shared declarations as k carries them: declsFor's, or homedDeclsFor's below)
   // The module's own declarations, without the lines placed in another module.
@@ -1936,7 +1938,7 @@ auto codegen::Emitter::moduleText(unsigned k, const std::string& prefix, bool in
     std::vector<std::string_view> work; // names, without the sigil
     auto uses = [&](std::string_view text) { irNamesIn(text, [&](size_t at, size_t length) { work.push_back(text.substr(at + 1, length - 1)); }); };
     for (const Shared::Definition& d : sh.definitions[k])
-      if (!sh.placedAway.count(&d) && !sh.programOwned(d.owner))
+      if (!sh.placedAway.count(&d) && !sh.programOwned(d.owner) && !leftOut(d))
         for (auto [at, length] : d.names)
           work.push_back(std::string_view(d.text).substr(at + 1, length - 1));
     uses(shared.text);
@@ -1981,6 +1983,7 @@ auto codegen::Emitter::moduleText(unsigned k, const std::string& prefix, bool in
     if (line != declareLines.end())
       declares += line->second + "\n";
   };
+  NameViewKeySet aliasedHere; // (the instances left out that are aliases of one this text defines: Shared::foldedInto)
   // The names the module's texts use, in the order they appear (its declarations, its
   // definitions as sorted, the shared definitions, the startup list): each function's names were
   // found when it was emitted; the other texts are scanned here.
@@ -1990,18 +1993,39 @@ auto codegen::Emitter::moduleText(unsigned k, const std::string& prefix, bool in
     if (!seen.insert(name).second)
       return;
     const unsigned* in = sh.moduleDefining(name);
-    if (in && (*in != k || programNames.count(name)) && !sharedDeclared.count(name) && !already.count(name))
+    if (in && (*in != k || programNames.count(name) || sh.folded.count(name)) && !sharedDeclared.count(name) && !already.count(name) &&
+        !aliasedHere.count(name))
       declare(name); // not when a declaration is in the module's text already
     if (errors && programPrivate.count(name))
       *errors += "codegen: module " + std::to_string(k) + "'s instance piece names " + name + ", private to its program piece (step 4's pieces)\n";
   };
-  auto scan = [&](std::string_view text) { irNamesIn(text, [&](size_t at, size_t length) { consider(text.substr(at, length)); }); };
+  // The texts besides the definitions, with a check that none takes the address of an instance left out: folding leaves out
+  // none whose address a text takes (foldInstances reads them all), since C++ gives each function an address of its own.
+  auto scan = [&](std::string_view text)
+  {
+    irNamesIn(text, [&](size_t at, size_t length)
+    {
+      std::string_view name = text.substr(at, length);
+      consider(name);
+      if (errors && !sh.folded.empty() && (at + length >= text.size() || text[at + length] != '(') && sh.folded.count(name))
+        *errors += "codegen: module " + std::to_string(k) + " takes the address of " + std::string(name) + ", which folding left out\n";
+    });
+  };
   // Its definitions: those emitted in it and not placed in another, then those placed in it.
   std::vector<const Shared::Definition*> definitions;
   for (const Shared::Definition& d : sh.definitions[k])
-    if (!sh.placedAway.count(&d) && !(instancePiece && sh.programOwned(d.owner)))
+    if (!sh.placedAway.count(&d) && !(instancePiece && sh.programOwned(d.owner)) && !leftOut(d))
       definitions.push_back(&d);
   definitions.insert(definitions.end(), sh.placedHere[k].begin(), sh.placedHere[k].end());
+  std::string aliases; // (each instance left out whose code one of these definitions is, an alias of it)
+  if (!sh.foldedInto.empty())
+    for (const Shared::Definition* d : definitions)
+      if (auto it = sh.foldedInto.find(d->name); it != sh.foldedInto.end())
+        for (const std::string& name : it->second)
+        {
+          aliasedHere.insert(name);
+          aliases += name + " = alias i8, ptr " + d->name + "\n";
+        }
   scan(ownDecls);
   scan(sh.placedDecls[k]);
   for (const Shared::Definition* d : definitions)
@@ -2075,7 +2099,7 @@ auto codegen::Emitter::moduleText(unsigned k, const std::string& prefix, bool in
       types += '\n';
     }
   size_t size = prefix.size() + types.size() + decls.size() + ownDecls.size() + sh.placedDecls[k].size() + ctors.size() + 1 +
-                sharedText.size() + declares.size() + 1;
+                sharedText.size() + declares.size() + 1 + aliases.size();
   for (const Shared::Definition* d : definitions)
     size += d->text.size();
   std::string out;
@@ -2104,6 +2128,7 @@ auto codegen::Emitter::moduleText(unsigned k, const std::string& prefix, bool in
     else
       out += d->text;
   }
+  out += aliases;
   size_t metadataAt = out.size();
   DebugLists lists;
   if (sh.fullDebugInfo)

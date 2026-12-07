@@ -1,0 +1,58 @@
+// spec: a compile server's builds as two instances of a template fold and stop folding (kpp/folded_instances_keep_their_own_addresses): an edit that makes their code differ gives each its own again, one that makes it the same folds them again, and each build is what a build from scratch gives
+// steps: incremental
+//--- step: the same code
+struct Meters
+{
+  i32 value = 0;
+};
+struct Seconds
+{
+  i32 value = 0;
+};
+template<typename T>
+i32 scaled(T x) { return x.value * 2; }
+i32 main()
+{
+  std::println(scaled(Meters{4}), " ", scaled(Seconds{5}));
+  return 0;
+}
+// expect: 8 10
+//--- step: Seconds scaled otherwise
+struct Meters
+{
+  i32 value = 0;
+};
+struct Seconds
+{
+  i32 value = 0;
+};
+template<typename T>
+i32 scaled(T x)
+{
+  if constexpr (std::isSame<T, Seconds>)
+    return x.value * 3;
+  return x.value * 2;
+}
+i32 main()
+{
+  std::println(scaled(Meters{4}), " ", scaled(Seconds{5}));
+  return 0;
+}
+// expect: 8 15
+//--- step: the same code again
+struct Meters
+{
+  i32 value = 0;
+};
+struct Seconds
+{
+  i32 value = 0;
+};
+template<typename T>
+i32 scaled(T x) { return x.value * 2; }
+i32 main()
+{
+  std::println(scaled(Meters{4}), " ", scaled(Seconds{5}));
+  return 0;
+}
+// expect: 8 10

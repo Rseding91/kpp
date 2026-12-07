@@ -47,6 +47,11 @@ with `/DEBUG` already, for the crash report's function names).
 - A trivial callee inlined into its caller (docs/compile-speed.md, "Design: inlining trivial
   functions in kpp") has no lines of its own: its instructions are at the call's line, and stepping
   into it steps over it. `--no-inline` keeps every call, for stepping into getters.
+- A template's instances whose code is the same (over types laid out alike, `std::Vector<Meters>::push_back` and
+  `std::Vector<Seconds>::push_back`) are compiled once in a debug build of several modules (design.md 37): the others
+  are aliases of the one kept, so a call into one of them shows the kept one, its name and its types, at the same
+  lines, and a breakpoint on one stops in all of them. One whose address the program takes keeps its own code.
+  `--no-fold` compiles each.
 - Variables and types, in an unoptimized build (2026-11-04, "Variables and types" below): every
   parameter and local, `this` too, by its kpp name and visible in its block, with its type; every
   class with its members, bases and vtable pointer as kpp lays it out, named as kpp's IR names it

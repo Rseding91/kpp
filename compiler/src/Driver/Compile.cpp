@@ -178,6 +178,8 @@ int compile(int argc, char** argv)
       options.stubMissing = true;
     else if (arg == "--no-inline")
       options.noInline = true;
+    else if (arg == "--no-fold")
+      options.noFold = true;
     else if (arg == "--coverage")
       options.coverage = true;
     else if (arg == "--coverage-file" && i + 1 < argc)

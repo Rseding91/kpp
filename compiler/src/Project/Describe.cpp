@@ -260,7 +260,7 @@ namespace projects
       "--this-reference-warnings", "--this-reference", "--plain-enum-warnings", "--explicit-by-default", "--no-implicit-fallthrough",
       "--struct-rule", "--c-type-warnings", "--quiet", "--msvc-diagnostics", "--diagnostic-columns", "--check", "--incremental-link",
       "--subsystem", "--defer-link", "--toolchain", "--debug-info", "--optimize", "--no-optimize", "--target", "--keep-going",
-      "--stub-missing", "--no-inline", "--sanitize", "--lto", "--lto-partitions", "--opt-level", "--codegen-threads", "--keep-symbol",
+      "--stub-missing", "--no-inline", "--no-fold", "--sanitize", "--lto", "--lto-partitions", "--opt-level", "--codegen-threads", "--keep-symbol",
       "--config", "--release", "--tests", "--coverage", "--verify-incremental"};
     return std::find_if(std::begin(allowed), std::end(allowed), [&](const char* a) { return option == a; }) != std::end(allowed);
   }

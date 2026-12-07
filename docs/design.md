@@ -4896,6 +4896,35 @@ no handler and shows nothing: the program vanished.
 The snippet kpp/subsystem_windows_failure_shows_an_error_dialog starts itself five times as a child that fails and
 reads what each child shows.
 
+### 37. A debug build compiles identical instances once (decided 2026-12-07, built)
+
+A template's instances over types laid out alike often have the same machine code (`std::Vector<Meters>::push_back`
+and `std::Vector<Seconds>::push_back`, a `std::UniquePtr`'s destructor for every class): about a quarter of the game's
+functions. kovarex, 2026-12-07, to "Fold identical instances of the same template in debug builds?": "Yes, fold
+them".
+
+- **What folds:** an instance's own definition (not a function the program writes) whose code is another's once
+  the names it uses are known: its body and its lines alike, the struct types it names by their layouts, the
+  instances it calls by what they fold to (one that calls itself through others keeps its own code). Its
+  debug information's lines and scopes are part of what must be the same, its names and types are not.
+- **What never folds:** an instance whose address any text takes (a call through it aside: a vtable's entry, a
+  function pointer, its own address), since C++ gives each function an address of its own; an optimized build,
+  whose instances are each optimized on their own (Windows' link folds identical code there, `/OPT:ICF`); a release
+  build not optimized, whose short definitions are placed in modules of their own; a build of one module; a coverage
+  build; `--via-cpp`.
+- **How:** of each set of instances that are the same, the first by its name's hash (then its name) is kept: the
+  others are left out of their modules, which declare them where they call them, and the kept one's module
+  defines each as an alias of it (`@other = alias i8, ptr @kept`), so the objects have every name and the link
+  does nothing new. A compile server's build folds again after each edit, from what the last fold found: it keys
+  again only the instances emitted since, those that call them and those that name a type whose layout changed, and
+  sets again the sets they leave or join; a module's piece whose instances left out or aliases changed is assembled again,
+  and a build is what one from scratch gives (`--verify-incremental`; `KPP_CHECK_FOLD=1` in the server's environment
+  folds each build from scratch too and reports a difference).
+- **In the debugger** a call into an instance left out shows the kept one: its name and its types, at the same
+  lines. `--no-fold` compiles every instance, for a session that needs each by its own name.
+
+Code: compiler/src/Codegen/FoldInstances.cpp (codegen::foldInstances), the module texts in Emitter::moduleText.
+
 ## Code packages (proposed 2026-10-27, decided 2026-11-04)
 
 **Decided** (kovarex, 2026-11-04): a directory is a package, named after the directory; an optional

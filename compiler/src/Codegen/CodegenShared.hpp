@@ -225,6 +225,12 @@ namespace codegen
       std::optional<Startup> startupAt;
       GlobalBuild build;
     };
+    // Folding's keys (foldInstances): 128 bits of a hash.
+    struct FoldKey
+    {
+      uint64_t a = 0, b = 0;
+      bool operator==(const FoldKey&) const = default;
+    };
     // A definition in a module (a function's, a helper's in its home module) with the names its text
     // uses, found once on the thread that emitted it: module assembly reads these instead of scanning
     // the module's text again (and they are what an incremental build will keep per function).
@@ -273,6 +279,11 @@ namespace codegen
         int8_t ownsItself = -1, inFunction = -1, madeOfLocals = -1; // -1: not taken yet
       };
       mutable Asked asked;
+      // Folding (foldInstances, Codegen/FoldInstances.cpp): what its text is made of, taken by the first fold after it was
+      // emitted, and a candidate's part in the folds while it stays (FoldState holds it too: a definition emitted again has a
+      // new one).
+      struct FoldShape;
+      mutable std::shared_ptr<FoldShape> fold;
     };
     static Definition definitionOf(std::string text);
     bool programOwned(const std::string& owner) const { return programFunctions.count(owner) != 0; }
@@ -473,6 +484,21 @@ namespace codegen
     std::string exceptionMessageOffset = "0"; // where the message is in an Exception, after its vtable pointer
     uint64_t exceptionMessageMark = 0;                   // the byte of Exception's message (a String) that says heap or small
     std::vector<std::vector<Definition>> definitions;    // per module, sorted by text at the end (as SharedText sorts)
+    // Folding (kovarex, 2026-12-07: "Fold identical instances of the same template in debug builds?", "Yes, fold them"): a debug
+    // build of several modules compiles once each set of instances whose code and lines are the same (the same template's,
+    // whose types have the same layouts and whose callees are folded alike), the one its key's order keeps; the others are
+    // left out of their modules (moduleText), which declare them where their texts name them, and the kept one's text defines
+    // each as an alias of it (`@other = alias i8, ptr @kept`): its object has every name, and the link nothing more to do. One
+    // whose address a text takes is never left out, as C++ gives each function an address of its own. In the debugger an
+    // instance left out shows as the one kept: its name and types, the same lines.
+    bool foldInstances = false;
+    NameKeySet folded;                               // the instances left out, by IR name
+    NameKeyMap<std::vector<std::string>> foldedInto; // each instance kept, by IR name: those left out that are its aliases
+    // What the last fold found, kept by a compile server's session for the next (Codegen/FoldInstances.cpp): each candidate's
+    // key, callees and callers, the sets of each key. A build after an edit keys again only the definitions made since and the
+    // candidates that call them, and folds again the sets they leave or join.
+    struct FoldState;
+    std::shared_ptr<FoldState> foldState;
     // Streaming's barrier (docs/codegen-speed.md, step 4): a debug build's module is cut into a
     // program piece, which can be assembled once level 0 is emitted, and an instance piece with the
     // rest (splitPieces). A program piece declares the functions its definitions name that are defined only later
@@ -995,4 +1021,9 @@ namespace codegen
     }
     return d;
   }
+
+  // Folding (Shared::foldInstances, Codegen/FoldInstances.cpp): takes the shape of each definition that has none, keys the
+  // candidates bottom-up through their calls (from Shared::foldState: those that changed since the last fold), and sets
+  // Shared::folded and foldedInto. Returns, per module, whether what folding changes in its texts changed since the last fold.
+  std::vector<char> foldInstances(Shared& sh, unsigned threads);
 }

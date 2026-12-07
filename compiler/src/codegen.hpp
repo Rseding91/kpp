@@ -76,6 +76,10 @@ struct CodegenResult
   // Every build: the classes laid out whose definition has a debugValue() (docs/debugging.md, "debugValue"),
   // sorted by name, whose bodies the driver checks (debugValueErrors) whether or not it writes a .natvis.
   std::vector<DebugClass> debugValueClasses;
+  // CodegenOptions::foldInstances: the instances whose code another's is, each an alias of that one in its module (a rebuild's
+  // count is the whole program's), and the time folding took (codegen::foldInstances), for the report.
+  size_t folded = 0;
+  double foldSeconds = 0;
 };
 
 // Codegen's state kept between builds by the compile server (docs/compile-speed.md, step 5b): the
@@ -146,6 +150,9 @@ struct CodegenOptions
   // 2.6 s, "it should be sub 2 seconds"; its program piece took 0.7 s to compile, and its object 0.5 s more of the link).
   // A path no file of the program has is left out.
   std::vector<std::string> editPieces;
+  // A debug build of several modules: each set of instances whose code is the same compiled once (Shared::foldInstances),
+  // the others aliases of it (CodegenResult::folded); false (--no-fold) compiles each.
+  bool foldInstances = false;
 };
 
 // keep: hand the session back (a build of several modules) instead of freeing it: one with errors only

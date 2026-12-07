@@ -1,0 +1,964 @@
+// A debug build's folding (Shared::foldInstances): the instances whose code is the same compiled once, the others left
+// out of their modules and defined as aliases of the one kept, in its text (Emitter::moduleText). What a fold finds is kept
+// for the next (Shared::FoldState): a compile server's build after an edit keys again only the definitions made since and the
+// candidates that call them, and folds again the sets of instances they leave and join.
+#include "Emitter.hpp"
+
+#include <thread>
+
+namespace
+{
+constexpr uint32_t NoSlot = UINT32_MAX;
+}
+
+// What a definition's text is made of (takeShape, once), and a candidate's part in the folds while its definition stays.
+struct codegen::Shared::Definition::FoldShape
+{
+  FoldKey hash; // a candidate's: its text's, its own name, the names it uses and the types it names by their places
+  std::vector<std::pair<uint32_t, uint32_t>> names; // the `@names` it uses (offset, length), its own aside, in order of first use
+  std::vector<uint8_t> uses;                         // per name: 1 called, 2 used otherwise (its address taken), 3 both
+  std::vector<std::pair<uint32_t, uint32_t>> types;  // a candidate's `%struct.` and `%closure.` names, in order of first use
+  bool candidate = false; // an instance's own definition, external, that folding could keep or leave out
+  bool selfTaken = false; // a candidate whose text takes its own address (it is never left out)
+  // A candidate's, from the first fold that saw it:
+  std::string name;
+  uint64_t nameHash = 0;
+  uint32_t slot = NoSlot;                 // its place in FoldState::nodes
+  const Definition* definition = nullptr; // (the last fold's: a module's list of definitions moves them)
+  unsigned module = 0;
+  FoldKey key;                            // its key, once keyed: the set it is in (FoldState::sets)
+  bool keyed = false;
+  bool taken = false;                     // a text takes its address (it is never left out)
+  std::vector<uint32_t> callees;          // the candidates it calls (slots), in the order of its names
+  std::vector<uint32_t> callers;          // the candidates that call it
+  std::vector<uint64_t> callHashes;       // the names it calls, hashed (NameHash), once a fold asks
+  std::vector<uint64_t> typeHashes;       // the types it names, hashed, once a fold asks
+  bool callsHashed = false;
+  bool typesHashed = false;
+  // A fold's own:
+  FoldKey next;               // its key again
+  uint32_t cone = NoSlot;     // its place among the candidates keyed again
+  bool dirty = false;         // its callees found again
+  bool dead = false;          // its definition went
+  bool affected = false;      // (a callers list to clean)
+};
+
+// What the last fold found (a compile server's session keeps it for the next): each candidate's node, by its slot.
+struct codegen::Shared::FoldState
+{
+  struct KeyHash
+  {
+    size_t operator()(const FoldKey& k) const { return size_t(k.a); }
+  };
+  std::vector<std::shared_ptr<Definition::FoldShape>> nodes; // the candidates by slot (a slot is not used again: null once gone)
+  NameKeyMap<uint32_t> slotOf;                                // a living candidate's slot by its name
+  FlatMap<FoldKey, std::vector<uint32_t>, KeyHash> sets;     // each key's candidates by their names' hashes (then names): the first kept
+  uint64_t types = 0;                                         // the type lines the keys were taken with (typesHash)
+  std::vector<FoldKey> layouts;                               // their layouts (layoutKeys), by Shared::typeIndex
+  NameKeyMap<FoldKey> layoutOf;                               // and by their names
+  std::vector<uint64_t> moduleSums; // per module, what folding changes in its texts: each instance left out and alias, summed
+  size_t living = 0;
+};
+
+namespace
+{
+using codegen::Shared;
+using Definition = Shared::Definition;
+using FoldKey = Shared::FoldKey;
+using FoldShape = Shared::Definition::FoldShape;
+using FoldState = Shared::FoldState;
+
+// A 128-bit hash fed in words (two lanes of different steps): no fold is decided by two texts' 64 bits alike.
+struct FoldHash
+{
+  uint64_t a = 0x243f6a8885a308d3ull, b = 0x13198a2e03707344ull;
+
+  void word(uint64_t w)
+  {
+    a = (a ^ w) * 0x9fb21c651e98df25ull;
+    a ^= a >> 29;
+    b = std::rotl((b + w) * 0xd6e8feb86659fd93ull, 31);
+  }
+  void bytes(std::string_view s)
+  {
+    size_t i = 0;
+    for (; i + 8 <= s.size(); i += 8)
+    {
+      uint64_t w;
+      memcpy(&w, s.data() + i, 8);
+      this->word(w);
+    }
+    uint64_t w = 0;
+    memcpy(&w, s.data() + i, s.size() - i);
+    this->word(w);
+    this->word(s.size());
+  }
+  void key(const Shared::FoldKey& k)
+  {
+    this->word(k.a);
+    this->word(k.b);
+  }
+  Shared::FoldKey done() const
+  {
+    auto finish = [](uint64_t x)
+    {
+      x ^= x >> 33;
+      x *= 0xff51afd7ed558ccdull;
+      x ^= x >> 33;
+      x *= 0xc4ceb9fe1a85ec53ull;
+      return x ^ (x >> 33);
+    };
+    return {finish(this->a), finish(this->b ^ std::rotl(this->a, 17))};
+  }
+};
+
+// The words that stand for what a shape leaves out of its text (each different from any 8 bytes of text: a top byte of 0xFx).
+constexpr uint64_t SelfWord = 0xF100000000000000ull;    // the definition's own name
+constexpr uint64_t NameWord = 0xF200000000000000ull;    // + a name's place among the names it uses
+constexpr uint64_t TypeWord = 0xF300000000000000ull;    // + a type's place among the types it names
+constexpr uint64_t SubprogramWord = 0xF400000000000000ull; // its debug information's subprogram, from its file on
+constexpr uint64_t TypeListWord = 0xF500000000000000ull;   // a list of debug types (its subroutine type's)
+constexpr uint64_t CycleWord = 0xF600000000000000ull;      // a key of a function that calls itself through another
+
+// Where the `@name` at text[at] ends, as irNamesIn reads one: a quoted name at its closing quote, another over [A-Za-z0-9-$._].
+size_t nameEnd(std::string_view text, size_t at)
+{
+  if (at + 1 < text.size() && text[at + 1] == '"')
+  {
+    size_t end = text.find('"', at + 2);
+    return end == std::string_view::npos ? text.size() : end + 1;
+  }
+  size_t end = at + 1;
+  while (end < text.size() && (isalnum((unsigned char)text[end]) || text[end] == '-' || text[end] == '$' || text[end] == '.' || text[end] == '_'))
+    ++end;
+  return end;
+}
+
+// The place of name (a view into text) among names (places in text), added at the end when it is new. A long list is
+// looked up in index, made once it is.
+uint32_t placeOf(std::string_view text, std::string_view name, std::vector<std::pair<uint32_t, uint32_t>>& names,
+                 std::unique_ptr<NameViewKeyMap<uint32_t>>& index)
+{
+  if (index)
+  {
+    auto [it, added] = index->try_emplace(name, uint32_t(names.size()));
+    if (added)
+      names.push_back({uint32_t(name.data() - text.data()), uint32_t(name.size())});
+    return it->second;
+  }
+  for (uint32_t i = 0; i < names.size(); ++i)
+    if (text.substr(names[i].first, names[i].second) == name)
+      return i;
+  names.push_back({uint32_t(name.data() - text.data()), uint32_t(name.size())});
+  if (names.size() > 24)
+  {
+    index = std::make_unique<NameViewKeyMap<uint32_t>>();
+    for (uint32_t i = 0; i < names.size(); ++i)
+      index->emplace(text.substr(names[i].first, names[i].second), i);
+  }
+  return uint32_t(names.size() - 1);
+}
+
+// Whether d could be kept or folded: an instance's own definition (not a function the program writes, nor its lambdas'),
+// defined with external linkage (a definition every module carries, linkonce_odr or weak_odr, is no candidate), with a name a
+// linker reads as it is (no escape).
+bool candidate(const Shared& sh, const Definition& d)
+{
+  if (d.name.empty() || d.name.find('\\') != std::string::npos || sh.programOwned(d.owner))
+    return false;
+  std::string_view header(d.text.data(), std::min(d.text.size(), d.text.find('\n')));
+  if (!header.starts_with("define ") || header.find(" comdat") != std::string_view::npos)
+    return false;
+  std::string_view second = header.substr(7, header.find(' ', 7) - 7);
+  for (const char* linkage : {"linkonce_odr", "weak_odr", "linkonce", "weak", "internal", "private", "available_externally", "extern_weak",
+                              "common", "external", "hidden", "protected", "dllexport", "dllimport"})
+    if (second == linkage)
+      return false;
+  return true;
+}
+
+
+// d's shape (FoldShape), taken once. A candidate's: its text's hash with its own name, each other `@name` and each type's name
+// by its place among those it names, and of its debug information what says where its code is (each location's line and scope,
+// each block's, each variable's name, argument and line, its subprogram's file and line), not its names nor its types: what
+// its machine code and its line tables are, once the names and types are known (foldInstances). Any definition's: the names
+// it uses other than in a call, whose addresses are taken.
+void takeShape(const Shared& sh, const Definition& d)
+{
+  auto s = std::make_shared<FoldShape>();
+  s->candidate = candidate(sh, d);
+  std::string_view t = d.text;
+  size_t bodyEnd = t.rfind("\n}\n");
+  bodyEnd = bodyEnd == std::string_view::npos ? t.size() : bodyEnd + 3;
+  std::unique_ptr<NameViewKeyMap<uint32_t>> nameIndex, typeIndex;
+  if (!s->candidate)
+  {
+    // (the names alone, those whose addresses it takes)
+    for (size_t at = t.find('@'); at != std::string_view::npos && at < bodyEnd; at = t.find('@', at + 1))
+    {
+      size_t end = nameEnd(t, at);
+      if (end < t.size() && t[end] == '(')
+        continue;
+      std::string_view name = t.substr(at, end - at);
+      if (name != d.name)
+        s->uses.resize(placeOf(t, name, s->names, nameIndex) + 1, 2);
+    }
+    d.fold = std::move(s);
+    return;
+  }
+  s->name = d.name;
+  s->nameHash = NameHash()(d.name);
+  FoldHash h;
+  size_t from = 0;
+  auto flush = [&](size_t to)
+  {
+    if (to > from)
+      h.bytes(t.substr(from, to - from));
+  };
+  for (size_t at = 0; at < bodyEnd; ++at)
+  {
+    char c = t[at];
+    if (c == '@')
+    {
+      size_t end = nameEnd(t, at);
+      std::string_view name = t.substr(at, end - at);
+      flush(at);
+      if (name == d.name)
+      {
+        h.word(SelfWord);
+        s->selfTaken = s->selfTaken || end >= t.size() || t[end] != '(';
+      }
+      else
+      {
+        uint32_t place = placeOf(t, name, s->names, nameIndex);
+        if (s->uses.size() <= place)
+          s->uses.resize(place + 1, 0);
+        s->uses[place] |= end < t.size() && t[end] == '(' ? 1 : 2;
+        h.word(NameWord + place);
+      }
+      from = end;
+      at = end - 1;
+    }
+    else if (c == '%' && (t.substr(at + 1, 7) == "struct." || t.substr(at + 1, 8) == "closure."))
+    {
+      size_t end = at + 1;
+      while (end < t.size() && (isalnum((unsigned char)t[end]) || t[end] == '.' || t[end] == '_'))
+        ++end;
+      flush(at);
+      h.word(TypeWord + placeOf(t, t.substr(at, end - at), s->types, typeIndex));
+      from = end;
+      at = end - 1;
+    }
+  }
+  flush(bodyEnd);
+  // Its metadata (Emitter::debugLines): the subprogram from its file on (its name, its class and its declaration are the
+  // instance's), no list of types, each variable without its type.
+  for (size_t at = bodyEnd; at < t.size();)
+  {
+    size_t end = t.find('\n', at);
+    end = end == std::string_view::npos ? t.size() : end + 1;
+    std::string_view line = t.substr(at, end - at);
+    at = end;
+    if (size_t file = line.find(", file: "); file != std::string_view::npos && line.find("!DISubprogram(") != std::string_view::npos)
+    {
+      size_t declaration = line.find(", declaration: ", file);
+      h.word(SubprogramWord);
+      h.bytes(line.substr(file, (declaration == std::string_view::npos ? line.size() : declaration) - file));
+    }
+    else if (line.find(" = !{") != std::string_view::npos)
+      h.word(TypeListWord);
+    else if (size_t type = line.find(", type: "); type != std::string_view::npos && line.find("!DILocalVariable(") != std::string_view::npos)
+    {
+      size_t typeEnd = line.find_first_of(",)", type + 8);
+      h.bytes(line.substr(0, type));
+      h.bytes(typeEnd == std::string_view::npos ? std::string_view() : line.substr(typeEnd));
+    }
+    else
+      h.bytes(line);
+  }
+  s->hash = h.done();
+  d.fold = std::move(s);
+}
+
+// Runs work(t) on threads threads, t from 0.
+template<typename F>
+void onThreads(unsigned threads, F&& work)
+{
+  std::vector<std::thread> others;
+  for (unsigned t = 1; t < threads; ++t)
+    others.emplace_back([&work, t] { work(t); });
+  work(0);
+  for (std::thread& t : others)
+    t.join();
+}
+
+// Each type line's layout (Shared::typeLines): its body's hash with the types it names by their layouts, so that two
+// instances' types of the same fields are one.
+std::vector<Shared::FoldKey> layoutKeys(const Shared& sh)
+{
+  std::vector<Shared::FoldKey> keys(sh.typeLines.size());
+  std::vector<char> state(sh.typeLines.size(), 0); // 1 being taken, 2 taken
+  std::function<Shared::FoldKey(uint32_t)> keyOf = [&](uint32_t i) -> Shared::FoldKey
+  {
+    if (state[i] == 2)
+      return keys[i];
+    FoldHash h;
+    std::string_view line = sh.typeLines[i].line;
+    if (state[i] == 1) // (a type that holds itself: by its name)
+    {
+      h.bytes(line.substr(0, line.find(" = ")));
+      return h.done();
+    }
+    state[i] = 1;
+    size_t body = line.find(" = type ");
+    body = body == std::string_view::npos ? 0 : body + 8;
+    size_t from = body;
+    for (size_t at = line.find('%', body); at != std::string_view::npos; at = line.find('%', at + 1))
+    {
+      size_t end = at + 1;
+      while (end < line.size() && (isalnum((unsigned char)line[end]) || line[end] == '.' || line[end] == '_'))
+        ++end;
+      auto it = sh.typeIndex.find(line.substr(at, end - at));
+      if (it == sh.typeIndex.end())
+        continue;
+      h.bytes(line.substr(from, at - from));
+      h.key(keyOf(it->second));
+      from = end;
+      at = end - 1;
+    }
+    h.bytes(line.substr(from));
+    keys[i] = h.done();
+    state[i] = 2;
+    return keys[i];
+  };
+  for (uint32_t i = 0; i < sh.typeLines.size(); ++i)
+    keyOf(i);
+  return keys;
+}
+
+// One entry of what folding changes in a module's texts, hashed for its module's sum (FoldState::moduleSums): an instance left
+// out (kind 1) or an alias of the one kept (kind 2).
+uint64_t entryHash(uint64_t kind, std::string_view name, std::string_view kept)
+{
+  uint64_t h = NameHash::hash(name.data(), name.size()) ^ (kind * 0x9E3779B97F4A7C15ull);
+  if (!kept.empty())
+    h = std::rotl(h, 23) ^ NameHash::hash(kept.data(), kept.size());
+  h = (h ^ (h >> 30)) * 0xBF58476D1CE4E5B9ull; // (splitmix64's finish: the sum's terms each well mixed)
+  h = (h ^ (h >> 27)) * 0x94D049BB133111EBull;
+  return h ^ (h >> 31);
+}
+
+// The type lines' hash: a fold whose types are not those the last keys took keys every candidate again.
+uint64_t typesHash(const Shared& sh)
+{
+  uint64_t h = sh.typeLines.size();
+  for (const Shared::TypeLine& t : sh.typeLines)
+    h = (std::rotl(h, 5) ^ NameHash::hash(t.line.data(), t.line.size())) * 0x9E3779B97F4A7C15ull;
+  return h;
+}
+
+bool keyBefore(const FoldKey& x, const FoldKey& y) { return x.a != y.a ? x.a < y.a : x.b < y.b; }
+
+// What a fold did (KPP_CHECK_FOLD's report).
+struct FoldDone
+{
+  bool incremental = false;
+  size_t dirty = 0, keyed = 0, sets = 0;
+};
+
+// A fold: from what the last one found, or from scratch (its first, or for a change of more than a quarter of the candidates).
+// Returns, per module, whether what folding changes in its texts changed.
+std::vector<char> fold(Shared& sh, unsigned threads, bool fromScratch, FoldDone& done)
+{
+  if (!sh.foldState)
+    sh.foldState = std::make_shared<FoldState>();
+  FoldState& st = *sh.foldState;
+  const unsigned modules = unsigned(sh.definitions.size());
+  st.moduleSums.resize(modules, 0);
+  const std::vector<uint64_t> sumsBefore = st.moduleSums;
+  // Every definition's shape (its own, taken once: a compile server's build takes those of the definitions it made).
+  std::vector<std::pair<const Definition*, unsigned>> all;
+  std::vector<const Definition*> unshaped;
+  for (unsigned k = 0; k < modules; ++k)
+    for (const Definition& d : sh.definitions[k])
+    {
+      all.push_back({&d, k});
+      if (!d.fold)
+        unshaped.push_back(&d);
+    }
+  {
+    std::atomic<size_t> next{0};
+    onThreads(std::min<unsigned>(threads, unsigned(unshaped.size() / 64 + 1)), [&](unsigned)
+    {
+      for (size_t i; (i = next.fetch_add(64)) < unshaped.size();)
+        for (size_t j = i; j < std::min(unshaped.size(), i + 64); ++j)
+          takeShape(sh, *unshaped[j]);
+    });
+  }
+  // The candidates the last fold saw, each at its definition now, and those it did not; the dead: those whose definitions went
+  // (the state holds their shapes alone).
+  std::vector<std::pair<const Definition*, unsigned>> born;
+  bool movedModule = false;
+  for (auto [d, k] : all)
+  {
+    FoldShape& s = *d->fold;
+    if (!s.candidate)
+      continue;
+    if (s.slot == NoSlot)
+      born.push_back({d, k});
+    else
+    {
+      s.definition = d;
+      movedModule = movedModule || s.module != k;
+    }
+  }
+  std::vector<uint32_t> dead;
+  for (uint32_t slot = 0; slot < st.nodes.size(); ++slot)
+    if (st.nodes[slot] && st.nodes[slot].use_count() == 1)
+      dead.push_back(slot);
+  const uint64_t types = typesHash(sh);
+  // (a slot is not used again: the slots are made anew once more than half of them are gone)
+  const bool scratch = fromScratch || st.nodes.empty() || movedModule || (dead.size() + born.size()) * 4 > st.living ||
+                       st.nodes.size() > 2 * st.living + 4096;
+  done.incremental = !scratch;
+  if (scratch)
+  {
+    for (const std::shared_ptr<FoldShape>& node : st.nodes)
+      if (node && node.use_count() > 1) // (a living one: taken again as a new one, from the shape it has)
+      {
+        FoldShape& s = *node;
+        s.slot = NoSlot;
+        s.keyed = s.taken = s.dirty = s.dead = s.affected = false;
+        s.cone = NoSlot;
+        s.callees.clear();
+        s.callers.clear();
+      }
+    st.nodes.clear();
+    st.slotOf.clear();
+    st.sets.clear();
+    st.living = 0;
+    sh.folded.clear();
+    sh.foldedInto.clear();
+    std::fill(st.moduleSums.begin(), st.moduleSums.end(), 0);
+    dead.clear();
+    born.clear();
+    for (auto [d, k] : all)
+      if (d->fold->candidate)
+        born.push_back({d, k});
+    st.types = 0; // (the layouts taken below)
+    st.layouts.clear();
+    st.layoutOf.clear();
+    st.nodes.reserve(born.size());
+    st.slotOf.reserve(born.size());
+  }
+  std::vector<uint32_t> dirty; // the candidates whose callees are found again: the new ones, those that called what changed
+  auto markDirty = [&](uint32_t slot)
+  {
+    FoldShape& s = *st.nodes[slot];
+    if (!s.dirty && !s.dead)
+    {
+      s.dirty = true;
+      dirty.push_back(slot);
+    }
+  };
+  // The dead: their names free (one may come back, emitted again), their callers' callees found again.
+  NameViewKeySet deadNames;
+  for (uint32_t slot : dead)
+    st.nodes[slot]->dead = true;
+  for (uint32_t slot : dead)
+  {
+    FoldShape& s = *st.nodes[slot];
+    deadNames.insert(std::string_view(s.name));
+    if (auto it = st.slotOf.find(s.name); it != st.slotOf.end() && it->second == slot)
+      st.slotOf.erase(it);
+    for (uint32_t c : s.callers)
+      markDirty(c);
+  }
+  // The new: a slot each.
+  std::vector<uint32_t> fresh;
+  fresh.reserve(born.size());
+  for (auto [d, k] : born)
+  {
+    FoldShape& s = *d->fold;
+    s.slot = uint32_t(st.nodes.size());
+    s.definition = d;
+    s.module = k;
+    st.nodes.push_back(d->fold);
+    st.slotOf[s.name] = s.slot;
+    markDirty(s.slot);
+    fresh.push_back(s.slot);
+  }
+  st.living = st.living + born.size() - dead.size();
+  // A new one whose name was no candidate's at the last fold: a candidate that called that name called no candidate by it, and
+  // its key changes (none should: a name is a candidate's or not by what it is; the check is the price of being sure).
+  if (!scratch)
+  {
+    std::vector<uint64_t> wanted;
+    NameViewKeySet wantedNames;
+    for (uint32_t slot : fresh)
+      if (const FoldShape& s = *st.nodes[slot]; !deadNames.count(s.name))
+      {
+        wanted.push_back(s.nameHash);
+        wantedNames.insert(std::string_view(s.name));
+      }
+    if (!wanted.empty())
+    {
+      std::sort(wanted.begin(), wanted.end());
+      std::vector<std::vector<uint32_t>> found(threads);
+      std::atomic<size_t> next{0};
+      onThreads(threads, [&](unsigned t)
+      {
+        for (size_t i; (i = next.fetch_add(512)) < st.nodes.size();)
+          for (size_t j = i; j < std::min(st.nodes.size(), i + 512); ++j)
+          {
+            FoldShape* s = st.nodes[j].get();
+            if (!s || s->dead || s->dirty)
+              continue;
+            std::string_view text = s->definition->text;
+            if (!s->callsHashed)
+            {
+              for (size_t u = 0; u < s->names.size(); ++u)
+                if (s->uses[u] == 1)
+                  s->callHashes.push_back(NameHash::hash(text.data() + s->names[u].first, s->names[u].second));
+              s->callsHashed = true;
+            }
+            for (uint64_t h : s->callHashes)
+              if (std::binary_search(wanted.begin(), wanted.end(), h))
+              {
+                for (size_t u = 0; u < s->names.size(); ++u)
+                  if (s->uses[u] == 1 && wantedNames.count(text.substr(s->names[u].first, s->names[u].second)))
+                  {
+                    found[t].push_back(uint32_t(j));
+                    break;
+                  }
+                break;
+              }
+          }
+      });
+      for (const std::vector<uint32_t>& slots : found)
+        for (uint32_t slot : slots)
+          markDirty(slot);
+    }
+  }
+  // The types, when their lines changed (a class's layout, a new lambda's closure): each one's layout by its name; a candidate
+  // that names one whose layout changed, or that came or went, is keyed again.
+  if (types != st.types || st.layouts.size() != sh.typeLines.size())
+  {
+    std::vector<FoldKey> layouts = layoutKeys(sh);
+    NameViewKeySet changedTypes;
+    NameKeyMap<FoldKey> layoutOf;
+    layoutOf.reserve(sh.typeLines.size());
+    for (uint32_t i = 0; i < sh.typeLines.size(); ++i)
+    {
+      std::string_view line = sh.typeLines[i].line;
+      std::string_view name = line.substr(0, line.find(" = "));
+      layoutOf.emplace(std::string(name), layouts[i]);
+      if (auto it = st.layoutOf.find(name); it == st.layoutOf.end() || !(it->second == layouts[i]))
+        changedTypes.insert(name);
+    }
+    for (const auto& [name, layout] : st.layoutOf)
+      if (!layoutOf.count(name))
+        changedTypes.insert(std::string_view(name));
+    if (!scratch && !changedTypes.empty())
+    {
+      std::vector<uint64_t> wanted;
+      for (std::string_view name : changedTypes)
+        wanted.push_back(NameHash::hash(name.data(), name.size()));
+      std::sort(wanted.begin(), wanted.end());
+      std::vector<std::vector<uint32_t>> found(threads);
+      std::atomic<size_t> next{0};
+      onThreads(threads, [&](unsigned t)
+      {
+        for (size_t i; (i = next.fetch_add(512)) < st.nodes.size();)
+          for (size_t j = i; j < std::min(st.nodes.size(), i + 512); ++j)
+          {
+            FoldShape* s = st.nodes[j].get();
+            if (!s || s->dead || s->dirty)
+              continue;
+            std::string_view text = s->definition->text;
+            if (!s->typesHashed)
+            {
+              for (const auto& [at, length] : s->types)
+                s->typeHashes.push_back(NameHash::hash(text.data() + at, length));
+              s->typesHashed = true;
+            }
+            for (size_t u = 0; u < s->typeHashes.size(); ++u)
+              if (std::binary_search(wanted.begin(), wanted.end(), s->typeHashes[u]) &&
+                  changedTypes.count(text.substr(s->types[u].first, s->types[u].second)))
+              {
+                found[t].push_back(uint32_t(j));
+                break;
+              }
+          }
+      });
+      for (const std::vector<uint32_t>& slots : found)
+        for (uint32_t slot : slots)
+          markDirty(slot);
+    }
+    st.layouts = std::move(layouts);
+    st.layoutOf = std::move(layoutOf);
+    st.types = types;
+  }
+  // The callers lists without the dead and the dirty, whose callees are found again: each one's callees, by their names.
+  {
+    std::vector<uint32_t> affected;
+    auto unlink = [&](const FoldShape& s)
+    {
+      for (uint32_t c : s.callees)
+        if (FoldShape& callee = *st.nodes[c]; !callee.dead && !callee.affected)
+        {
+          callee.affected = true;
+          affected.push_back(c);
+        }
+    };
+    for (uint32_t slot : dead)
+      unlink(*st.nodes[slot]);
+    for (uint32_t slot : dirty)
+      unlink(*st.nodes[slot]);
+    for (uint32_t c : affected)
+    {
+      FoldShape& callee = *st.nodes[c];
+      std::erase_if(callee.callers, [&](uint32_t x) { return !st.nodes[x] || st.nodes[x]->dead || st.nodes[x]->dirty; });
+      callee.affected = false;
+    }
+    std::atomic<size_t> next{0};
+    onThreads(std::min<unsigned>(threads, unsigned(dirty.size() / 256 + 1)), [&](unsigned)
+    {
+      for (size_t i; (i = next.fetch_add(256)) < dirty.size();)
+        for (size_t j = i; j < std::min(dirty.size(), i + 256); ++j)
+        {
+          FoldShape& s = *st.nodes[dirty[j]];
+          std::string_view text = s.definition->text;
+          s.callees.clear();
+          for (size_t u = 0; u < s.names.size(); ++u)
+            if (s.uses[u] == 1)
+              if (auto it = st.slotOf.find(text.substr(s.names[u].first, s.names[u].second)); it != st.slotOf.end())
+                s.callees.push_back(it->second);
+        }
+    });
+    for (uint32_t slot : dirty)
+      for (uint32_t c : st.nodes[slot]->callees)
+        st.nodes[c]->callers.push_back(slot);
+  }
+  // The candidates keyed again: the dirty ones and every candidate that calls one, through any number of calls.
+  std::vector<uint32_t> cone = dirty;
+  for (uint32_t i = 0; i < cone.size(); ++i)
+    st.nodes[cone[i]]->cone = i;
+  for (size_t i = 0; i < cone.size(); ++i)
+    for (uint32_t c : st.nodes[cone[i]]->callers)
+      if (FoldShape& caller = *st.nodes[c]; caller.cone == NoSlot)
+      {
+        caller.cone = uint32_t(cone.size());
+        cone.push_back(c);
+      }
+  // Their keys, callees before their callers (Tarjan's components come out in that order): a candidate's shape, each name it
+  // uses (a callee's key, another's own text), each type it names (its layout). A function in a cycle longer than itself keeps
+  // its own key, and so its own code.
+  {
+    auto keyOf = [&](FoldShape& s, bool cycle)
+    {
+      FoldHash h;
+      if (cycle)
+      {
+        h.word(CycleWord);
+        h.bytes(s.name);
+        s.next = h.done();
+        return;
+      }
+      h.key(s.hash);
+      std::string_view text = s.definition->text;
+      size_t c = 0;
+      for (size_t u = 0; u < s.names.size(); ++u)
+      {
+        std::string_view name = text.substr(s.names[u].first, s.names[u].second);
+        if (s.uses[u] == 1 && c < s.callees.size() && st.nodes[s.callees[c]]->name == name)
+        {
+          const FoldShape& callee = *st.nodes[s.callees[c++]];
+          h.key(callee.cone != NoSlot ? callee.next : callee.key);
+        }
+        else
+          h.bytes(name);
+      }
+      for (const auto& [at, length] : s.types)
+      {
+        auto it = sh.typeIndex.find(text.substr(at, length));
+        if (it != sh.typeIndex.end())
+          h.key(st.layouts[it->second]);
+        else
+          h.bytes(text.substr(at, length));
+      }
+      s.next = h.done();
+    };
+    const uint32_t m = uint32_t(cone.size());
+    std::vector<uint32_t> order(m, NoSlot), low(m), stack;
+    std::vector<char> onStack(m, 0);
+    uint32_t counter = 0;
+    std::vector<std::pair<uint32_t, uint32_t>> work; // (candidate in the cone, next callee)
+    for (uint32_t root = 0; root < m; ++root)
+    {
+      if (order[root] != NoSlot)
+        continue;
+      work.push_back({root, 0});
+      while (!work.empty())
+      {
+        auto& [v, next] = work.back();
+        if (next == 0 && order[v] == NoSlot)
+        {
+          order[v] = low[v] = counter++;
+          stack.push_back(v);
+          onStack[v] = 1;
+        }
+        bool descended = false;
+        const std::vector<uint32_t>& callees = st.nodes[cone[v]]->callees;
+        while (next < callees.size())
+        {
+          uint32_t w = st.nodes[callees[next++]]->cone;
+          if (w == NoSlot)
+            continue; // (keyed already)
+          if (order[w] == NoSlot)
+          {
+            work.push_back({w, 0});
+            descended = true;
+            break;
+          }
+          if (onStack[w])
+            low[v] = std::min(low[v], order[w]);
+        }
+        if (descended)
+          continue;
+        uint32_t done = v;
+        if (low[done] == order[done])
+        {
+          size_t first = stack.size();
+          do
+            --first;
+          while (stack[first] != done);
+          bool cycle = stack.size() - first > 1;
+          for (size_t i = first; i < stack.size(); ++i)
+            onStack[stack[i]] = 0;
+          for (size_t i = first; i < stack.size(); ++i)
+            keyOf(*st.nodes[cone[stack[i]]], cycle);
+          stack.resize(first);
+        }
+        work.pop_back();
+        if (!work.empty())
+          low[work.back().first] = std::min(low[work.back().first], low[done]);
+      }
+    }
+  }
+  // The candidates whose addresses a text takes (every text, each fold): a definition's use other than a call, any use in the
+  // declarations (a vtable's, a global's constant data, the startup list), the shared definitions'.
+  std::vector<std::atomic<char>> takenNow(st.nodes.size());
+  for (std::atomic<char>& c : takenNow)
+    c.store(0, std::memory_order_relaxed);
+  {
+    auto take = [&](std::string_view name)
+    {
+      if (auto it = st.slotOf.find(name); it != st.slotOf.end())
+        takenNow[it->second].store(1, std::memory_order_relaxed);
+    };
+    auto takenIn = [&](std::string_view text)
+    {
+      for (size_t at = text.find('@'); at != std::string_view::npos; at = text.find('@', at + 1))
+      {
+        size_t end = nameEnd(text, at);
+        if (end < text.size() && text[end] == '(')
+          continue; // (a call, or a declare or define line)
+        take(text.substr(at, end - at));
+        at = end - 1;
+      }
+    };
+    std::vector<std::string_view> texts{sh.decls.text, sh.shared.text};
+    for (unsigned k = 0; k < sh.moduleDecls.size(); ++k)
+      texts.push_back(sh.moduleDecls[k].text);
+    for (const std::vector<Shared::OwnedEntry>& entries : sh.ownedEntries)
+      for (const Shared::OwnedEntry& o : entries)
+        texts.push_back(o.text);
+    for (const std::string& placed : sh.placedDecls)
+      texts.push_back(placed);
+    for (const auto& [name, text] : sh.sharedStatics)
+      texts.push_back(text);
+    std::atomic<size_t> next{0}, nextText{0};
+    onThreads(threads, [&](unsigned)
+    {
+      for (size_t i; (i = next.fetch_add(256)) < all.size();)
+        for (size_t j = i; j < std::min(all.size(), i + 256); ++j)
+        {
+          const Definition& d = *all[j].first;
+          const FoldShape& s = *d.fold;
+          for (size_t u = 0; u < s.uses.size(); ++u)
+            if (s.uses[u] & 2)
+              take(std::string_view(d.text).substr(s.names[u].first, s.names[u].second));
+        }
+      for (size_t i; (i = nextText++) < texts.size();)
+        takenIn(texts[i]);
+    });
+    for (const Shared::Startup& startup : sh.startups)
+      take(startup.function);
+    for (uint32_t slot = 0; slot < st.nodes.size(); ++slot)
+      if (st.nodes[slot] && !st.nodes[slot]->dead && st.nodes[slot]->selfTaken)
+        takenNow[slot].store(1, std::memory_order_relaxed);
+  }
+  // The sets to fold again: those the dead leave, those the candidates keyed anew leave and join, those of a candidate whose
+  // address is taken now and was not, or the other way.
+  std::vector<FoldKey> touched;
+  for (uint32_t slot : dead)
+    if (const FoldShape& s = *st.nodes[slot]; s.keyed)
+      touched.push_back(s.key);
+  for (uint32_t slot = 0; slot < st.nodes.size(); ++slot)
+  {
+    const FoldShape* s = st.nodes[slot].get();
+    if (!s || s->dead)
+      continue;
+    bool rekeyed = s->cone != NoSlot && (!s->keyed || !(s->next == s->key));
+    bool retaken = s->keyed && (takenNow[slot].load(std::memory_order_relaxed) != 0) != s->taken;
+    if (!rekeyed && !retaken)
+      continue;
+    if (s->keyed)
+      touched.push_back(s->key);
+    if (s->cone != NoSlot)
+      touched.push_back(s->next);
+  }
+  std::sort(touched.begin(), touched.end(), keyBefore);
+  touched.erase(std::unique(touched.begin(), touched.end()), touched.end());
+  done.dirty = dirty.size();
+  done.keyed = cone.size();
+  done.sets = touched.size();
+  // A set's part in what folding changes: of each set of candidates of one key, the first by its name's hash (then its name) is
+  // kept, the same in every build of the same program; each other folds into it where no text takes its address (C++ gives each
+  // function an address of its own).
+  auto contribute = [&](const std::vector<uint32_t>& members, bool add)
+  {
+    if (members.size() < 2)
+      return;
+    const FoldShape& kept = *st.nodes[members[0]];
+    std::vector<std::string>* aliases = nullptr;
+    for (size_t i = 1; i < members.size(); ++i)
+    {
+      const FoldShape& s = *st.nodes[members[i]];
+      if (s.taken)
+        continue;
+      uint64_t left = entryHash(1, s.name, {}), alias = entryHash(2, s.name, kept.name);
+      if (add)
+      {
+        st.moduleSums[s.module] += left;
+        st.moduleSums[kept.module] += alias;
+        sh.folded.insert(s.name);
+        if (!aliases)
+          aliases = &sh.foldedInto[kept.name];
+        aliases->push_back(s.name);
+      }
+      else
+      {
+        st.moduleSums[s.module] -= left;
+        st.moduleSums[kept.module] -= alias;
+        sh.folded.erase(s.name);
+      }
+    }
+    if (!add)
+      sh.foldedInto.erase(kept.name);
+  };
+  // Each touched set's part taken out (as the last fold found it), the candidates moved, then each one's part as it is now.
+  for (const FoldKey& key : touched)
+    if (auto it = st.sets.find(key); it != st.sets.end())
+      contribute(it->second, false);
+  for (uint32_t slot : dead)
+    if (const FoldShape& s = *st.nodes[slot]; s.keyed)
+      if (auto it = st.sets.find(s.key); it != st.sets.end())
+        std::erase(it->second, slot);
+  for (uint32_t slot : cone)
+    if (const FoldShape& s = *st.nodes[slot]; s.keyed && !(s.next == s.key))
+      if (auto it = st.sets.find(s.key); it != st.sets.end())
+        std::erase(it->second, slot);
+  for (uint32_t slot : cone)
+    if (const FoldShape& s = *st.nodes[slot]; !s.keyed || !(s.next == s.key))
+      st.sets[s.next].push_back(slot);
+  for (uint32_t slot = 0; slot < st.nodes.size(); ++slot)
+    if (FoldShape* s = st.nodes[slot].get(); s && !s->dead)
+    {
+      if (s->cone != NoSlot)
+      {
+        s->key = s->next;
+        s->keyed = true;
+        s->cone = NoSlot;
+        s->dirty = false;
+      }
+      s->taken = takenNow[slot].load(std::memory_order_relaxed) != 0;
+    }
+  auto before = [&](uint32_t x, uint32_t y)
+  {
+    const FoldShape& a = *st.nodes[x];
+    const FoldShape& b = *st.nodes[y];
+    return a.nameHash != b.nameHash ? a.nameHash < b.nameHash : a.name < b.name;
+  };
+  for (const FoldKey& key : touched)
+    if (auto it = st.sets.find(key); it != st.sets.end())
+    {
+      if (it->second.empty())
+        st.sets.erase(it);
+      else
+        std::sort(it->second.begin(), it->second.end(), before);
+    }
+  for (const FoldKey& key : touched)
+    if (auto it = st.sets.find(key); it != st.sets.end())
+      contribute(it->second, true);
+  for (uint32_t slot : dead)
+    st.nodes[slot].reset();
+  std::vector<char> changed(modules, 0);
+  for (unsigned k = 0; k < modules; ++k)
+    changed[k] = st.moduleSums[k] != sumsBefore[k];
+  return changed;
+}
+
+// What a fold found, for KPP_CHECK_FOLD's comparison: the instances left out, and each kept one with its aliases, sorted.
+std::vector<std::string> foundBy(const Shared& sh)
+{
+  std::vector<std::string> found;
+  for (const std::string& name : sh.folded)
+    found.push_back("left out " + name);
+  for (const auto& [kept, aliases] : sh.foldedInto)
+  {
+    std::string line = "kept " + kept + ":";
+    for (const std::string& alias : aliases)
+      line += " " + alias;
+    found.push_back(std::move(line));
+  }
+  std::sort(found.begin(), found.end());
+  return found;
+}
+}
+
+auto codegen::foldInstances(Shared& sh, unsigned threads) -> std::vector<char>
+{
+  threads = std::max(1u, threads);
+  FoldDone done;
+  std::vector<char> changed = fold(sh, threads, false, done);
+  // KPP_CHECK_FOLD: a fold from what the last one found is compared with one from scratch, which this build then keeps; a
+  // difference is said on stderr (KPP_CHECK_FOLD=2: each match too).
+  const char* check = getenv("KPP_CHECK_FOLD");
+  if (done.incremental && check)
+  {
+    std::vector<std::string> found = foundBy(sh);
+    std::vector<uint64_t> sums = sh.foldState->moduleSums;
+    FoldDone again;
+    fold(sh, threads, true, again);
+    std::vector<std::string> expected = foundBy(sh);
+    if (found == expected && sums == sh.foldState->moduleSums)
+    {
+      if (std::string_view(check) == "2")
+        fprintf(stderr, "kpp: fold checked: from the last one as from scratch (%zu entries; %zu candidates found their callees again, %zu "
+                      "keyed again, %zu sets folded again)\n", found.size(), done.dirty, done.keyed, done.sets);
+    }
+    else
+    {
+      size_t at = 0;
+      while (at < found.size() && at < expected.size() && found[at] == expected[at])
+        ++at;
+      fprintf(stderr, "kpp: KPP_CHECK_FOLD: the fold from the last one found %zu entries, from scratch %zu; first difference: %s / %s\n",
+              found.size(), expected.size(), at < found.size() ? found[at].c_str() : "(none)", at < expected.size() ? expected[at].c_str() : "(none)");
+      for (unsigned k = 0; k < changed.size(); ++k)
+        changed[k] = 1; // (every module assembled again, as the fold from scratch has it)
+    }
+  }
+  return changed;
+}
