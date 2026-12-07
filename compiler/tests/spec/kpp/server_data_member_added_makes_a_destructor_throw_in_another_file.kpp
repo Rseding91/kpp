@@ -1,0 +1,119 @@
+// spec: a data member whose destructor may throw, added by a compile server's edit to the class of a member of a class in another file, makes that class's destructor overrides the noexcept destructor of its base: the error is that class's (its own checks, walked again with its file), and it goes when the member is taken out; each build what a build from scratch gives (kpp/server_data_member_added_to_a_class_another_file_derives_from; the code of a polymorphic class whose layout changed is generated in full)
+//--- step: the program
+class Base
+{
+public:
+  virtual i32 kind() const { return 1; }
+};
+struct Thrower
+{
+  ~Thrower() noexcept(false) {}
+};
+struct Part
+{
+  i32 size = 3;
+};
+int main()
+{
+  Leaf leaf;
+  const Base& base = leaf;
+  std::println(base.kind(), " ", leaf.part.size);
+  return 0;
+}
+// expect: 2 3
+//--- file: leaf.kpp
+class Leaf : public Base
+{
+public:
+  virtual i32 kind() const override { return 2; }
+  Part part;
+};
+//--- step: a member whose destructor may throw added to the class of the member
+class Base
+{
+public:
+  virtual i32 kind() const { return 1; }
+};
+struct Thrower
+{
+  ~Thrower() noexcept(false) {}
+};
+struct Part
+{
+  i32 size = 3;
+  Thrower thrower;
+};
+int main()
+{
+  Leaf leaf;
+  const Base& base = leaf;
+  std::println(base.kind(), " ", leaf.part.size);
+  return 0;
+}
+// error: the destructor of Leaf may throw and overrides the noexcept destructor of Base
+//--- file: leaf.kpp
+class Leaf : public Base
+{
+public:
+  virtual i32 kind() const override { return 2; }
+  Part part;
+};
+//--- step: that member taken out
+class Base
+{
+public:
+  virtual i32 kind() const { return 1; }
+};
+struct Thrower
+{
+  ~Thrower() noexcept(false) {}
+};
+struct Part
+{
+  i32 size = 3;
+};
+int main()
+{
+  Leaf leaf;
+  const Base& base = leaf;
+  std::println(base.kind(), " ", leaf.part.size);
+  return 0;
+}
+// expect: 2 3
+//--- file: leaf.kpp
+class Leaf : public Base
+{
+public:
+  virtual i32 kind() const override { return 2; }
+  Part part;
+};
+//--- step: added again
+class Base
+{
+public:
+  virtual i32 kind() const { return 1; }
+};
+struct Thrower
+{
+  ~Thrower() noexcept(false) {}
+};
+struct Part
+{
+  i32 size = 3;
+  Thrower thrower;
+};
+int main()
+{
+  Leaf leaf;
+  const Base& base = leaf;
+  std::println(base.kind(), " ", leaf.part.size);
+  return 0;
+}
+// error: the destructor of Leaf may throw and overrides the noexcept destructor of Base
+//--- file: leaf.kpp
+class Leaf : public Base
+{
+public:
+  virtual i32 kind() const override { return 2; }
+  Part part;
+};

@@ -1528,6 +1528,57 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
     inFull("a lambda or a local type was renumbered (its name is its number in the file)");
   if (carriedInFull)
     inFull("the last build generated no code and changed what codegen does not follow");
+  // A declaration without a body whose walk read a change: its out-of-line definition is emitted again, a defaulted
+  // function as its record says (rebuildLLVM), and a deleted or pure one has no code. (Until 2026-11-10 codegen in full: a
+  // constructor's edit is read by every walk that names its class, the defaulted operators' among them; 7 of 83 game
+  // files' one-token edits, and thread F's probe.) One whose definition is a template's (an explicit instantiation,
+  // `template void IconDrawSpecification::drawIDWithQuality<SignalID>(...)`, whose parameter `Vector shift` reads Vector's
+  // constructors): the template's instances codegen has are emitted again, as an instance that read a change has them
+  // (instancesOf; rebuildLLVM's instanceOfEdited), and none it has not. (Until 2026-11-10 codegen in full: the template's
+  // definition given as a changed body left one function more than a build from scratch has; Util/Vector.kpp's
+  // constructor edit, F's probe: 4.7 to 5.1 s.) False: none of these, codegen runs in full.
+  auto emittedAgain = [&](FunctionDecl* f)
+  {
+    Decl* def = global.definitionOf(f);
+    if (def && def != f && def->kind == NodeKind::FunctionDecl && static_cast<FunctionDecl*>(def)->body && def->templateParams.empty() &&
+        !global.isTemplateContext(def))
+      kept.changedBodies.push_back(static_cast<FunctionDecl*>(def));
+    else if (def && def != f && def->kind == NodeKind::FunctionDecl && static_cast<FunctionDecl*>(def)->body)
+    {
+      if (std::find(kept.instancesOf.begin(), kept.instancesOf.end(), def) == kept.instancesOf.end())
+        kept.instancesOf.push_back(def);
+    }
+    else if (f->flags & DF_Default)
+      kept.changedBodies.push_back(f);
+    else if (!(f->flags & (DF_Delete | DF_Pure)))
+      return false;
+    return true;
+  };
+  // What a declaration's walk resolves that its callers' code is made from (a default argument, which a call that leaves
+  // it out evaluates; whether it is noexcept, explicit, conditional or constrained), or a template's: codegen cannot tell
+  // which code a change it read reaches. Not a literal default of a parameter of a built-in or pointer type (`bool force =
+  // false`, `Point* offset = nullptr`, `i32 step = -1`): a constant, which no edit reaches.
+  auto literalDefault = [](const ParamDecl* p)
+  {
+    const Expr* e = p->defaultValue;
+    if (e && e->kind == NodeKind::UnaryExpr && !static_cast<const UnaryExpr*>(e)->isKeyword && !static_cast<const UnaryExpr*>(e)->postfix &&
+        (static_cast<const UnaryExpr*>(e)->op == uint32_t(P::Minus) || static_cast<const UnaryExpr*>(e)->op == uint32_t(P::Plus)))
+      e = static_cast<const UnaryExpr*>(e)->operand;
+    const Type* t = p->type;
+    while (t && t->kind == NodeKind::ConstType)
+      t = static_cast<const ConstType*>(t)->inner;
+    return e && e->kind == NodeKind::LiteralExpr && t && (t->kind == NodeKind::BuiltinType || t->kind == NodeKind::PointerType);
+  };
+  auto resolvedForCallers = [&](FunctionDecl* f)
+  {
+    if (f->requiresClause || f->condition || f->explicitCondition || f->noexceptCondition || !f->objectArgs.empty() || !f->templateParams.empty() ||
+        global.isTemplateContext(f))
+      return true;
+    for (const Decl* p : f->params)
+      if (p->kind == NodeKind::ParamDecl && static_cast<const ParamDecl*>(p)->defaultValue && !literalDefault(static_cast<const ParamDecl*>(p)))
+        return true;
+    return false;
+  };
   if (!names.empty() || !constantBodies.empty())
   {
     std::vector<const ParsedFile*> readers;
@@ -1544,15 +1595,25 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
     // global's initializer that read one is no function codegen can emit again on its own.
     std::unordered_set<const Decl*> removedSet(gone.begin(), gone.end());
     for (const Decl* d : readingWalks)
-      if (d->kind == NodeKind::FunctionDecl && static_cast<const FunctionDecl*>(d)->body)
-      {
-        if (!removedSet.count(d))
-          kept.changedBodies.push_back(const_cast<FunctionDecl*>(static_cast<const FunctionDecl*>(d)));
-      }
-      else if (!removedSet.count(d) && d->kind == NodeKind::VariableDecl)
+    {
+      auto* f = d->kind == NodeKind::FunctionDecl ? const_cast<FunctionDecl*>(static_cast<const FunctionDecl*>(d)) : nullptr;
+      if (removedSet.count(d))
+        continue;
+      if (f && f->body)
+        kept.changedBodies.push_back(f);
+      else if (d->kind == NodeKind::VariableDecl && !(d->flags & DF_Typedef))
         kept.changedGlobals.push_back(d); // (its constructor emitted again)
-      else if (!removedSet.count(d))
+      else if (d->kind == NodeKind::ClassDecl || d->kind == NodeKind::VariableDecl || d->kind == NodeKind::UsingAliasDecl ||
+               d->kind == NodeKind::StaticAssertDecl || d->kind == NodeKind::EmptyDecl)
+        continue; // No code holds what it read: a class's own checks (Walker.cpp, walkDecl), a typedef, an alias, a static_assert.
+                  // Its file's walk reports their errors again; a declared type it changed is followed (invalidateReaders).
+      // A declaration without a body has no code of its own: what its walk read is read again as its file is walked, its
+      // definition emitted again (emittedAgain). (Until 2026-12-07 codegen in full: a member function's walk reads its
+      // bases' member lists, the overrides' checks, so a data member added to a base, OpenTTD's Vehicle, made 70 such
+      // declarations of the classes deriving from it each a reason, Train::ConsistChanged the first.)
+      else if (!f || resolvedForCallers(f) || !emittedAgain(f))
         inFull(initializerOf(d) + " read a changed name");
+    }
     // The index line counts the entries and scopes as the index has them now: what the functions and classes added and took
     // out (a class's scope, and its member functions' local types').
     kept.indexEntries += global.entryCount() - entriesBefore;
@@ -1742,41 +1803,20 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
         kept.changedBodies.push_back(const_cast<FunctionDecl*>(static_cast<const FunctionDecl*>(d)));
       else if (d->kind == NodeKind::FunctionDecl)
       {
-        // A declaration without a body: its out-of-line definition is emitted again, a defaulted
-        // function as its record says (rebuildLLVM), and a deleted or pure one has no code. (Until
-        // 2026-11-10 codegen in full: a constructor's edit is read by every walk that names its class,
-        // the defaulted operators' among them; 7 of 83 game files' one-token edits, and thread F's
-        // probe.) One whose definition is a template's (an explicit instantiation, `template void
-        // IconDrawSpecification::drawIDWithQuality<SignalID>(...)`, whose parameter `Vector shift`
-        // reads Vector's constructors): the template's instances codegen has are emitted again, as an
-        // instance that read a change has them (instancesOf; rebuildLLVM's instanceOfEdited), and none it
-        // has not. (Until 2026-11-10 codegen in full: the template's definition given as a changed
-        // body left one function more than a build from scratch has; Util/Vector.kpp's constructor
-        // edit, F's probe: 4.7 to 5.1 s.)
-        auto* f = const_cast<FunctionDecl*>(static_cast<const FunctionDecl*>(d));
-        Decl* def = global.definitionOf(f);
-        if (def && def != f && def->kind == NodeKind::FunctionDecl && static_cast<FunctionDecl*>(def)->body && def->templateParams.empty() &&
-            !global.isTemplateContext(def))
-          kept.changedBodies.push_back(static_cast<FunctionDecl*>(def));
-        else if (def && def != f && def->kind == NodeKind::FunctionDecl && static_cast<FunctionDecl*>(def)->body)
-        {
-          if (std::find(kept.instancesOf.begin(), kept.instancesOf.end(), def) == kept.instancesOf.end())
-            kept.instancesOf.push_back(def);
-        }
-        else if (f->flags & DF_Default)
-          kept.changedBodies.push_back(f);
-        else if (!(f->flags & (DF_Delete | DF_Pure)))
+        if (!emittedAgain(const_cast<FunctionDecl*>(static_cast<const FunctionDecl*>(d)))) // (a declaration without a body)
           inFull(initializerOf(d) + " read an edited function");
       }
-      else if (d->kind == NodeKind::VariableDecl)
+      else if (d->kind == NodeKind::VariableDecl && !(d->flags & DF_Typedef))
         kept.changedGlobals.push_back(d); // (its constructor emitted again)
       else if (d->kind == NodeKind::UsingAliasDecl || d->kind == NodeKind::UsingNameDecl || d->kind == NodeKind::StaticAssertDecl ||
-               d->kind == NodeKind::UsingDirectiveDecl || d->kind == NodeKind::DeductionGuideDecl || d->kind == NodeKind::EmptyDecl)
+               d->kind == NodeKind::UsingDirectiveDecl || d->kind == NodeKind::DeductionGuideDecl || d->kind == NodeKind::EmptyDecl ||
+               d->kind == NodeKind::ClassDecl || d->kind == NodeKind::VariableDecl)
       {
-        // No code holds what it read: an alias, a using-declaration (an inherited constructor's code is its callers'), a
-        // static_assert (checked again by its walk). A type it gives that ran the edited body is a build from scratch already
-        // ("a declared type ran a changed body"). Until 2026-11-10 codegen in full: a constructor's name is its class's, which
-        // `using super = Base;` names (20 of the game's classes for FloatingGuiWindow's), 3 of 83 one-token edits of the game.
+        // No code holds what it read: an alias or a typedef, a using-declaration (an inherited constructor's code is its
+        // callers'), a static_assert (checked again by its walk), a class's own checks (its errors). A type it gives that ran
+        // the edited body is a build from scratch already ("a declared type ran a changed body"). Until 2026-11-10 codegen in
+        // full: a constructor's name is its class's, which `using super = Base;` names (20 of the game's classes for
+        // FloatingGuiWindow's), 3 of 83 one-token edits of the game.
       }
       else
         inFull(initializerOf(d) + " read an edited function");

@@ -15089,6 +15089,16 @@ auto GlobalScope::Impl::Walker::walkDecl(Decl* d) -> void
           walkNode(a);
         inSpecializationPattern = savedPattern;
       }
+      // The class's own checks below (a struct's polymorphic base, its destructor's exception specification against its
+      // bases' and members', a typed union's special members, its final bases) read the member lists of its bases and of its
+      // members' classes. Outside any other unit they are a unit of their own, the class's walk: a compile server's edit of
+      // such a class's members finds them and walks their file again, and they hold no code, only errors (BodyGraft.cpp).
+      // Not its bases' and alignment's walks before them, nor its members, which are units each. (Until 2026-12-07 they
+      // were in no unit, and a data member added to any class one of them had read, 1,313 of OpenTTD's with Vehicle
+      // among them, built the program from scratch: "a changed class's member list was read outside any recorded unit".)
+      std::optional<RecordInto> checks;
+      if (!recordingInto && !activeSubst)
+        checks.emplace(recordingDependencies ? impl.dependenciesOf(c, Impl::UNIT_Walk) : nullptr);
       // A struct is a public value type (design.md "struct and class"): one deriving from a
       // polymorphic class is none (its own virtual functions the parser reports).
       if (impl.structRuleErrors && c->keyword == Kw::struct_ && c->isDefinition && !c->isClosure && !c->isTypedUnion && !activeSubst && !probing && file &&
@@ -15123,6 +15133,7 @@ auto GlobalScope::Impl::Walker::walkDecl(Decl* d) -> void
           c->templateParams.empty() && !c->bases.empty())
         if (const Ty* self = impl.selfType(c); self && self->isKnown() && !types.isDependent(self))
           impl.checkFinalBases(self, c);
+      checks.reset();
       if (c->ownScope)
         scope = c->ownScope;
       else if (c->name.parts.size() > 1)

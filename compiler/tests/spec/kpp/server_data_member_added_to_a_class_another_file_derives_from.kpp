@@ -1,0 +1,140 @@
+// spec: a compile server builds from the program it kept a data member added to a class, or taken out of it, that classes of another file derive from or hold: what read their member lists is walked again with its file, and no code is generated again for what holds none (a class's own checks: its final bases, its destructor's exception specification against its bases' and members', a struct's polymorphic base; a member function's declaration without a body, a literal its default argument; a typedef naming a class whose constructor is emitted again), each step what a build from scratch gives (docs/compile-speed.md, "The compile server"; until 2026-12-07 every such edit was a build from scratch, "a changed class's member list was read outside any recorded unit", then codegen in full, as a member added to OpenTTD's Vehicle; kpp/server_data_member_added_makes_a_destructor_throw_in_another_file, the error such an edit makes there)
+// steps: incremental
+//--- step: the program
+class Base
+{
+public:
+  i32 weight = 2;
+};
+struct Part
+{
+  i32 size = 3;
+};
+struct Flat
+{
+  i32 x = 1;
+};
+int main()
+{
+  Leaf leaf;
+  std::println(total(leaf), " ", Raised().z + Raised().x, " ", leaf.load(), " ", leaf.load(true), " ", leaf.doubled(), " ", Leaf(5).part.size);
+  return 0;
+}
+// expect: 5 8 20 200 4 8
+//--- file: leaf.kpp
+template <typename T> class Special : public Base
+{
+public:
+  typedef Special<T> SpecialBase;
+  Special() : Base() {}
+
+  i32 doubled() const { return this.weight * 2; }
+};
+class Leaf final : public Special<Leaf>
+{
+public:
+  Leaf(i32 extra) : SpecialBase() { this.part.size += extra; }
+
+  i32 load(bool heavy = false) const;
+
+  Part part;
+};
+i32 Leaf::load(bool heavy) const { return heavy ? this.weight * 100 : this.weight * 10; }
+struct Raised : public Flat
+{
+  i32 z = 7;
+};
+i32 total(const Leaf& leaf) { return leaf.weight + leaf.part.size; }
+//--- step: a data member added to the base, to the class of a member and to the base of a struct
+class Base
+{
+public:
+  i32 weight = 2;
+  i32 armor = 4;
+};
+struct Part
+{
+  i32 size = 3;
+  i32 depth = 6;
+};
+struct Flat
+{
+  i32 x = 1;
+  i32 y = 5;
+};
+int main()
+{
+  Leaf leaf;
+  std::println(total(leaf), " ", Raised().z + Raised().x, " ", leaf.load(), " ", leaf.load(true), " ", leaf.doubled(), " ", Leaf(5).part.size, " ", leaf.armor, " ", leaf.part.depth, " ", Raised().y);
+  return 0;
+}
+// expect: 5 8 20 200 4 8 4 6 5
+//--- file: leaf.kpp
+template <typename T> class Special : public Base
+{
+public:
+  typedef Special<T> SpecialBase;
+  Special() : Base() {}
+
+  i32 doubled() const { return this.weight * 2; }
+};
+class Leaf final : public Special<Leaf>
+{
+public:
+  Leaf(i32 extra) : SpecialBase() { this.part.size += extra; }
+
+  i32 load(bool heavy = false) const;
+
+  Part part;
+};
+i32 Leaf::load(bool heavy) const { return heavy ? this.weight * 100 : this.weight * 10; }
+struct Raised : public Flat
+{
+  i32 z = 7;
+};
+i32 total(const Leaf& leaf) { return leaf.weight + leaf.part.size; }
+//--- step: back to the first
+class Base
+{
+public:
+  i32 weight = 2;
+};
+struct Part
+{
+  i32 size = 3;
+};
+struct Flat
+{
+  i32 x = 1;
+};
+int main()
+{
+  Leaf leaf;
+  std::println(total(leaf), " ", Raised().z + Raised().x, " ", leaf.load(), " ", leaf.load(true), " ", leaf.doubled(), " ", Leaf(5).part.size);
+  return 0;
+}
+// expect: 5 8 20 200 4 8
+//--- file: leaf.kpp
+template <typename T> class Special : public Base
+{
+public:
+  typedef Special<T> SpecialBase;
+  Special() : Base() {}
+
+  i32 doubled() const { return this.weight * 2; }
+};
+class Leaf final : public Special<Leaf>
+{
+public:
+  Leaf(i32 extra) : SpecialBase() { this.part.size += extra; }
+
+  i32 load(bool heavy = false) const;
+
+  Part part;
+};
+i32 Leaf::load(bool heavy) const { return heavy ? this.weight * 100 : this.weight * 10; }
+struct Raised : public Flat
+{
+  i32 z = 7;
+};
+i32 total(const Leaf& leaf) { return leaf.weight + leaf.part.size; }
