@@ -1208,20 +1208,26 @@ jobs:
           done
           test -f build/release/app.pdb
 
-      # FreeBSD and macOS programs from a Linux host: hello world linked for FreeBSD 14.3 with its sysroot
-      # (tools/sysroot/freebsd.sh, freebsd.ps1's base.txz, cached under the script's hash), statically: OS ABI
-      # FreeBSD, no interpreter; and for macOS with the spec's stand-in SDK, through lld-19's ld64.lld. Not run:
-      # no FreeBSD, no Mac. The C that kpp compiles into a program's runtime (Runtime.cpp's personality) read
-      # the host's glibc headers for both until runtimeTargetFlags gave it the target's sysroot (2026-12-07).
-      - name: FreeBSD sysroot cache
-        uses: actions/cache@v4
-        with:
-          path: ${{ runner.temp }}/freebsd-sysroot
-          key: freebsd-sysroot-linux-${{ hashFiles('tools/sysroot/freebsd.sh') }}
-
+      # FreeBSD and macOS programs from a Linux host: hello world linked for FreeBSD 14.3, statically (OS ABI
+      # FreeBSD, no interpreter), with the sysroot kpp's latest release carries (its Windows zip's
+      # sysroots/freebsd-x86_64, freebsd.ps1's from the pinned base.txz); and for macOS with the spec's
+      # stand-in SDK, through lld-19's ld64.lld. Not run: no FreeBSD, no Mac. (tools/sysroot/freebsd.sh
+      # makes that sysroot on Linux from FreeBSD's archive, one server, which on 2026-12-07 sent CI's
+      # runners its 210 MB in 2 to 6 minutes and then not within the job's 45: the release is on GitHub.)
+      # The C that kpp compiles into a program's runtime (Runtime.cpp's personality) read the host's glibc
+      # headers for both until runtimeTargetFlags gave it the target's sysroot (2026-12-07).
       - name: FreeBSD and macOS from a Linux host
+        env:
+          KPP_FORGE_TOKEN: ${{ github.token }}
         run: |
-          root=$(sh tools/sysroot/freebsd.sh "$RUNNER_TEMP/freebsd-sysroot" | tail -n 1)
+          api="${{ github.api_url }}/repos/${{ github.repository }}/releases/latest"
+          zip=$(curl -fsSL --retry 3 -H "Authorization: Bearer $KPP_FORGE_TOKEN" "$api" | jq -r '.assets[] | select(.name | test("^kpp-[0-9.]+[.]zip$")) | .browser_download_url')
+          [ -n "$zip" ] || { echo "the latest release ($api) has no kpp-<version>.zip"; exit 1; }
+          curl -fsSL --retry 3 --connect-timeout 30 --max-time 600 -o /tmp/kpp-release.zip "$zip"
+          # (Its names are Windows', with backslashes, which unzip turns into directories, warning with exit code 1.)
+          unzip -q /tmp/kpp-release.zip 'sysroots?freebsd-x86_64?*' -d /tmp/kpp-release || [ $? -eq 1 ]
+          root=/tmp/kpp-release/sysroots/freebsd-x86_64
+          grep -q '^FreeBSD 14.3-RELEASE ' "$root/kpp-sysroot.txt" || { echo "$zip has no FreeBSD 14.3 sysroot"; exit 1; }
           kpp="$GITHUB_WORKSPACE/compiler/build/kpp"
           "$kpp" --target freebsd --sysroot "$root" --exe /tmp/hello/hello-freebsd /tmp/hello/hello.kpp
           header=$(readelf -h /tmp/hello/hello-freebsd)

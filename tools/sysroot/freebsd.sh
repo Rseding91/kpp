@@ -27,7 +27,20 @@ if [ ! -f "$out/kpp-sysroot.txt" ] && [ -n "$(ls -A "$out")" ]; then
 fi
 archive=$(dirname "$out")/freebsd-$release-base.txz
 if [ ! -f "$archive" ] || [ "$(wc -c < "$archive")" -ne $size ] || [ "$(sha256sum "$archive" | cut -d' ' -f1)" != "$sha256" ]; then
-  curl -fsSL --retry 3 -o "$archive" "$url"
+  # (FreeBSD's archive is one server, at times slow and at times stalling, and curl waits for a stalled
+  # transfer forever: one slower than 20 kB/s for half a minute is given up and taken up again where it
+  # stopped, ten tries in all; a server that cannot take one up again, curl's exit code 33, starts over.)
+  rm -f "$archive" "$archive.part"
+  tries=1
+  until curl -fsSL --connect-timeout 30 --speed-limit 20000 --speed-time 30 -C - -o "$archive.part" "$url"; do
+    code=$?
+    if [ $code -eq 33 ]; then rm -f "$archive.part"; fi
+    if [ $tries -ge 10 ]; then echo "could not download $url: curl's exit code $code, $tries tries" >&2; exit 1; fi
+    tries=$((tries + 1))
+    echo "the download of $url stopped (curl's exit code $code): try $tries" >&2
+    sleep 5
+  done
+  mv "$archive.part" "$archive"
 fi
 got=$(sha256sum "$archive" | cut -d' ' -f1)
 if [ "$got" != "$sha256" ]; then echo "$archive has SHA-256 $got, not the pinned $sha256" >&2; exit 1; fi
