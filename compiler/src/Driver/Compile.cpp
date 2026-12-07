@@ -646,7 +646,8 @@ int compile(int argc, char** argv)
       {
         fprintf(stderr, "--target %s needs the target's C headers and libraries to link: --sysroot DIR, or %s (%s)\n", options.target.name.c_str(),
                 (compilerPath().parent_path() / "sysroots" / name).string().c_str(),
-                options.target.os == Target::Os::FreeBSD ? "a release's installer puts it there; in a build of kpp, tools\\sysroot\\freebsd.ps1"
+                options.target.os == Target::Os::FreeBSD ? (hostTarget().windows() ? "a release's installer puts it there; in a build of kpp, tools\\sysroot\\freebsd.ps1"
+                                                                                     : "kpp for Linux and macOS comes without it; on Linux, tools/sysroot/freebsd.sh makes it")
                 : options.target.arm64()                 ? "tools\\sysroot\\linux.ps1 -Arch arm64, Debian 11's glibc 2.31 for arm64"
                                                          : "tools\\sysroot\\linux.ps1, Debian 11's glibc 2.31, which tests\\targets.ps1 runs");
         return 2;

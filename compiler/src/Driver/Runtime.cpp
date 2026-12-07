@@ -15,6 +15,16 @@ std::string targetFlags(const Options& options)
   return options.target.msvc() ? std::string() : " --target=" + options.target.triple;
 }
 
+std::string runtimeTargetFlags(const Options& options)
+{
+  std::string flags = targetFlags(options);
+  if (options.target.msvc() || options.sysroot.empty())
+    return flags;
+  if (options.target.mac())
+    return flags + " -isysroot \"" + options.sysroot + "\"";
+  return flags + " \"--sysroot=" + options.sysroot + "\"";
+}
+
 std::string gnuRuntime(const Options& options)
 {
   static const char* def = "LIBRARY ucrtbase.dll\nEXPORTS\n__uncaught_exceptions\nstrtold\nwcstold\n_strtold_l\n";
@@ -48,7 +58,7 @@ std::string gnuRuntime(const Options& options)
   });
   std::string object = madeOnce("kpp_long_double", ".o", longDouble, options, [&](const std::string& in, const std::string& out)
   {
-    return "\"" + clangPath() + "\"" + targetFlags(options) + " -c -O2 -mlong-double-64 -w -x c \"" + in + "\" -o \"" + out + "\"";
+    return "\"" + clangPath() + "\"" + runtimeTargetFlags(options) + " -c -O2 -mlong-double-64 -w -x c \"" + in + "\" -o \"" + out + "\"";
   });
   if (lib.empty() || object.empty())
     return "";
@@ -102,7 +112,7 @@ std::string cppRuntime(const Options& options)
 {
   std::string object = madeOnce("kpp_cpp_runtime", ".o", cppRuntimeSource(), options, [&](const std::string& in, const std::string& out)
   {
-    return "\"" + clangPath() + "\"" + targetFlags(options) + " -c -O2 -ffunction-sections -x c++ -std=c++17 -fexceptions -fcxx-exceptions -fno-rtti -w \"" + in + "\" -o \"" + out + "\"";
+    return "\"" + clangPath() + "\"" + runtimeTargetFlags(options) + " -c -O2 -ffunction-sections -x c++ -std=c++17 -fexceptions -fcxx-exceptions -fno-rtti -w \"" + in + "\" -o \"" + out + "\"";
   });
   return object.empty() ? std::string() : " \"" + object + "\"";
 }
@@ -308,7 +318,7 @@ return 7; /* _URC_INSTALL_CONTEXT */
 )";
   std::string object = madeOnce("kpp_personality", ".o", personality, options, [&](const std::string& in, const std::string& out)
   {
-    return "\"" + clangPath() + "\"" + targetFlags(options) + " -c -O2 -fPIC -ffunction-sections -fno-stack-protector -w -x c \"" + in + "\" -o \"" + out + "\"";
+    return "\"" + clangPath() + "\"" + runtimeTargetFlags(options) + " -c -O2 -fPIC -ffunction-sections -fno-stack-protector -w -x c \"" + in + "\" -o \"" + out + "\"";
   });
   return object.empty() ? std::string() : " \"" + object + "\"";
 }

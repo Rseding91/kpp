@@ -1208,6 +1208,30 @@ jobs:
           done
           test -f build/release/app.pdb
 
+      # FreeBSD and macOS programs from a Linux host: hello world linked for FreeBSD 14.3 with its sysroot
+      # (tools/sysroot/freebsd.sh, freebsd.ps1's base.txz, cached under the script's hash), statically: OS ABI
+      # FreeBSD, no interpreter; and for macOS with the spec's stand-in SDK, through lld-19's ld64.lld. Not run:
+      # no FreeBSD, no Mac. The C that kpp compiles into a program's runtime (Runtime.cpp's personality) read
+      # the host's glibc headers for both until runtimeTargetFlags gave it the target's sysroot (2026-12-07).
+      - name: FreeBSD sysroot cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/freebsd-sysroot
+          key: freebsd-sysroot-linux-${{ hashFiles('tools/sysroot/freebsd.sh') }}
+
+      - name: FreeBSD and macOS from a Linux host
+        run: |
+          root=$(sh tools/sysroot/freebsd.sh "$RUNNER_TEMP/freebsd-sysroot" | tail -n 1)
+          kpp="$GITHUB_WORKSPACE/compiler/build/kpp"
+          "$kpp" --target freebsd --sysroot "$root" --exe /tmp/hello/hello-freebsd /tmp/hello/hello.kpp
+          header=$(readelf -h /tmp/hello/hello-freebsd)
+          segments=$(readelf -l /tmp/hello/hello-freebsd)
+          echo "$header" | grep -q 'OS/ABI: *UNIX - FreeBSD' || { echo "$header"; exit 1; }
+          if echo "$segments" | grep -q INTERP; then echo "$segments"; echo "a FreeBSD program links statically"; exit 1; fi
+          "$kpp" --target macos --sysroot compiler/tests/spec/kpp/macos_sdk_checked_before_the_build.sdk --exe /tmp/hello/hello-macos /tmp/hello/hello.kpp
+          kind=$(file /tmp/hello/hello-macos)
+          echo "$kind" | grep -q 'Mach-O 64-bit arm64 executable' || { echo "$kind"; exit 1; }
+
       # The sanitizer runtimes the Linux package carries (package-linux.sh runs tools/sysroot/llvm-linux.sh,
       # which streams six files out of LLVM's 1.65 GB Linux release): cached under the script's hash.
       - name: Linux sanitizer runtimes cache

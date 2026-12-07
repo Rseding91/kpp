@@ -19,6 +19,13 @@
   // overrides it with its default).
   std::string targetFlags(const Options& options);
 
+  // targetFlags and the target's C headers, for the C and C++ sources kpp compiles into a program's
+  // runtime objects (gnuRuntime's, cppRuntime's, itaniumRuntime's): the sysroot, as the link takes it
+  // (-isysroot for a Mac's SDK, --sysroot for the others). Without it a build for another system on
+  // Linux compiled the personality against the host's /usr/include (glibc's stdint.h for --target
+  // freebsd and macos, 2026-12-07); on Windows, which has none, clang's own headers stood in.
+  std::string runtimeTargetFlags(const Options& options);
+
 
   std::string madeOnce(const std::string& stem, const std::string& ext, const std::string& text, const Options& options,
                        const std::function<std::string(const std::string&, const std::string&)>& command);

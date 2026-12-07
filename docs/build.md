@@ -1362,6 +1362,8 @@ project files for an editor ("Project files for an IDE" above).
   `sysroots\freebsd-x86_64`, so `kpp --target freebsd` builds and links with no `--sysroot`. kpp takes
   `sysroots\NAME` beside itself for `--target freebsd` and `linux` (tools\sysroot\freebsd.ps1 also puts it there in a
   build of kpp); a link with neither that nor `--sysroot` is an error naming the path, and `kpp --version` names it.
+  kpp for Linux comes without it: there `sh tools/sysroot/freebsd.sh [OUT]` makes the same sysroot from the same
+  base.txz (its links kept as links and its debug sections kept, which the system's lld reads), for `--sysroot OUT`.
   package.ps1 copies a cut of freebsd.ps1's sysroot: the headers, the start files and every static library, no
   shared libraries (kpp links FreeBSD programs statically), with FreeBSD's COPYRIGHT, LLVM's licence for libc++,
   libcxxrt and compiler-rt, and a NOTICE naming OpenSSL 3.0.16 (Apache-2.0). The installer has it as a component,
@@ -1597,8 +1599,8 @@ game's source.
   clang 19 and hands it on as the artifact `kpp-linux-compiler`; after it, at once, linux_spec runs the spec in debug
   (2 shards) and in `--release` (4 shards), and linux_host its smoke tests (hello world, the compile server, an
   interrupted build, build.kpp.user's limit, a project's lowest kpp, the registry's commands, a port's conversion,
-  the language server, code queries, a project with C libraries, windows-gnu from Linux) and packages kpp's Linux
-  release ("Installing" above). Their tools are .github/actions/linux-tools.
+  the language server, code queries, a project with C libraries, windows-gnu, FreeBSD and macOS from Linux) and
+  packages kpp's Linux release ("Installing" above). Their tools are .github/actions/linux-tools.
 - **linux_tpde:** kpp built with Ubuntu's LLVM 19 (llvm-19-dev's static libraries) and so with TPDE in it, which no
   release has; hello world built with `KPP_BACKEND=tpde` (its report counts no function LLVM compiled), then the spec
   with `KPP_BACKEND=tpde`, without and with `--debug-info`.
