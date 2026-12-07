@@ -90,8 +90,9 @@ void* allocateBytes(usize bytes, usize alignment)
 }
 
 // Gives back a block of allocateBytes(bytes, alignment), nothing for null: free, and an over-aligned one as it was
-// taken (on Windows _aligned_malloc's by _aligned_free).
-void freeBytes(void* block, usize alignment)
+// taken (on Windows _aligned_malloc's by _aligned_free). It never throws: a container's destructor calls it without a
+// cleanup of its own.
+void freeBytes(void* block, usize alignment) noexcept
 {
   if consteval
   {
@@ -108,11 +109,15 @@ void freeBytes(void* block, usize alignment)
 // count * sizeof(T) does not fit in a size_t (a u64 size of large elements). freeArray gives it back (free too, for
 // a T aligned to no more than malloc's 16 bytes).
 template<typename T>
-T* allocateArray(u64 count)
+T* allocateArray(u64 count) { return (T*)allocateElements(count, sizeof(T), alignof(T)); }
+
+// allocateArray's block for count elements of size bytes, aligned to alignment: the work of every element type's,
+// which the containers call themselves, so that an element type instantiates no allocateArray of its own.
+void* allocateElements(u64 count, usize size, usize alignment)
 {
-  if (count != 0 && count > ~(usize)0 / sizeof(T))
+  if (count != 0 && count > ~(usize)0 / size)
     throwBadAlloc();
-  return (T*)allocateBytes((usize)count * sizeof(T), alignof(T));
+  return allocateBytes((usize)count * size, alignment);
 }
 
 // Gives back a block of allocateArray<T>, nothing for null.

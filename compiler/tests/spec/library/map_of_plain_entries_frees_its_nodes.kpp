@@ -1,0 +1,97 @@
+// spec: a Map or Set whose entries are destroyed by no code frees its nodes as one of any other entries does: clear() leaves it empty and usable, a move leaves the source empty and usable and the destination whole, a move assignment frees what the destination held, a copy is a tree of its own; entries with a destructor are destroyed once each, by clear, erase, a move assignment and the destructor; at compile time as well, where every node has to be freed
+// found sharing the stdlib's repeated template code (2026-12-07): such trees free their nodes by one function written once for every entry type (the game's debug build: 960 tree types, each with its own before)
+i32 destroyed = 0;
+
+struct Tracked
+{
+  Tracked(i32 value) : value(value) {}
+  Tracked(const Tracked& other) : value(other.value) {}
+  ~Tracked() { ++destroyed; }
+
+  i32 value = 0;
+};
+
+constexpr i64 atCompileTime()
+{
+  std::Map<i32, i32> m;
+  for (i32 i = 0; i < 40; ++i)
+    m[i * 7 % 41] = i;
+  m.erase(14);
+  std::Map<i32, i32> copy = m;
+  std::Map<i32, i32> moved = std::move(m);
+  m[1] = 1;
+  copy.clear();
+  copy[3] = 4;
+  copy = std::move(moved);
+  std::Set<i32> s;
+  for (i32 i = 0; i < 30; ++i)
+    s.insert(i % 11);
+  std::Map<i32, std::String> named;
+  named[1] = "one";
+  named[2] = "two";
+  named.clear();
+  named[3] = "three";
+  i64 sum = 0;
+  for (const auto& [k, v] : copy)
+    sum = (sum * 7 + k * 3 + v) % 1000003;
+  for (i32 x : s)
+    sum = (sum * 7 + x) % 1000003;
+  return sum * 10000 + i64(copy.size()) * 100 + i64(m.size()) * 10 + i64(named[3].size());
+}
+
+static_assert(atCompileTime() == 1990623915);
+
+i32 main()
+{
+  std::Map<i32, i32> m;
+  for (i32 i = 0; i < 1000; ++i)
+    m[i * 37 % 1009] = i;
+  for (i32 i = 0; i < 500; ++i)
+    m.erase(i * 2);
+  std::Map<i32, i32> copy = m;
+  m[2] = 3;
+  std::Map<i32, i32> moved = std::move(m);
+  std::println(copy.size(), " ", moved.size(), " ", m.size(), " ", moved[2], " ", copy.count(2));
+  m[7] = 8;
+  std::Map<i32, i32> other;
+  other[5] = 5;
+  other = std::move(moved);
+  std::println(other.size(), " ", moved.size(), " ", other.count(5), " ", m.size(), " ", m.begin()->second);
+  copy.clear();
+  std::println(copy.size(), " ", copy.begin() == copy.end());
+  copy[1] = 2;
+  i64 sum = 0;
+  for (const auto& [k, v] : other)
+    sum += i64(k) * v;
+  std::println(sum, " ", copy.size(), " ", copy[1]);
+
+  std::Set<const i32*> pointers;
+  i32 values[4] = {1, 2, 3, 4};
+  for (i32 i = 0; i < 4; ++i)
+    pointers.insert(&values[i]);
+  std::Set<const i32*> pointersMoved = std::move(pointers);
+  pointers.insert(&values[0]);
+  std::println(pointersMoved.size(), " ", pointers.size(), " ", **pointersMoved.begin());
+
+  {
+    std::Map<i32, Tracked> tracked;
+    for (i32 i = 0; i < 10; ++i)
+      tracked.emplace(i, Tracked(i));
+    std::println("built ", destroyed);
+    destroyed = 0;
+    tracked.erase(3);
+    std::println("erased ", destroyed);
+    std::Map<i32, Tracked> trackedCopy = tracked;
+    tracked.clear();
+    std::println("cleared ", destroyed);
+    std::Map<i32, Tracked> target;
+    target.emplace(1, Tracked(1));
+    destroyed = 0;
+    target = std::move(trackedCopy);
+    std::println("assigned ", destroyed, " ", target.size(), " ", trackedCopy.size());
+    destroyed = 0;
+  }
+  std::println("destroyed ", destroyed);
+  std::println(atCompileTime());
+  return 0;
+}

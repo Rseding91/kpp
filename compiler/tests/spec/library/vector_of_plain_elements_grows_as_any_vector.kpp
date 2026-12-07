@@ -1,0 +1,153 @@
+// spec: a Vector of elements moved and destroyed by no code (pointers, numbers, plain structs) grows as any Vector does: an element of its own appended when it is full (push_back of a copy and of a move, emplace_back) is the element as it was; emplace_back builds the new element in its place in the new block, where a constructor that keeps its own address finds it; a constructor that throws leaves the vector as it was; an element whose copy runs code is copied once, in its place, the others moved; reserve, resize, insert, erase, shrink_to_fit and clear keep what they keep; an element aligned to 32 bytes is in every block; at compile time as well
+// found sharing the stdlib's repeated template code (2026-12-07): such vectors grow through functions written once for every element type (the game's debug build: 1,104 element types, each with its own growth before)
+struct Point
+{
+  i32 x = 0;
+  i32 y = 0;
+
+  void appendTo(std::String& out) const { out << this.x << "," << this.y; }
+};
+
+const Placed* builtAt = nullptr;
+
+struct Placed
+{
+  Placed(i32 value) : value(value) { builtAt = &this; }
+
+  i32 value = 0;
+};
+
+struct Thrower
+{
+  Thrower(i32 value) : value(value)
+  {
+    if (value < 0)
+      throw value;
+  }
+
+  i32 value = 0;
+};
+
+i32 copies = 0;
+
+struct CountsCopies
+{
+  CountsCopies(i32 value) : value(value) {}
+  CountsCopies(const CountsCopies& other) : value(other.value) { ++copies; }
+  CountsCopies(CountsCopies&&) = default;
+
+  i32 value = 0;
+};
+
+struct alignas(32) Aligned
+{
+  i32 a = 0;
+};
+
+// Appends points until the vector is full, the next append growing it.
+void fill(std::Vector<Point>& points)
+{
+  while (points.size() < points.capacity())
+    points.push_back(Point(i32(points.size()), 0));
+}
+
+constexpr i64 atCompileTime()
+{
+  std::Vector<Point> points;
+  for (i32 i = 0; i < 4; ++i)
+    points.emplace_back(i + 1, i + 2);
+  points.push_back(points[0]);
+  while (points.size() < points.capacity())
+    points.push_back(Point(9, 9));
+  points.emplace_back(points[1]);
+  points.reserve(40);
+  points.insert(points.begin(), points[3]);
+  points.erase(points.begin() + 2);
+  points.shrink_to_fit();
+  std::Vector<i32> numbers;
+  for (i32 i = 0; i < 9; ++i)
+    numbers.push_back(i);
+  numbers.push_back(std::move(numbers[8]));
+  numbers.resize(20, 7);
+  i64 sum = 0;
+  for (const Point& p : points)
+    sum = (sum * 3 + p.x * 5 + p.y) % 100003;
+  for (i32 n : numbers)
+    sum = (sum * 3 + n) % 100003;
+  return sum + i64(points.size()) * 1000000 + i64(numbers.size()) * 100000000;
+}
+
+static_assert(atCompileTime() == 2009020743);
+
+i32 main()
+{
+  std::Vector<Point> points;
+  points.emplace_back(1, 2);
+  fill(points);
+  points.push_back(points[0]);
+  fill(points);
+  points.push_back(std::move(points[1]));
+  fill(points);
+  points.emplace_back(points[0]);
+  std::println(points.size(), " ", points[4], " ", points[8], " ", points.back());
+
+  i32 a = 1;
+  i32 b = 2;
+  std::Vector<const i32*> pointers;
+  pointers.push_back(&a);
+  while (pointers.size() < pointers.capacity())
+    pointers.push_back(&b);
+  pointers.push_back(pointers[0]);
+  std::println(*pointers.back(), " ", *pointers[1], " ", pointers.size());
+
+  std::Vector<Placed> placed;
+  for (i32 i = 0; i < 9; ++i)
+  {
+    placed.emplace_back(i);
+    if (builtAt != &placed.back())
+      std::println("element ", i, " was built elsewhere");
+  }
+  std::println("placed ", placed.size(), " ", placed.back().value);
+
+  std::Vector<Thrower> throwers;
+  for (i32 i = 0; i < 4; ++i)
+    throwers.emplace_back(i);
+  const Thrower* before = throwers.data();
+  try
+  {
+    throwers.emplace_back(-1);
+  }
+  catch (i32 thrown)
+  {
+    std::println("caught ", thrown, ", ", throwers.size(), " ", throwers.capacity(), " ", throwers.data() == before, " ",
+      throwers[3].value);
+  }
+
+  std::Vector<CountsCopies> counted;
+  counted.emplace_back(1);
+  for (i32 i = 0; i < 8; ++i)
+    counted.push_back(counted[0]);
+  std::println("copies ", copies, " for ", counted.size());
+
+  std::Vector<Aligned> aligned;
+  usize misaligned = 0;
+  for (i32 i = 0; i < 40; ++i)
+  {
+    aligned.push_back(Aligned(i));
+    misaligned += (usize)aligned.data() % 32;
+  }
+  aligned.shrink_to_fit();
+  misaligned += (usize)aligned.data() % 32;
+  std::println("aligned ", aligned.size(), " ", aligned[39].a, " ", misaligned);
+
+  points.reserve(100);
+  points.insert(points.begin(), points[2]);
+  points.erase(points.begin() + 1);
+  points.resize(120, Point(5, 5));
+  points.shrink_to_fit();
+  std::println(points.size(), " ", points.capacity(), " ", points[0], " ", points[119]);
+  points.clear();
+  points.push_back(Point(6, 6));
+  std::println(points.size(), " ", points[0], " ", atCompileTime());
+  return 0;
+}

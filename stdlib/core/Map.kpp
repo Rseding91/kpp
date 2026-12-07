@@ -40,6 +40,57 @@ RbNodeBase* rbMaximum(RbNodeBase* node)
   return node;
 }
 
+// The work of RbTree<E, K, KeyOf, Compare> that does not depend on its entries, written once here instead of as a
+// member of each tree type.
+
+// header as the header of an empty tree: no root, itself first and last, red.
+void rbBecomeEmpty(RbNodeBase& header) noexcept
+{
+  header.parent = nullptr;
+  header.left = &header;
+  header.right = &header;
+  header.red = true;
+}
+
+// The nodes of other's tree (header otherHeader, count otherCount) taken into an empty tree's, other left empty: the
+// root points at the new header (RbTree's move).
+void rbTake(RbNodeBase& header, ContainerSize& count, RbNodeBase& otherHeader, ContainerSize& otherCount) noexcept
+{
+  if (!otherHeader.parent)
+    return;
+  header.parent = otherHeader.parent;
+  header.left = otherHeader.left;
+  header.right = otherHeader.right;
+  header.parent->parent = &header;
+  count = otherCount;
+  rbBecomeEmpty(otherHeader);
+  otherCount = 0;
+}
+
+// Frees the nodes of node's subtree, of entries whose destruction does nothing, aligned to alignment: a tree's
+// clear for every such entry type.
+void rbFreeSubtree(RbNodeBase* node, usize alignment) noexcept
+{
+  while (node)
+  {
+    if (node->right)
+      rbFreeSubtree(node->right, alignment);
+    RbNodeBase* left = node->left;
+    freeBytes(node, alignment);
+    node = left;
+  }
+}
+
+// A block for a node of size bytes aligned to alignment, for a tree holding count entries: LengthError when it holds as
+// many as a container may (its count is a size, core/Sizes.kpp), BadAlloc when no block can be had. The entry is built
+// in it after.
+void* rbAllocateNode(ContainerSize count, usize size, usize alignment)
+{
+  if (count == maxContainerSize)
+    throwLengthError("map/set too long");
+  return allocateBytes(size, alignment);
+}
+
 // The node after node in order; the header after the last one.
 RbNodeBase* rbNext(RbNodeBase* node)
 {
@@ -390,19 +441,25 @@ class RbTree
 public:
   ContainerSize size() const { return this.count; }
   const Compare& keyCompare() const { return this.compare; }
-  RbTree() { this.becomeEmpty(); }
-  RbTree(const Compare& compare) : compare(compare) { this.becomeEmpty(); }
+  RbTree() { rbBecomeEmpty(this.header); }
+  RbTree(const Compare& compare) : compare(compare) { rbBecomeEmpty(this.header); }
 
   // Delegates, so that the destructor frees the nodes copied when an entry's copy throws.
   RbTree(const RbTree<E, K, KeyOf, Compare>& other) : RbTree(other.compare) { this.copyFrom(other); }
 
   RbTree(RbTree<E, K, KeyOf, Compare>&& other) noexcept(isNothrowCopyConstructible<Compare>) : compare(other.compare)
   {
-    this.becomeEmpty();
-    this.take(other);
+    rbBecomeEmpty(this.header);
+    rbTake(this.header, this.count, other.header, other.count);
   }
 
-  ~RbTree() { this.clear(); }
+  ~RbTree()
+  {
+    if constexpr (isTriviallyDestructible<E>)
+      rbFreeSubtree(this.header.parent, alignof(RbNode<E>));
+    else
+      this.destroySubtree(this.header.parent);
+  }
 
   // A copy taken over: an entry's copy that throws leaves this as it was.
   RbTree<E, K, KeyOf, Compare>& operator=(const RbTree<E, K, KeyOf, Compare>& other)
@@ -418,7 +475,7 @@ public:
     {
       this.clear();
       this.compare = other.compare;
-      this.take(other);
+      rbTake(this.header, this.count, other.header, other.count);
     }
     return this;
   }
@@ -529,7 +586,9 @@ public:
     RbNodeBase* parent;
     bool asLeft;
     this.equalPosition(RbTree::keyOf(node), parent, asLeft);
-    return this.link(node, parent, asLeft);
+    rbInsertAndRebalance(asLeft, node, parent, this.header);
+    ++this.count;
+    return RbIterator<E>(node);
   }
 
   // A unique key's entry constructed in its node from the arguments, std::map::emplace's order:
@@ -548,7 +607,9 @@ public:
     RbNodeBase* parent;
     bool asLeft;
     this.equalPosition(RbTree::keyOf(node), parent, asLeft);
-    return Pair<RbIterator<E>, bool>(this.link(node, parent, asLeft), true);
+    rbInsertAndRebalance(asLeft, node, parent, this.header);
+    ++this.count;
+    return Pair<RbIterator<E>, bool>(RbIterator<E>(node), true);
   }
 
   // Where insertEqual links a node with key: under parent, on its left or right.
@@ -595,9 +656,7 @@ public:
   template<typename... Args>
   RbNode<E>* newNode(Args&&... args)
   {
-    if (this.count == maxContainerSize) // its count is a size (core/Sizes.kpp)
-      throwLengthError("map/set too long");
-    RbNode<E>* node = (RbNode<E>*)allocateBytes(sizeof(RbNode<E>), alignof(RbNode<E>));
+    RbNode<E>* node = (RbNode<E>*)rbAllocateNode(this.count, sizeof(RbNode<E>), alignof(RbNode<E>));
     OwnedBlock block(node, alignof(RbNode<E>)); // freed when the entry's constructor throws
     ::new (&node->entry) E(forward<Args>(args)...);
     block.release();
@@ -645,22 +704,16 @@ public:
 
   void clear()
   {
-    if (this.header.parent)
+    if constexpr (isTriviallyDestructible<E>)
+      rbFreeSubtree(this.header.parent, alignof(RbNode<E>));
+    else
       this.destroySubtree(this.header.parent);
-    this.becomeEmpty();
+    rbBecomeEmpty(this.header);
     this.count = 0;
   }
 
 private:
   static const K& keyOf(const RbNodeBase* node) { return KeyOf::of(((const RbNode<E>*)node)->entry); }
-
-  void becomeEmpty()
-  {
-    this.header.parent = nullptr;
-    this.header.left = &this.header;
-    this.header.right = &this.header;
-    this.header.red = true;
-  }
 
   void destroyNode(RbNodeBase* node)
   {
@@ -708,20 +761,6 @@ private:
     this.header.left = rbMinimum(this.header.parent);
     this.header.right = rbMaximum(this.header.parent);
     this.count = other.count;
-  }
-
-  // Takes other's nodes; the root has to point at this header instead.
-  void take(RbTree<E, K, KeyOf, Compare>& other)
-  {
-    if (!other.header.parent)
-      return;
-    this.header.parent = other.header.parent;
-    this.header.left = other.header.left;
-    this.header.right = other.header.right;
-    this.header.parent->parent = &this.header;
-    this.count = other.count;
-    other.becomeEmpty();
-    other.count = 0;
   }
 
   RbNodeBase header;

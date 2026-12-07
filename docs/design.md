@@ -5586,7 +5586,8 @@ as the emitted code does, and never takes the erroring path.
   size, the library's (allocateBytes and freeBytes) or the program's (see "Allocation functions").
   The library's containers take the blocks and nodes of such elements the same way (2026-11-30, kovarex's
   `std::Vector<Aligned>` of an alignas(64) Aligned had data() % 64 == 48): allocateBytes(bytes, alignment) and
-  allocateArray<T>, given back by freeBytes and freeArray (stdlib/core/Sizes.kpp). Until the layout file
+  allocateArray<T> (its work, for any element's size and alignment, is allocateElements), given back by freeBytes
+  and freeArray (stdlib/core/Sizes.kpp). Until the layout file
   exists the front end ports the code generator's layout for the constants it evaluates (template
   arguments like `AlignedBytes<sizeof(T), alignof(T)>`, array lengths, `if constexpr`, requires clauses):
   Resolver/ByteLayout.cpp, rule for rule Codegen/Layout.cpp's buildStruct, alignPadding and fieldsSize

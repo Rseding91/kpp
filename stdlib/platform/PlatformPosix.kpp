@@ -75,7 +75,7 @@ namespace platform
   }
 
   // Gives back a block of allocateAligned (free).
-  void freeAligned(void* block) { free(block); }
+  void freeAligned(void* block) noexcept { free(block); }
 
   // The text the C library has for a system error, an errno value here: strerror's.
   String systemErrorMessage(i32 value) { return String(strerror(value)); }

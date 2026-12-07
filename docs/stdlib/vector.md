@@ -56,7 +56,9 @@ Size and capacity:
   (library/vector_stays_whole_when_an_element_throws). Where nothing can throw (moves, copies and default
   constructions that cannot, as isNothrowMoveConstructible, isNothrowCopyConstructible and
   isNothrowDefaultConstructible say) the work takes a direct path that sets up none of this, so
-  such element types instantiate nothing for it.
+  such element types instantiate nothing for it. An element moved and destroyed trivially (isTriviallyMoveConstructible:
+  its relocation is a copy of its bytes) is relocated, when the vector grows, by functions written once for every
+  element type, so such an element type instantiates no growth of its own either.
 - `reserve(n)`: afterwards `capacity() >= n`. When n > capacity() the block is replaced by one
   with capacity exactly n and the elements are relocated; otherwise nothing happens. O(size()).
 - `resize(n)`, `resize(n, value)`: removes elements from the end, or appends default-constructed

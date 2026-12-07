@@ -3,6 +3,12 @@
 // without move assignment is relocated (move constructor, then destructor); when the buffer grows, as
 // in std::vector's reallocation, by move_if_noexcept: a copyable T whose move constructor may throw
 // is copied. Appending grows the capacity geometrically, reserve() exactly.
+//
+// A vector of elements that are their bytes (a T moved and destroyed trivially, isTriviallyMoveConstructible: pointers,
+// numbers, plain structs) grows the same way whatever T is: the elements move as a memcpy and are destroyed by nothing.
+// That growth is written once, below the class (adoptElementBytes and the two after it), and such a Vector<T> calls it
+// instead of instantiating adoptBlock, moveToBlock, relocate and allocateArray of its own. Constant evaluation, which
+// reads every object as its own type, grows them as any other element type.
 template<typename T>
 class Vector
 {
@@ -30,7 +36,7 @@ public:
       return;
     if (count > maxContainerSize)
       throwLengthError("vector too long");
-    this.items = allocateArray<T>(count);
+    this.items = (T*)allocateElements(count, sizeof(T), alignof(T));
     this.allocated = count;
     for (; this.length < count; ++this.length)
       ::new (this.items + this.length) T();
@@ -63,9 +69,10 @@ public:
 
   ~Vector()
   {
-    this.clear();
+    if constexpr (!isTriviallyDestructible<T>)
+      this.truncate(0);
     if (this.items)
-      freeArray(this.items);
+      freeBytes(this.items, alignof(T));
   }
 
   Vector<T>& operator=(const Vector<T>& other)
@@ -82,7 +89,7 @@ public:
       return this;
     this.clear();
     if (this.items)
-      freeArray(this.items);
+      freeBytes(this.items, alignof(T));
     this.items = other.items;
     this.length = other.length;
     this.allocated = other.allocated;
@@ -164,7 +171,7 @@ public:
       return;
     if (this.length == 0)
     {
-      freeArray(this.items);
+      freeBytes(this.items, alignof(T));
       this.items = nullptr;
       this.allocated = 0;
       return;
@@ -236,8 +243,19 @@ public:
   {
     if (needed > maxContainerSize)
       throwLengthError("vector too long");
-    if (needed > this.allocated)
-      this.moveToBlock(needed);
+    if (needed <= this.allocated)
+      return;
+    if constexpr (isTriviallyMoveConstructible<T>)
+    {
+      if consteval
+      {
+        this.moveToBlock(needed);
+        return;
+      }
+      this.items = (T*)moveElementBytes(this.items, this.length, this.allocated, needed, sizeof(T), alignof(T));
+      return;
+    }
+    this.moveToBlock(needed);
   }
 
   // The value may be an element of this vector: v.push_back(v[0]) is fine.
@@ -245,10 +263,23 @@ public:
   {
     if (this.length < this.allocated)
       ::new (this.items + this.length) T(value);
+    else if constexpr (isTriviallyMoveConstructible<T> && isTriviallyCopyConstructible<T>)
+    {
+      // Elements that are their bytes, copied as bytes: the copy first, as value may be an element, which the growth moves
+      // away (a copy that runs no code: the element is the same as one built in its place).
+      T copy(value);
+      if consteval
+      {
+        this.moveToBlock(vectorCapacityFor(this.allocated, (u64)this.length + 1));
+      }
+      else
+        this.items = (T*)growElementBytes(this.items, this.length, this.allocated, (u64)this.length + 1, sizeof(T), alignof(T));
+      ::new (this.items + this.length) T(move(copy));
+    }
     else if constexpr (isNothrowMoveConstructible<T> || isNothrowCopyConstructible<T>)
     {
-      ContainerSize newCapacity = this.capacityFor((u64)this.length + 1);
-      T* grown = allocateArray<T>(newCapacity);
+      ContainerSize newCapacity = vectorCapacityFor(this.allocated, (u64)this.length + 1);
+      T* grown = (T*)allocateElements(newCapacity, sizeof(T), alignof(T));
       OwnedBlock block(grown, alignof(T));
       ::new (grown + this.length) T(value);
       block.release();
@@ -266,10 +297,21 @@ public:
   {
     if (this.length < this.allocated)
       ::new (this.items + this.length) T(move(value));
+    else if constexpr (isTriviallyMoveConstructible<T>)
+    {
+      T moved(move(value)); // (value may be an element, as above; the move runs no code)
+      if consteval
+      {
+        this.moveToBlock(vectorCapacityFor(this.allocated, (u64)this.length + 1));
+      }
+      else
+        this.items = (T*)growElementBytes(this.items, this.length, this.allocated, (u64)this.length + 1, sizeof(T), alignof(T));
+      ::new (this.items + this.length) T(move(moved));
+    }
     else if constexpr (isNothrowMoveConstructible<T> || isNothrowCopyConstructible<T>)
     {
-      ContainerSize newCapacity = this.capacityFor((u64)this.length + 1);
-      T* grown = allocateArray<T>(newCapacity);
+      ContainerSize newCapacity = vectorCapacityFor(this.allocated, (u64)this.length + 1);
+      T* grown = (T*)allocateElements(newCapacity, sizeof(T), alignof(T));
       OwnedBlock block(grown, alignof(T));
       ::new (grown + this.length) T(move(value));
       block.release();
@@ -289,10 +331,26 @@ public:
   {
     if (this.length < this.allocated)
       ::new (this.items + this.length) T(forward<Args>(args)...);
+    else if constexpr (isTriviallyMoveConstructible<T>)
+    {
+      // Elements that are their bytes: the new one built in its place in a new block, where the arguments (perhaps
+      // elements) are still there, and the elements' bytes moved in before it by a function shared by every such type.
+      ContainerSize newCapacity = vectorCapacityFor(this.allocated, (u64)this.length + 1);
+      T* grown = (T*)allocateElements(newCapacity, sizeof(T), alignof(T));
+      OwnedBlock block(grown, alignof(T));
+      ::new (grown + this.length) T(forward<Args>(args)...);
+      block.release();
+      if consteval
+      {
+        this.adoptBlock(grown, newCapacity);
+      }
+      else
+        this.items = (T*)adoptElementBytes(this.items, this.length, this.allocated, grown, newCapacity, sizeof(T), alignof(T));
+    }
     else if constexpr (isNothrowMoveConstructible<T> || isNothrowCopyConstructible<T>)
     {
-      ContainerSize newCapacity = this.capacityFor((u64)this.length + 1);
-      T* grown = allocateArray<T>(newCapacity);
+      ContainerSize newCapacity = vectorCapacityFor(this.allocated, (u64)this.length + 1);
+      T* grown = (T*)allocateElements(newCapacity, sizeof(T), alignof(T));
       OwnedBlock block(grown, alignof(T));
       ::new (grown + this.length) T(forward<Args>(args)...);
       block.release();
@@ -368,8 +426,8 @@ public:
       // value may be an element: the new elements are built in the new block first, and the elements
       // move over after them, as std's (no copy of value of its own: one copy and one destruction
       // fewer, the differential test stdlib-e/ct1). A throw leaves the vector as it was.
-      ContainerSize newCapacity = this.capacityFor(newLength);
-      T* grown = allocateArray<T>(newCapacity);
+      ContainerSize newCapacity = vectorCapacityFor(this.allocated, newLength);
+      T* grown = (T*)allocateElements(newCapacity, sizeof(T), alignof(T));
       OwnedBlock block(grown, alignof(T));
       BuiltObjects built(destroyObjects<T>);
       while (built.count() < i64(newLength - this.length))
@@ -588,7 +646,8 @@ public:
     this.items[this.length].~T();
   }
 
-  void clear() noexcept { this.truncate(0); }
+  void clear() noexcept requires (isTriviallyDestructible<T>) { this.length = 0; }
+  void clear() noexcept requires (!isTriviallyDestructible<T>) { this.truncate(0); }
 
   // (Any integer type, as insert's index.)
   template<typename I> requires (isIntegral<I>)
@@ -626,8 +685,10 @@ public:
   T* erase(const T* at) { return this.erase(at, at + 1); }
 
 private:
-  // Destroys the elements from newLength on.
-  void truncate(ContainerSize newLength) noexcept
+  // Destroys the elements from newLength on (for elements destroyed trivially only the length changes: inlined).
+  void truncate(ContainerSize newLength) noexcept requires (isTriviallyDestructible<T>) { this.length = newLength; }
+
+  void truncate(ContainerSize newLength) noexcept requires (!isTriviallyDestructible<T>)
   {
     for (ContainerSize i = newLength; i < this.length; ++i)
       this.items[i].~T();
@@ -646,12 +707,12 @@ private:
     ContainerSize following = this.length - index;
     if (needed > this.allocated)
     {
-      ContainerSize newCapacity = this.capacityFor(needed);
-      T* block = allocateArray<T>(newCapacity);
+      ContainerSize newCapacity = vectorCapacityFor(this.allocated, needed);
+      T* block = (T*)allocateElements(newCapacity, sizeof(T), alignof(T));
       relocate(block, this.items, (i64)index);
       relocate(block + index + count, this.items + index, (i64)following);
       if (this.items)
-        freeArray(this.items);
+        freeBytes(this.items, alignof(T));
       this.items = block;
       this.allocated = newCapacity;
       this.length = needed;
@@ -753,8 +814,8 @@ private:
       inPlace = inPlace && following == 0; // relocating in place could throw half way
     if (!inPlace)
     {
-      ContainerSize newCapacity = needed > this.allocated ? this.capacityFor(needed) : this.allocated;
-      T* grown = allocateArray<T>(newCapacity);
+      ContainerSize newCapacity = needed > this.allocated ? vectorCapacityFor(this.allocated, needed) : this.allocated;
+      T* grown = (T*)allocateElements(newCapacity, sizeof(T), alignof(T));
       OwnedBlock block(grown, alignof(T));
       BuiltObjects fresh(destroyObjects<T>);
       for (; fresh.count() < (i64)count; ++first)
@@ -781,7 +842,7 @@ private:
       for (ContainerSize i = 0; i < this.length; ++i)
         this.items[i].~T();
       if (this.items)
-        freeArray(this.items);
+        freeBytes(this.items, alignof(T));
       block.release();
       this.items = grown;
       this.allocated = newCapacity;
@@ -854,7 +915,17 @@ private:
   // Moves the elements into a new block for newCapacity elements.
   void moveToBlock(ContainerSize newCapacity)
   {
-    T* grown = allocateArray<T>(newCapacity);
+    if constexpr (isTriviallyMoveConstructible<T>)
+    {
+      if consteval
+      {
+        this.adoptBlock((T*)allocateElements(newCapacity, sizeof(T), alignof(T)), newCapacity);
+        return;
+      }
+      this.items = (T*)moveElementBytes(this.items, this.length, this.allocated, newCapacity, sizeof(T), alignof(T));
+      return;
+    }
+    T* grown = (T*)allocateElements(newCapacity, sizeof(T), alignof(T));
     if constexpr (isNothrowMoveConstructible<T> || isNothrowCopyConstructible<T>)
       this.adoptBlock(grown, newCapacity);
     else
@@ -877,20 +948,27 @@ private:
         relocate(block, this.items, this.length);
       else
         relocateIfNoexcept(block, this.items, this.length);
-      freeArray(this.items);
+      freeBytes(this.items, alignof(T));
     }
     this.items = block;
     this.allocated = newCapacity;
   }
 
-  // Geometric growth (doubling, at least 4, at most maxContainerSize): n appends cost O(n) element
-  // moves in total. LengthError when needed is past maxContainerSize (core/Sizes.kpp).
-  ContainerSize capacityFor(u64 needed) const { return grownCapacity(this.allocated, needed, 4, "vector too long"); }
-
   void ensureRoom(ContainerSize needed)
   {
-    if (needed > this.allocated)
-      this.moveToBlock(this.capacityFor(needed));
+    if (needed <= this.allocated)
+      return;
+    if constexpr (isTriviallyMoveConstructible<T>)
+    {
+      if consteval
+      {
+        this.moveToBlock(vectorCapacityFor(this.allocated, needed));
+        return;
+      }
+      this.items = (T*)growElementBytes(this.items, this.length, this.allocated, needed, sizeof(T), alignof(T));
+      return;
+    }
+    this.moveToBlock(vectorCapacityFor(this.allocated, needed));
   }
 
   // An append to a full vector whose elements' relocation may throw, a move that may throw without a
@@ -899,8 +977,8 @@ private:
   template<typename... Args>
   void appendGrown(Args&&... args)
   {
-    ContainerSize newCapacity = this.capacityFor((u64)this.length + 1);
-    T* grown = allocateArray<T>(newCapacity);
+    ContainerSize newCapacity = vectorCapacityFor(this.allocated, (u64)this.length + 1);
+    T* grown = (T*)allocateElements(newCapacity, sizeof(T), alignof(T));
     OwnedBlock block(grown, alignof(T));
     BuiltObjects appended(destroyObjects<T>);
     appended.add(::new (grown + this.length) T(forward<Args>(args)...));
@@ -943,6 +1021,42 @@ private:
   ContainerSize length = 0;
   ContainerSize allocated = 0; // the capacity: elements that fit in the block
 };
+
+// A vector's capacity grown to hold needed elements: doubled, at least 4, at most maxContainerSize, so that n appends
+// cost O(n) element moves in total. LengthError when needed is past maxContainerSize (core/Sizes.kpp).
+ContainerSize vectorCapacityFor(ContainerSize capacity, u64 needed)
+{
+  return grownCapacity(capacity, needed, 4, "vector too long");
+}
+
+// The count elements at items, of size bytes and aligned to alignment, moved as their bytes into block, a new block with
+// room for newCapacity, and items freed: block, with capacity set to newCapacity. Vector<T>'s adoptBlock for elements that
+// are their bytes (see Vector).
+void* adoptElementBytes(void* items, ContainerSize count, ContainerSize& capacity, void* block, ContainerSize newCapacity,
+                        usize size, usize alignment) noexcept
+{
+  if (items)
+  {
+    if (count != 0)
+      memcpy(block, items, count * size);
+    freeBytes(items, alignment);
+  }
+  capacity = newCapacity;
+  return block;
+}
+
+// The same into a block of its own: a throw (BadAlloc) leaves items and capacity as they were.
+void* moveElementBytes(void* items, ContainerSize count, ContainerSize& capacity, ContainerSize newCapacity, usize size,
+                       usize alignment)
+{
+  return adoptElementBytes(items, count, capacity, allocateElements(newCapacity, size, alignment), newCapacity, size, alignment);
+}
+
+// The same with the capacity grown to hold needed elements, geometrically (vectorCapacityFor): an append's growth.
+void* growElementBytes(void* items, ContainerSize count, ContainerSize& capacity, u64 needed, usize size, usize alignment)
+{
+  return moveElementBytes(items, count, capacity, vectorCapacityFor(capacity, needed), size, alignment);
+}
 
 // Equal when of the same length with every element equal; ordered lexicographically by the elements
 // (common.md), which gives <, >, <= and >=. Function templates, as std's are: only a comparison that is

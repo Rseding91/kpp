@@ -53,7 +53,7 @@ namespace platform
   // A block of bytes aligned to alignment, a power of two past malloc's 16 bytes, or null (Sizes.kpp's allocateBytes):
   // _aligned_malloc's, which freeAligned gives back (_aligned_free; free cannot).
   void* allocateAligned(usize bytes, usize alignment) { return _aligned_malloc(bytes, alignment); }
-  void freeAligned(void* block) { _aligned_free(block); }
+  void freeAligned(void* block) noexcept { _aligned_free(block); }
 
   // C's errno of the calling thread.
   i32* errnoLocation() { return _errno(); }

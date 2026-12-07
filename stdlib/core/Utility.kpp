@@ -33,12 +33,28 @@ T&& declval() noexcept;
 
 // Relocation: moves count objects from source into the unconstructed memory at destination and
 // destroys the originals (move constructor, then destructor), as containers do when they grow or
-// shift. For types whose moves are plain copies, clang turns these loops into memcpy/memmove.
-// relocate goes front to back, so the destination may overlap the source from below;
-// relocateBackward goes back to front, for a destination above the source.
+// shift. relocate goes front to back, so the destination may overlap the source from below;
+// relocateBackward goes back to front, for a destination above the source. Objects that are their
+// bytes (moved and destroyed trivially) move as one memmove, which allows any overlap (constant
+// evaluation, which reads every object as its own type, moves them one by one).
 template<typename T>
 void relocate(T* destination, T* source, i64 count)
 {
+  if constexpr (isTriviallyMoveConstructible<T>)
+  {
+    if consteval
+    {
+      for (i64 i = 0; i < count; ++i)
+      {
+        ::new (destination + i) T(move(source[i]));
+        source[i].~T();
+      }
+      return;
+    }
+    if (count > 0)
+      memmove(destination, source, (usize)count * sizeof(T));
+    return;
+  }
   for (i64 i = 0; i < count; ++i)
   {
     ::new (destination + i) T(move(source[i]));
@@ -49,6 +65,21 @@ void relocate(T* destination, T* source, i64 count)
 template<typename T>
 void relocateBackward(T* destination, T* source, i64 count)
 {
+  if constexpr (isTriviallyMoveConstructible<T>)
+  {
+    if consteval
+    {
+      for (i64 i = count; i-- > 0;)
+      {
+        ::new (destination + i) T(move(source[i]));
+        source[i].~T();
+      }
+      return;
+    }
+    if (count > 0)
+      memmove(destination, source, (usize)count * sizeof(T));
+    return;
+  }
   for (i64 i = count; i-- > 0;)
   {
     ::new (destination + i) T(move(source[i]));
