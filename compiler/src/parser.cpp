@@ -6435,7 +6435,6 @@ namespace
       FunctionDecl* eq = decl<FunctionDecl>(spaceship->token);
       eq->flags |= DF_Default | (spaceship->flags & (DF_Const | DF_Constexpr | DF_Friend));
       eq->access = spaceship->access;
-      eq->endToken = spaceship->endToken;
       NamePart part;
       part.special = 2;
       part.opToken = uint32_t(P::EqEq);
@@ -6455,6 +6454,10 @@ namespace
       }
       eq->params = makeSpanOf(params);
       pushDecl(eq);
+      // (its tokens are the <=>'s: pushDecl ended it at the class's `}`, so that a compile server, which pairs the functions
+      // of a file's two versions by their tokens, took a member added after a defaulted <=> for this == changed and built
+      // the program from scratch: BodyGraft.cpp, functionsOnly)
+      eq->endToken = spaceship->endToken;
     }
 
     // A kpp class with a base has the member alias `super`, its first listed base, as if it wrote

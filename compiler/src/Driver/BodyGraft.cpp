@@ -933,10 +933,27 @@ bool functionsOnly(Build& kept, size_t i, std::string text, FunctionChange& out,
   std::erase_if(newFunctions, [&](const DeclaredFunction& d) { return wholeClasses.count(d.container) != 0; });
   std::erase_if(oldMembers, [&](const DeclaredMember& d) { return wholeClasses.count(d.container) != 0; });
   std::erase_if(newMembers, [&](const DeclaredMember& d) { return wholeClasses.count(d.container) != 0; });
-  // A kept function whose tokens all have places, side by side, at a new function's: the same.
-  std::unordered_map<uint32_t, const DeclaredFunction*> newByToken;
+  // A kept function whose tokens all have places, side by side, at a new function's: the same. Several functions the parser
+  // declares share their tokens: an enumeration's generated members (str(), fromStr(), isValid() ...: Decl::builtin) all span
+  // it from its first token, and the operator== a defaulted operator<=> implies is at the <=>'s place. So a kept function is
+  // paired with the one at its place that is the same declaration, its kind and name the same, and each new one with one
+  // kept one. (Until 2026-12-07 the new function at a place was one, the last there: an enumeration's other generated
+  // members, and a <=> beside its ==, counted as added, so that any function or data member added or taken out in a file
+  // that declares an enum class, or a defaulted <=>, built the program from scratch, "an enumeration changed": found on
+  // OpenTTD's vehicle_base.kpp, whose enum class VehState is beside Vehicle.)
+  auto sameDeclaration = [](const FunctionDecl* a, const FunctionDecl* b)
+  {
+    if (a->builtin != b->builtin || a->name.parts.size() != b->name.parts.size())
+      return false;
+    if (a->name.empty())
+      return true;
+    const NamePart& x = a->name.last();
+    const NamePart& y = b->name.last();
+    return x.symbol == y.symbol && x.special == y.special && x.opToken == y.opToken;
+  };
+  std::unordered_map<uint32_t, std::vector<const DeclaredFunction*>> newByToken; // a first token -> the new functions there
   for (const DeclaredFunction& d : newFunctions)
-    newByToken[d.f->token] = &d;
+    newByToken[d.f->token].push_back(&d);
   std::unordered_set<const FunctionDecl*> pairedNew;
   std::vector<const DeclaredFunction*> removed;
   for (const DeclaredFunction& d : oldFunctions)
@@ -945,10 +962,15 @@ bool functionsOnly(Build& kept, size_t i, std::string text, FunctionChange& out,
     bool same = e > s && e <= out.map.size() && out.map[s] != UINT32_MAX;
     for (uint32_t k = s; same && k < e; ++k)
       same = out.map[k] == out.map[s] + (k - s);
-    auto it = same ? newByToken.find(out.map[s]) : newByToken.end();
-    if (it != newByToken.end() && it->second->f->endToken == out.map[s] + (e - s))
+    const FunctionDecl* paired = nullptr;
+    if (auto it = same ? newByToken.find(out.map[s]) : newByToken.end(); it != newByToken.end())
+      for (const DeclaredFunction* candidate : it->second)
+        if (!paired && candidate->f->endToken == out.map[s] + (e - s) && !pairedNew.count(candidate->f) &&
+            sameDeclaration(d.f, candidate->f))
+          paired = candidate->f;
+    if (paired)
     {
-      pairedNew.insert(it->second->f);
+      pairedNew.insert(paired);
       continue;
     }
     removed.push_back(&d);

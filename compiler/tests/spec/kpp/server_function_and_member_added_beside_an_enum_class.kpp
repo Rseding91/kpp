@@ -1,0 +1,186 @@
+// spec: a compile server builds from the program it kept a function or a data member added to a file, or taken out of it, where the file also declares an enum class, whose generated members (str(), fromStr(), isValid() ...) all start at its first token, and a class with a defaulted operator<=>, whose implied operator== is declared at the <=>'s place: a function added that reads the kept enumeration's generated members, a data member added to a class beside it and a member function beside the <=>, then all of them taken out, each build what a build from scratch gives (2026-12-07: each such edit built the program from scratch, "an enumeration changed" or "an added or changed function others may read without its name", found on OpenTTD's vehicle_base.kpp, whose enum class VehState is beside Vehicle)
+// steps: incremental
+//--- step: the program
+enum class Mode : u8
+{
+  Idle,
+  Busy,
+  Gone,
+};
+
+struct Point
+{
+  i32 x = 0;
+  i32 y = 0;
+
+  std::strong_ordering operator<=>(const Point&) const = default;
+};
+
+struct Unit
+{
+  Mode mode = Mode::Busy;
+  Point at;
+};
+
+i32 weight(const Unit& unit)
+{
+  return i32(unit.mode) + unit.at.x;
+}
+
+std::String describe(Mode mode)
+{
+  return std::toString(mode.str(), " ", mode.isValid(), " ", Mode::count, " ", Mode::fromStr("Gone").hasValue(), " ", Mode::values[0]);
+}
+
+int main()
+{
+  Unit unit;
+  unit.at = Point(2, 3);
+  std::println(weight(unit), " ", describe(unit.mode), " ", unit.at == Point(2, 3));
+  return 0;
+}
+// expect: 3 Busy true 3 true Idle true
+//--- step: a function added that reads the enumeration's generated members
+enum class Mode : u8
+{
+  Idle,
+  Busy,
+  Gone,
+};
+
+struct Point
+{
+  i32 x = 0;
+  i32 y = 0;
+
+  std::strong_ordering operator<=>(const Point&) const = default;
+};
+
+struct Unit
+{
+  Mode mode = Mode::Busy;
+  Point at;
+};
+
+i32 weight(const Unit& unit)
+{
+  return i32(unit.mode) + unit.at.x;
+}
+
+std::String describe(Mode mode)
+{
+  return std::toString(mode.str(), " ", mode.isValid(), " ", Mode::count, " ", Mode::fromStr("Gone").hasValue(), " ", Mode::values[0]);
+}
+
+std::String modes()
+{
+  std::String text;
+  for (Mode mode : Mode::values)
+    text << mode.str() << (mode.isValid() ? "+" : "-");
+  text << " " << Mode::count << " " << Mode::fromStr("Idle").hasValue() << " " << Mode(7).isValid();
+  return text;
+}
+
+int main()
+{
+  Unit unit;
+  unit.at = Point(2, 3);
+  std::println(weight(unit), " ", describe(unit.mode), " ", unit.at == Point(2, 3));
+  std::println(modes());
+  return 0;
+}
+// expect: 3 Busy true 3 true Idle true
+// expect: Idle+Busy+Gone+ 3 true false
+//--- step: a data member added to the class beside the enumeration, a member function beside the <=>
+enum class Mode : u8
+{
+  Idle,
+  Busy,
+  Gone,
+};
+
+struct Point
+{
+  i32 x = 0;
+  i32 y = 0;
+
+  std::strong_ordering operator<=>(const Point&) const = default;
+  i32 sum() const { return this.x + this.y; }
+};
+
+struct Unit
+{
+  Mode mode = Mode::Busy;
+  Point at;
+  i32 armor = 4;
+};
+
+i32 weight(const Unit& unit)
+{
+  return i32(unit.mode) + unit.at.x + unit.armor;
+}
+
+std::String describe(Mode mode)
+{
+  return std::toString(mode.str(), " ", mode.isValid(), " ", Mode::count, " ", Mode::fromStr("Gone").hasValue(), " ", Mode::values[0]);
+}
+
+std::String modes()
+{
+  std::String text;
+  for (Mode mode : Mode::values)
+    text << mode.str() << (mode.isValid() ? "+" : "-");
+  text << " " << Mode::count << " " << Mode::fromStr("Idle").hasValue() << " " << Mode(7).isValid();
+  return text;
+}
+
+int main()
+{
+  Unit unit;
+  unit.at = Point(2, 3);
+  std::println(weight(unit), " ", describe(unit.mode), " ", unit.at == Point(2, 3), " ", unit.at.sum());
+  std::println(modes());
+  return 0;
+}
+// expect: 7 Busy true 3 true Idle true 5
+// expect: Idle+Busy+Gone+ 3 true false
+//--- step: all of them taken out
+enum class Mode : u8
+{
+  Idle,
+  Busy,
+  Gone,
+};
+
+struct Point
+{
+  i32 x = 0;
+  i32 y = 0;
+
+  std::strong_ordering operator<=>(const Point&) const = default;
+};
+
+struct Unit
+{
+  Mode mode = Mode::Busy;
+  Point at;
+};
+
+i32 weight(const Unit& unit)
+{
+  return i32(unit.mode) + unit.at.x;
+}
+
+std::String describe(Mode mode)
+{
+  return std::toString(mode.str(), " ", mode.isValid(), " ", Mode::count, " ", Mode::fromStr("Gone").hasValue(), " ", Mode::values[0]);
+}
+
+int main()
+{
+  Unit unit;
+  unit.at = Point(2, 3);
+  std::println(weight(unit), " ", describe(unit.mode), " ", unit.at == Point(2, 3));
+  return 0;
+}
+// expect: 3 Busy true 3 true Idle true
