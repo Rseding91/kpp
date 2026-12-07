@@ -23,7 +23,7 @@ $logs = Join-Path $compiler 'build\tests\logs'
 # What an earlier run's deletion left (it was still deleting, or stopped).
 foreach ($d in @(Get-ChildItem -Directory 'build\tests.old-*' -ErrorAction SilentlyContinue)) { cmd /c "rd /s /q `"$($d.FullName)`" 2> nul" }
 New-Item -ItemType Directory -Force $logs | Out-Null
-# Streaming's barrier check in codegen (KPP_CHECK_BARRIER, docs/codegen-speed.md), on for every build
+# Streaming's barrier check in codegen (KPP_CHECK_BARRIER, docs/compile-speed.md, "Codegen"), on for every build
 # here until program pieces rely on it.
 $env:KPP_CHECK_BARRIER = '1'
 # No shared object cache from the caller's environment (KPP_OBJECT_CACHE): checks count the modules a
@@ -118,7 +118,7 @@ Add 'format ours' @('python', '-I', 'tests\format\run_format.py', '--corpus', 'o
 # with its README.md's first paragraph and the names each file declares.
 Add 'packages' (PsCheck 'tests\packages.ps1') -seconds 1
 Add 'lsp' (PsCheck 'tests\lsp.ps1') -seconds 9
-# Code queries (docs/ide.md, "Code queries"): tests\query\queries.txt, kpp query's session on tests\query\project, through
+# Code queries (docs/code-queries.md): tests\query\queries.txt, kpp query's session on tests\query\project, through
 # the compile servers and in its own processes, each answer as tests\query\queries.expected has it (run_query.py).
 Add 'query' @('python', '-I', 'tests\query\run_query.py', '--kpp', $kpp) -seconds 20 -note 'FAIL query: python tests\query\run_query.py shows it (--update rewrites queries.expected and mcp.expected, for review in the diff)'
 Add 'interactive' (PsCheck 'tests\interactive.ps1') -seconds 6
