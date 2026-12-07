@@ -1,0 +1,45 @@
+// spec: a compile server's builds after each edit are what a build from scratch gives (docs/compile-speed.md, "The compile server"), with --debug-info: a line added above a class template moves the debug lines of its instances' static members (their DIGlobalVariable's), made again as a global's are (until 2026-12-07 the server kept their lines: what it wrote was not a build from scratch's)
+// steps: incremental
+// kpp: --debug-info
+//--- step: the program
+template <class T>
+struct Limits
+{
+  static inline i32 most = 9;
+  static constexpr i32 least = 1;
+};
+int main()
+{
+  std::println(Limits<i32>::most, " ", Limits<i32>::least);
+  return 0;
+}
+// expect: 9 1
+//--- step: a line added above the class template
+// the limits
+template <class T>
+struct Limits
+{
+  static inline i32 most = 9;
+  static constexpr i32 least = 1;
+};
+int main()
+{
+  std::println(Limits<i32>::most, " ", Limits<i32>::least);
+  return 0;
+}
+// expect: 9 1
+//--- step: another one
+// the limits
+// of a type
+template <class T>
+struct Limits
+{
+  static inline i32 most = 9;
+  static constexpr i32 least = 1;
+};
+int main()
+{
+  std::println(Limits<i32>::most, " ", Limits<i32>::least);
+  return 0;
+}
+// expect: 9 1

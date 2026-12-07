@@ -4162,27 +4162,23 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // (Emitter::debugGlobal); one that changed changes its home module's text, in its debug metadata alone (a
   // DIGlobalVariable's line is in no CodeView record: its object stays the one it has, patched). Until
   // 2026-11-10 it kept the line of the build before (--verify-incremental: the module's text not a build from
-  // scratch's).
+  // scratch's). So does a static member of a class template's instance, its type the instance's (until 2026-12-07
+  // it kept its line: a line added above `Table<T>`, kpp/server_lambda_in_a_constant_follows_a_layout_an_inlined_body_
+  // and_a_moved_line with --debug-info).
   if (sh.fullDebugInfo && sh.homeGlobals && !movedLines.empty())
   {
     std::unordered_set<const ParsedFile*> movedFiles;
     for (const FunctionDecl* f : movedLines)
       movedFiles.insert(f->file);
-    for (auto& [decl, name] : sh.globals)
+    auto lineAgain = [&](const std::string& name, VariableDecl* def, const Ty* t)
     {
-      if (decl->kind != NodeKind::VariableDecl)
-        continue;
-      VariableDecl* def = e.variableDefinition(static_cast<VariableDecl*>(decl));
-      if (!def || !movedFiles.count(def->file))
-        continue;
       auto home = sh.homedGlobals.find(name);
-      const Ty* t = e.global.typeOfDecl(decl);
       if (home == sh.homedGlobals.end() || !t)
-        continue;
+        return;
       uint64_t key = debugGlobalKey(name);
       auto kept = sh.debugGlobals.find(key);
       if (kept == sh.debugGlobals.end())
-        continue;
+        return;
       std::string before = kept->second;
       e.debugGlobal(name, def, t);
       if (sh.debugGlobals[key] != before && std::find(which.begin(), which.end(), home->second.home) == which.end())
@@ -4190,6 +4186,20 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         which.push_back(home->second.home);
         linesOnly[home->second.home] = true;
       }
+    };
+    for (auto& [decl, name] : sh.globals)
+    {
+      if (decl->kind != NodeKind::VariableDecl)
+        continue;
+      VariableDecl* def = e.variableDefinition(static_cast<VariableDecl*>(decl));
+      if (def && movedFiles.count(def->file))
+        lineAgain(name, def, e.global.typeOfDecl(decl));
+    }
+    for (auto& [name, member] : sh.instanceGlobalMembers)
+    {
+      VariableDecl* def = e.variableDefinition(member.first, member.second);
+      if (def && movedFiles.count(def->file))
+        lineAgain(name, def, e.global.typeOfDeclIn(member.first, e.global.definitionArgs(def, e.global.classArgsOf(member.second))));
     }
     std::sort(which.begin(), which.end());
   }

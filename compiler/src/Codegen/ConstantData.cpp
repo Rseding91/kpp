@@ -1067,7 +1067,10 @@ auto codegen::Emitter::globalForOnce(VariableDecl* v, Node* at, const Ty* classT
                      : cName         ? "@\"" + sym(v->name.last().symbol) + "\""
                                      : "@\"" + withSpecialisationArgs(qualifiedName(v), v) + "\"";
   if (classTy)
+  {
     instanceGlobals[instanceName] = name;
+    sh.instanceGlobalMembers[name] = {v, classTy};
+  }
   else
     globals[v] = name;
   if (v->builtin == BUILTIN_EnumValues && v->parent)

@@ -442,6 +442,9 @@ namespace codegen
     std::atomic<size_t> failuresRemembered{0}; // failed layouts, closures and globals, whose uses fail with them (no session kept)
     bool dyncastEmitted = false;                        // the @kpp.dyncast helper is in `decls`
     NameKeyMap<std::string> instanceGlobals; // static members of class template instantiations, by name
+    // Each of those by its name: the member and the instance (--debug-info: an edit that moves the member's line makes its
+    // DIGlobalVariable again, rebuildLLVM, as it does a global's).
+    NameKeyMap<std::pair<VariableDecl*, const Ty*>> instanceGlobalMembers;
     NameSet declaredNames;                               // IR names with a declare/define line
     std::atomic<size_t> functions{0};                    // functions defined (result.functions once done)
     std::unordered_map<const Ty*, ClosureInfo> closures; // keyed by the lambda type (one per enclosing instantiation)
