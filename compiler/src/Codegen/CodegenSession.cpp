@@ -2804,12 +2804,28 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // Changed class layouts (the resolver's changedLayouts: data members of non-template classes
   // added, removed or changed): those layouts, and every one holding one of them by value or as a
   // base (transitively), are dropped and laid out again by their first use; every function whose
-  // emission used one of them (Shared::Definition::layouts) is emitted again. Declined (codegen in
-  // full): a polymorphic one (its vtables and thunks hold its offsets), one that a text other than a
-  // function's names (a destructor helper, a descriptor, a global's definition), a closure holding
-  // one by value.
+  // emission used one of them (Shared::Definition::layouts) is emitted again. A polymorphic one's tables
+  // stay in the modules that stored them (keptTables, below); the destructor helper of one is written
+  // again (droppedHelpers). Declined (codegen in full): one that a text other than a function's, those
+  // tables and that helper names (a global's definition), a closure holding one by value.
   std::unordered_set<const StructInfo*> droppedLayouts;
   std::vector<const Ty*> droppedKeys;
+  // A dropped layout's vtables (with their thunks and its deallocation) and its descriptor, each an entry of the declarations of
+  // the modules that stored them (Emitter::useVtable, useDescriptor): their text names the class's layout through constant
+  // expressions (subobjectAtNull, ptrtoint of a getelementptr: the offsets are the new layout's), and so stays where it is. Laid
+  // out again, the class makes them again (emitVtables, descriptorFor); a module's entry of a text that is another now (a
+  // class-specific deallocation given the class's size in bytes) takes the new one. (Until 2026-12-07 any polymorphic class's
+  // changed layout was codegen in full: a data member added to OpenTTD's Vehicle.)
+  struct KeptTables
+  {
+    const Ty* key;
+    std::string vtableText, descriptorText;
+  };
+  std::vector<KeptTables> keptTables;
+  // A dropped layout's destructor helper (`@kpp.dtor.X`): its code is the layout's (the members it destroys), so it goes
+  // (dropDestructorHelper, below) and the functions emitted again, or the class's vtables made again, write it again, homed
+  // where a build from scratch homes it (by its name). One that kept code names and nothing wrote again: codegen in full.
+  std::vector<std::string> droppedHelpers;
   std::unordered_map<const Ty*, const StructInfo*> layoutOf; // a noted type -> its layout (memo)
   auto layoutFor = [&](const Ty* t) -> const StructInfo*
   {
@@ -2864,8 +2880,8 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     for (const Ty* key : droppedKeys)
     {
       const StructInfo& info = sh.structs[key];
-      if (info.polymorphic)
-        return decline("a changed layout of a polymorphic class (" + e.types.toString(key, &e.symbols) + "): its vtables");
+      if (!info.vtableText.empty() || !info.descriptorText.empty())
+        keptTables.push_back({key, info.vtableText, info.descriptorText});
       droppedNames.push_back(info.name);
     }
     // A text other than a function's that names one of them.
@@ -2888,13 +2904,31 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     for (auto& [name, done] : sh.emittedShared)
       for (const std::string& dropped : droppedNames)
         if (name.find(dropped.substr(8)) != std::string::npos)
+        {
+          if (name == "@kpp.dtor." + dropped.substr(8))
+          {
+            if (done)
+              droppedHelpers.push_back(name);
+            continue;
+          }
           return decline("a changed layout that " + name + " was made for");
+        }
     if (std::string named = namesOne(sh.decls.text, false); !named.empty())
       return decline("a changed layout that the shared declarations name: " + named);
     if (std::string named = namesOne(sh.shared.text, true); !named.empty())
       return decline("a changed layout that a shared definition names: " + named);
+    // (a module's declarations but the kept tables, each an entry of its own there)
+    auto withoutTables = [&](std::string text)
+    {
+      for (const KeptTables& t : keptTables)
+        for (const std::string* table : {&t.vtableText, &t.descriptorText})
+          if (!table->empty())
+            for (size_t at; (at = text.find(*table)) != std::string::npos;)
+              text.erase(at, table->size());
+      return text;
+    };
     for (unsigned k = 0; k < sh.moduleCount; ++k)
-      if (std::string named = namesOne(sh.moduleDecls[k].text, true); !named.empty())
+      if (std::string named = namesOne(keptTables.empty() ? sh.moduleDecls[k].text : withoutTables(sh.moduleDecls[k].text), true); !named.empty())
         return decline("a changed layout that module " + std::to_string(k) + "'s declarations name: " + named);
     for (auto& [t, closure] : sh.closures)
       if (closure.laidOut)
@@ -3510,6 +3544,12 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     sh.emittedShared.erase(helper);
     return true;
   };
+  for (const std::string& helper : droppedHelpers)
+    if (!dropDestructorHelper(helper))
+    {
+      out.declined = "a changed layout's destructor helper " + helper + ", which is in every module's shared definitions";
+      return out;
+    }
   std::unordered_set<const Ty*> droppedTypes;
   for (auto& [t, info] : sh.closures)
     if (auto writer = sh.closureWriters.find(t);
@@ -3960,6 +4000,61 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       sh.typeLines.clear();
       sh.typeIndex.clear();
       e.prepareModuleTexts();
+    }
+    // The kept tables made again: a module's entry of the old text takes the new one (keptTables, above). One whose class
+    // could not be laid out again, or that has no such table now, is no text a build from scratch has: codegen in full.
+    for (const KeptTables& t : keptTables)
+    {
+      auto now = sh.structs.find(t.key);
+      for (auto [old, made] : {std::pair{&t.vtableText, now == sh.structs.end() ? nullptr : &now->second.vtableText},
+                               std::pair{&t.descriptorText, now == sh.structs.end() ? nullptr : &now->second.descriptorText}})
+      {
+        if (old->empty() || (made && *made == *old))
+          continue;
+        for (std::vector<std::string>& entries : sh.keptModuleEntries)
+          for (std::string& entry : entries)
+            if (entry == *old)
+            {
+              if (!made || made->empty())
+              {
+                out.declined = "a changed layout's tables, which " + e.types.toString(t.key, &e.symbols) + " does not make again";
+                return out;
+              }
+              entry = *made;
+              layoutsReplaced = true; // (its modules assembled again)
+            }
+      }
+    }
+    for (const std::string& helper : droppedHelpers)
+    {
+      if (auto again = sh.emittedShared.find(helper); again != sh.emittedShared.end() && again->second)
+        continue;
+      bool named = false;
+      auto names = [&](std::string_view text)
+      {
+        irNamesIn(text, [&](size_t at, size_t length) { named = named || text.substr(at, length) == helper; });
+      };
+      for (unsigned k = 0; k < sh.moduleCount && !named; ++k)
+      {
+        for (const Shared::Definition& d : sh.definitions[k])
+          for (auto [at, length] : d.names)
+            named = named || std::string_view(d.text).substr(at, length) == helper;
+        for (const Shared::OwnedEntry& o : sh.ownedEntries[k])
+          names(o.text);
+        for (const std::string& entry : sh.keptModuleEntries[k])
+          names(entry);
+      }
+      for (const SharedText* text : {&sh.shared, &sh.decls})
+      {
+        names(text->text);
+        for (const std::string& entry : text->entries)
+          names(entry);
+      }
+      if (named)
+      {
+        out.declined = "a changed layout's destructor helper " + helper + ", which kept code names and nothing made again";
+        return out;
+      }
     }
   }
   // Errors keep the session when they came from program functions' own emissions (as generate keeps

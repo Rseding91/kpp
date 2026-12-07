@@ -1,0 +1,108 @@
+// spec: a compile server builds from the program it kept a data member added to a polymorphic class, or taken out of it, whose derived class another file declares and another class there holds: the classes' vtables stay in the modules that hold them (their texts name the layouts' offsets through constant expressions), the destructor helpers that destroy their members are written again (a member that needs destruction added: `delete` through the base destroys it), and what used the layouts is emitted again; each step what a build from scratch gives (until 2026-12-07 a polymorphic class's changed layout generated the program's code in full: a data member added to OpenTTD's Vehicle)
+// steps: incremental
+//--- step: the program
+class Base
+{
+public:
+  virtual i32 kind() const { return 1; }
+
+  std::String name = "base";
+  i32 weight = 2;
+};
+int main()
+{
+  Leaf* leaf = new Leaf();
+  Base* base = leaf;
+  std::println(base->kind(), " ", leaf->name, " ", total(*leaf));
+  delete base;
+  Holder holder;
+  std::println(holder.leaf.tag, " ", holder.count);
+  return 0;
+}
+// expect: 2 base 6
+// expect: leaf 3
+//--- file: leaf.kpp
+class Leaf : public Base
+{
+public:
+  virtual i32 kind() const override { return 2; }
+
+  std::String tag = "leaf";
+};
+struct Holder
+{
+  Leaf leaf;
+  i32 count = 3;
+};
+i32 total(const Leaf& leaf) { return leaf.weight + i32(leaf.tag.size()); }
+//--- step: a member that needs destruction added to the base
+class Base
+{
+public:
+  virtual i32 kind() const { return 1; }
+
+  std::String name = "base";
+  std::String extra = "more";
+  i32 weight = 2;
+};
+int main()
+{
+  Leaf* leaf = new Leaf();
+  Base* base = leaf;
+  std::println(base->kind(), " ", leaf->name, " ", total(*leaf), " ", leaf->extra);
+  delete base;
+  Holder holder;
+  std::println(holder.leaf.tag, " ", holder.count);
+  return 0;
+}
+// expect: 2 base 6 more
+// expect: leaf 3
+//--- file: leaf.kpp
+class Leaf : public Base
+{
+public:
+  virtual i32 kind() const override { return 2; }
+
+  std::String tag = "leaf";
+};
+struct Holder
+{
+  Leaf leaf;
+  i32 count = 3;
+};
+i32 total(const Leaf& leaf) { return leaf.weight + i32(leaf.tag.size()); }
+//--- step: back
+class Base
+{
+public:
+  virtual i32 kind() const { return 1; }
+
+  std::String name = "base";
+  i32 weight = 2;
+};
+int main()
+{
+  Leaf* leaf = new Leaf();
+  Base* base = leaf;
+  std::println(base->kind(), " ", leaf->name, " ", total(*leaf));
+  delete base;
+  Holder holder;
+  std::println(holder.leaf.tag, " ", holder.count);
+  return 0;
+}
+// expect: 2 base 6
+// expect: leaf 3
+//--- file: leaf.kpp
+class Leaf : public Base
+{
+public:
+  virtual i32 kind() const override { return 2; }
+
+  std::String tag = "leaf";
+};
+struct Holder
+{
+  Leaf leaf;
+  i32 count = 3;
+};
+i32 total(const Leaf& leaf) { return leaf.weight + i32(leaf.tag.size()); }
