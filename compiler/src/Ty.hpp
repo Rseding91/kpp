@@ -76,4 +76,22 @@ struct Ty
   const Ty* inner = nullptr;
   Span<const Ty*> args;
   Decl* decl = nullptr;
+  // The types made from this one, kept once the table has made them (TypeTable::pointer, lref, rref, qualified with
+  // const alone, unqualified): the next ask is a load, where interning hashed the type and looked it up again (half of
+  // the interning's time in the game's debug build went to these). Null until made. No part of the type's identity.
+  // Written from several threads, through atomic_ref; a copy of the type holds none (they are the original's, and the
+  // copy reads none of them while another thread may write one).
+  struct Derived
+  {
+    Derived() = default;
+    Derived(const Derived&) {}
+    Derived& operator=(const Derived&) { return *this; }
+
+    const Ty* pointer = nullptr;
+    const Ty* lref = nullptr;
+    const Ty* rref = nullptr;
+    const Ty* constQualified = nullptr;
+    const Ty* unqualified = nullptr;
+  };
+  mutable Derived derived;
 };

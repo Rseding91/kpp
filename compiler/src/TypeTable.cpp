@@ -61,6 +61,15 @@ namespace
     std::unique_ptr<Slot[]> slots{new Slot[slotCount]};
   };
   thread_local InternCache internCache;
+
+  // A type kept on the type it is made from (Ty::Derived), and keeping one: the table's own answer, made once, so
+  // a thread that reads null makes it as before and every thread keeps the same.
+  const Ty* known(const Ty*& slot) { return std::atomic_ref<const Ty*>(slot).load(std::memory_order_acquire); }
+  const Ty* keep(const Ty*& slot, const Ty* made)
+  {
+    std::atomic_ref<const Ty*>(slot).store(made, std::memory_order_release);
+    return made;
+  }
 }
 
 struct TypeTable::Impl
@@ -124,7 +133,7 @@ const Ty* TypeTable::intern(const Ty& t)
     if (sameTy(*it->second, t))
       return found(it->second);
   auto owned = std::make_unique<Ty>(t);
-  owned->dependence = 0; // (t may be a copy of another type, changed)
+  owned->dependence = 0; // (t may be a copy of another type, changed; Ty::derived is never copied)
   if (!t.args.empty())
   {
     // Copy the argument list so the caller's storage can be temporary.
@@ -296,9 +305,16 @@ const Ty* TypeTable::pack(Span<const Ty*> elements)
 const Ty* TypeTable::pointer(const Ty* inner)
 {
   KPP_DISTRIBUTE(pointer(inner))
+  if (!inner)
+  {
+    Ty t{TyKind::Pointer};
+    return intern(t);
+  }
+  if (const Ty* made = known(inner->derived.pointer))
+    return made;
   Ty t{TyKind::Pointer};
   t.inner = inner;
-  return intern(t);
+  return keep(inner->derived.pointer, intern(t));
 }
 
 const Ty* TypeTable::lref(const Ty* inner)
@@ -306,9 +322,11 @@ const Ty* TypeTable::lref(const Ty* inner)
   KPP_DISTRIBUTE(lref(inner))
   if (inner->isReference())
     return inner->kind == TyKind::LRef ? inner : lref(inner->inner); // reference collapsing
+  if (const Ty* made = known(inner->derived.lref))
+    return made;
   Ty t{TyKind::LRef};
   t.inner = inner;
-  return intern(t);
+  return keep(inner->derived.lref, intern(t));
 }
 
 const Ty* TypeTable::rref(const Ty* inner)
@@ -316,9 +334,11 @@ const Ty* TypeTable::rref(const Ty* inner)
   KPP_DISTRIBUTE(rref(inner))
   if (inner->isReference())
     return inner;
+  if (const Ty* made = known(inner->derived.rref))
+    return made;
   Ty t{TyKind::RRef};
   t.inner = inner;
-  return intern(t);
+  return keep(inner->derived.rref, intern(t));
 }
 
 const Ty* TypeTable::array(const Ty* element, uint32_t count)
@@ -571,12 +591,16 @@ const Ty* TypeTable::qualified(const Ty* t, bool isConst, bool isVolatile)
   }
   if (t->kind == TyKind::Array) // (the elements' qualifiers; an array whose bound is a parameter keeps it: `const T` of T = U[N])
     return t->decl ? dependentArray(qualified(t->inner, isConst, isVolatile), t->decl) : array(qualified(t->inner, isConst, isVolatile), t->count);
+  if ((t->isConst || !isConst) && (t->isVolatile || !isVolatile))
+    return t; // (as qualified as asked already)
+  const bool constAlone = isConst && !isVolatile; // (the one kept on t)
+  if (constAlone)
+    if (const Ty* made = known(t->derived.constQualified))
+      return made;
   Ty copy = *t;
   copy.isConst |= isConst;
   copy.isVolatile |= isVolatile;
-  if (copy.isConst == t->isConst && copy.isVolatile == t->isVolatile)
-    return t;
-  return intern(copy);
+  return constAlone ? keep(t->derived.constQualified, intern(copy)) : intern(copy);
 }
 
 bool TypeTable::qualificationConverts(const Ty* from, const Ty* to)
@@ -631,10 +655,12 @@ const Ty* TypeTable::unqualified(const Ty* t)
 {
   if (!t || (!t->isConst && !t->isVolatile))
     return t;
+  if (const Ty* made = known(t->derived.unqualified))
+    return made;
   Ty copy = *t;
   copy.isConst = false;
   copy.isVolatile = false;
-  return intern(copy);
+  return keep(t->derived.unqualified, intern(copy));
 }
 
 const Ty* TypeTable::decay(const Ty* t)
