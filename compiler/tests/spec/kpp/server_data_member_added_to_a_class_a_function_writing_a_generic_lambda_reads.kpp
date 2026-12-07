@@ -1,0 +1,98 @@
+// spec: a compile server's builds after each edit are what a build from scratch gives (docs/compile-speed.md, "The compile server"): a function that writes a generic lambda a view holds, emitted again because it reads a class a data member was added to, keeps what was made for the lambda's closure, which is the type it was (until 2026-12-07 the server dropped the layouts made of that closure but kept the instances made for it that its pass had gone by, and clang refused the kept build, `use of undefined value '@std::TransformView<std::TakeView<std::Vector<Entry>>, companySpread::__lambda_..._0>::end() const'`; OpenTTD's UpdateCompanyRatingAndValue, which reads Vehicle, left a debug type declared only)
+// steps: incremental
+// kpp: --debug-info
+//--- step: the program
+struct Entry
+{
+  i64 income = 0;
+  i64 expenses = 0;
+};
+int main()
+{
+  std::Vector<Entry> entries;
+  entries.push_back(Entry{5, 1});
+  entries.push_back(Entry{9, 2});
+  entries.push_back(Entry{1, 1});
+  Thing t;
+  std::println(valueSpread(t, entries), " ", ratesSpread(t, entries), " ", deltaSpread(t, entries), " ", companySpread(t, entries));
+  return 0;
+}
+// expect: 7 5 10 3
+//--- file: thing.kpp
+struct Thing
+{
+  i32 a = 1;
+  i32 b = 2;
+};
+//--- file: value.kpp
+i64 valueSpread(const Thing& t, std::Vector<Entry>& entries)
+{
+  auto [low, high] = std::ranges::minmax(entries | std::takeView(2) | std::transformView([](const auto& e) { return e.income + e.expenses; }));
+  return high - low + t.b;
+}
+//--- file: rates.kpp
+i64 ratesSpread(const Thing& t, std::Vector<Entry>& entries)
+{
+  auto [low, high] = std::ranges::minmax(entries | std::takeView(2) | std::transformView([](const auto& e) { return e.income - e.expenses; }));
+  return high - low + t.b;
+}
+//--- file: delta.kpp
+i64 deltaSpread(const Thing& t, std::Vector<Entry>& entries)
+{
+  auto [low, high] = std::ranges::minmax(entries | std::takeView(2) | std::transformView([](const auto& e) { return e.income * 2; }));
+  return high - low + t.b;
+}
+//--- file: company.kpp
+i64 companySpread(const Thing& t, std::Vector<Entry>& entries)
+{
+  auto [low, high] = std::ranges::minmax(entries | std::takeView(2) | std::transformView([](const auto& e) { return e.expenses + 1; }));
+  return high - low + t.b;
+}
+//--- step: a data member added to the class the functions read
+struct Entry
+{
+  i64 income = 0;
+  i64 expenses = 0;
+};
+int main()
+{
+  std::Vector<Entry> entries;
+  entries.push_back(Entry{5, 1});
+  entries.push_back(Entry{9, 2});
+  entries.push_back(Entry{1, 1});
+  Thing t;
+  std::println(valueSpread(t, entries), " ", ratesSpread(t, entries), " ", deltaSpread(t, entries), " ", companySpread(t, entries));
+  return 0;
+}
+// expect: 7 5 10 3
+//--- file: thing.kpp
+struct Thing
+{
+  i32 a = 1;
+  i32 c = 7;
+  i32 b = 2;
+};
+//--- file: value.kpp
+i64 valueSpread(const Thing& t, std::Vector<Entry>& entries)
+{
+  auto [low, high] = std::ranges::minmax(entries | std::takeView(2) | std::transformView([](const auto& e) { return e.income + e.expenses; }));
+  return high - low + t.b;
+}
+//--- file: rates.kpp
+i64 ratesSpread(const Thing& t, std::Vector<Entry>& entries)
+{
+  auto [low, high] = std::ranges::minmax(entries | std::takeView(2) | std::transformView([](const auto& e) { return e.income - e.expenses; }));
+  return high - low + t.b;
+}
+//--- file: delta.kpp
+i64 deltaSpread(const Thing& t, std::Vector<Entry>& entries)
+{
+  auto [low, high] = std::ranges::minmax(entries | std::takeView(2) | std::transformView([](const auto& e) { return e.income * 2; }));
+  return high - low + t.b;
+}
+//--- file: company.kpp
+i64 companySpread(const Thing& t, std::Vector<Entry>& entries)
+{
+  auto [low, high] = std::ranges::minmax(entries | std::takeView(2) | std::transformView([](const auto& e) { return e.expenses + 1; }));
+  return high - low + t.b;
+}

@@ -3126,7 +3126,10 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
              std::any_of(d.inlined.begin(), d.inlined.end(), [&](const FunctionDecl* body) { return edited.count(body) != 0 || rechecked.count(body) != 0; })))
         {
           if (d.closure && sh.ownCallOperators.count(d.closure))
+          {
             owners.insert(d.owner);
+            sameClosures.insert(d.owner);
+          }
           else if (auto g = sh.globalInits.find(d.name); g != sh.globalInits.end() && d.owner == d.name)
           {
             owners.insert(d.name);
@@ -3145,8 +3148,20 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       if (forOld || inlinesEdited || instanceOfEdited(d) || layoutDropped || (local && d.asked.hasLambda && forMovedClosure(*d.emitted)) ||
           positionsMovedIn.holdsOwnerOf(d))
       {
-        if (owners.insert(d.owner).second && !oldWriters)
-          oldWriters = writesLambdas(d.owner);
+        // Its own definition, emitted again with the body it had (a layout it used changed, a body it inlined was edited, a
+        // position it holds moved, an instance made for a moved closure): its lambdas' closures are the types they were, as a reader
+        // of an edited name's (sameClosures), so what was made for them stays. Until 2026-12-07 such a writer turned them old in the
+        // middle of this pass: the instances made for them that the pass had gone by stayed, those after it went with the layouts
+        // made of them, and a kept one called one that nothing made again (clang: `use of undefined value`) or used a layout that
+        // nothing laid out again (OpenTTD's UpdateCompanyRatingAndValue, which reads Vehicle: its kept `std::ranges::minmax` over a
+        // TransformView of its lambda, a debug type declared only).
+        if (owners.insert(d.owner).second)
+        {
+          if (d.owner == d.name && !forOld && !instanceOfEdited(d))
+            sameClosures.insert(d.owner);
+          else if (!oldWriters)
+            oldWriters = writesLambdas(d.owner);
+        }
         bool ownBodyEdited = false;
         if (!forOld && !inlinesEdited && !layoutDropped && ownsItself(d) && (!d.emitted->args.empty() || d.emitted->classTy))
         {
