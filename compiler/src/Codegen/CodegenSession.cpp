@@ -3117,12 +3117,23 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     {
       if (!d.emitted)
       {
-        // A call operator a constant made (Emitter::emitOwnCallOperator), its own owner and no record of an emission: emitted
-        // again on its own (as the definitions go below) when a layout it used changed or a body it inlined was edited.
-        if (d.closure && !owners.holdsOwnerOf(d) && sh.ownCallOperators.count(d.closure) &&
+        // A call operator a constant made (Emitter::emitOwnCallOperator) and a global's constructor (Shared::globalInits, the
+        // owner of the lambdas its initializer writes), each its own owner with no record of an emission: emitted again on its
+        // own when a layout it used changed or a body it inlined was edited (the operator as the definitions go below, the
+        // constructor with the globals emitted again, its lambdas' closures the types they were).
+        if ((!d.layouts.empty() || !d.inlined.empty()) && (d.closure || d.owner == d.name) && !owners.holdsOwnerOf(d) &&
             ((!droppedLayouts.empty() && usesDropped(d)) ||
              std::any_of(d.inlined.begin(), d.inlined.end(), [&](const FunctionDecl* body) { return edited.count(body) != 0 || rechecked.count(body) != 0; })))
-          owners.insert(d.owner);
+        {
+          if (d.closure && sh.ownCallOperators.count(d.closure))
+            owners.insert(d.owner);
+          else if (auto g = sh.globalInits.find(d.name); g != sh.globalInits.end() && d.owner == d.name)
+          {
+            owners.insert(d.name);
+            globalsAgain.push_back(g->second);
+            sameClosures.insert(d.name);
+          }
+        }
         continue;
       }
       if (owners.holdsOwnerOf(d))

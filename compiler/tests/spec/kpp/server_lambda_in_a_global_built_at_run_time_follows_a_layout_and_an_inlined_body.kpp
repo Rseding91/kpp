@@ -1,0 +1,109 @@
+// spec: a compile server's builds after each edit are what a build from scratch gives (docs/compile-speed.md, "The compile server"): a lambda written in the initializer of a global built at run time (a static member's, a file's private table), whose call operator the global's constructor makes, is emitted again with that constructor when a layout it used changes (a data member added before the one it returns the address of) or a body it inlined is edited (until 2026-12-07 the server kept its code after the layout's change: the address of the member before, 7 for 2; OpenTTD's SlVehicleEffect::description)
+// steps: incremental
+//--- step: the program
+struct Entry
+{
+  void* (*get)(void*) = nullptr;
+  i32 (*grow)(i32) = nullptr;
+
+  static Entry make(void* (*get)(void*), i32 (*grow)(i32))
+  {
+    std::println("made");
+    return Entry{get, grow};
+  }
+};
+struct Holder
+{
+  static inline const Entry table[] = { Entry::make(+[] (void* p) -> void* { return &static_cast<Thing*>(p)->b; },
+                                                    +[] (i32 x) -> i32 { return twice(x) + 1; }) };
+};
+private const Entry plain[] = { Entry::make(+[] (void* p) -> void* { return &static_cast<Thing*>(p)->b; }, +[] (i32 x) -> i32 { return twice(x) + 2; }) };
+int main()
+{
+  Thing t;
+  std::println(*static_cast<i32*>(Holder::table[0].get(&t)), " ", *static_cast<i32*>(plain[0].get(&t)), " ", Holder::table[0].grow(5), " ",
+               plain[0].grow(5));
+  return 0;
+}
+// expect: made
+// expect: made
+// expect: 2 2 11 12
+//--- file: thing.kpp
+struct Thing
+{
+  i32 a = 1;
+  i32 b = 2;
+};
+i32 twice(i32 x) { return x * 2; }
+//--- step: a data member added before the one the lambdas return the address of
+struct Entry
+{
+  void* (*get)(void*) = nullptr;
+  i32 (*grow)(i32) = nullptr;
+
+  static Entry make(void* (*get)(void*), i32 (*grow)(i32))
+  {
+    std::println("made");
+    return Entry{get, grow};
+  }
+};
+struct Holder
+{
+  static inline const Entry table[] = { Entry::make(+[] (void* p) -> void* { return &static_cast<Thing*>(p)->b; },
+                                                    +[] (i32 x) -> i32 { return twice(x) + 1; }) };
+};
+private const Entry plain[] = { Entry::make(+[] (void* p) -> void* { return &static_cast<Thing*>(p)->b; }, +[] (i32 x) -> i32 { return twice(x) + 2; }) };
+int main()
+{
+  Thing t;
+  std::println(*static_cast<i32*>(Holder::table[0].get(&t)), " ", *static_cast<i32*>(plain[0].get(&t)), " ", Holder::table[0].grow(5), " ",
+               plain[0].grow(5));
+  return 0;
+}
+// expect: made
+// expect: made
+// expect: 2 2 11 12
+//--- file: thing.kpp
+struct Thing
+{
+  i32 a = 1;
+  i32 c = 7;
+  i32 b = 2;
+};
+i32 twice(i32 x) { return x * 2; }
+//--- step: the body the other lambdas inline edited
+struct Entry
+{
+  void* (*get)(void*) = nullptr;
+  i32 (*grow)(i32) = nullptr;
+
+  static Entry make(void* (*get)(void*), i32 (*grow)(i32))
+  {
+    std::println("made");
+    return Entry{get, grow};
+  }
+};
+struct Holder
+{
+  static inline const Entry table[] = { Entry::make(+[] (void* p) -> void* { return &static_cast<Thing*>(p)->b; },
+                                                    +[] (i32 x) -> i32 { return twice(x) + 1; }) };
+};
+private const Entry plain[] = { Entry::make(+[] (void* p) -> void* { return &static_cast<Thing*>(p)->b; }, +[] (i32 x) -> i32 { return twice(x) + 2; }) };
+int main()
+{
+  Thing t;
+  std::println(*static_cast<i32*>(Holder::table[0].get(&t)), " ", *static_cast<i32*>(plain[0].get(&t)), " ", Holder::table[0].grow(5), " ",
+               plain[0].grow(5));
+  return 0;
+}
+// expect: made
+// expect: made
+// expect: 2 2 16 17
+//--- file: thing.kpp
+struct Thing
+{
+  i32 a = 1;
+  i32 c = 7;
+  i32 b = 2;
+};
+i32 twice(i32 x) { return x * 3; }

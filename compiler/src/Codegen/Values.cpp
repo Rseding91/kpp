@@ -1480,8 +1480,10 @@ auto codegen::Emitter::emitGlobalConstructor(VariableDecl* v, const std::string&
   // What it adds (its static InitializerList arrays) belongs to it, not to its first user.
   Restore<std::string> ownerRestore(owner);
   owner = fnName;
-  // Nor is what it inlines its first user's (a global's initializer that reads an edited name
-  // is the server's full codegen).
+  // Nor is what it inlines its first user's, nor the layouts it uses: its own, its lambdas' with them (Shared::Definition::
+  // inlined, layouts: an edit of one emits it again, rebuildLLVM). Until 2026-12-07 neither was recorded, and a lambda its
+  // initializer writes (OpenTTD's SlVehicleEffect::description, `+[] (const void *b, usize) -> const auto * { return
+  // std::addressOf(static_cast<const Vehicle *>(b)->x_pos); }`) kept the field it read before a data member was added before it.
   struct InlinedRestore
   {
     ~InlinedRestore() { now = std::move(saved); }
@@ -1493,6 +1495,8 @@ auto codegen::Emitter::emitGlobalConstructor(VariableDecl* v, const std::string&
   // The positions its code holds are its own (Shared::Definition::positions: an edit that moves one emits it again).
   Restore positionsRestore(positionsNow, std::move(positionsNow));
   positionsNow.clear();
+  Restore layoutsRestore(layoutsNow, std::move(layoutsNow));
+  layoutsNow.clear();
   struct NameRestore
   {
     ~NameRestore() { name = savedName, requestedBy = savedRequestedBy; }

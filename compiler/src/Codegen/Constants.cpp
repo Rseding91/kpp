@@ -983,12 +983,15 @@ auto codegen::Emitter::addDefinition(const std::string& name, const std::string&
   // (a call operator a constant made, emitOwnCallOperator: no function's emission makes it again, so it has no record of one;
   // rebuildLLVM emits it again on its own when a layout it used, a body it inlined or a position it holds changes)
   bool ownOperator = onDemand && !onDemandNow.writer;
+  // (a global's constructor, emitGlobalConstructor, its own owner as the lambdas its initializer writes are its: no record of an
+  // emission either, rebuildLLVM emits it again through Shared::globalInits when a layout it used or a body it inlined changes)
+  bool globalInit = ownItself && name == owner;
   if (onDemand)
   {
     definition.closure = onDemandNow.closure;
     definition.callType = onDemandNow.callType;
   }
-  if (!ownItself && (name == owner || onDemand) && !layoutsNow.empty())
+  if ((!ownItself || globalInit) && (name == owner || onDemand) && !layoutsNow.empty())
   {
     // The layouts it and its lambdas used (a call operator emitted on demand: what its
     // emission used, its writer's so far included; emitted again with its writer).
@@ -1006,7 +1009,7 @@ auto codegen::Emitter::addDefinition(const std::string& name, const std::string&
     definition.positions = std::move(positionsNow);
     positionsNow.clear();
   }
-  if (!ownItself && (name == owner || onDemand) && !inlinedNow.empty())
+  if ((!ownItself || globalInit) && (name == owner || onDemand) && !inlinedNow.empty())
   {
     // The function's own definition, its emission done: what it and its lambdas inlined. (What
     // an operator emitted on demand inlined emits its writer again, and the operator with it.)
@@ -1014,7 +1017,7 @@ auto codegen::Emitter::addDefinition(const std::string& name, const std::string&
     inlinedNow.erase(std::unique(inlinedNow.begin(), inlinedNow.end()), inlinedNow.end());
     definition.inlined = std::move(inlinedNow);
     inlinedNow.clear();
-    if (!ownOperator)
+    if (!ownOperator && !globalInit)
       definition.emitted = std::make_unique<Instantiation>(
         onDemand ? Instantiation{onDemandNow.writer, {}, nullptr, currentModule, "", "", 0} : emittingNow);
   }
