@@ -2135,6 +2135,52 @@ below it. On Windows the nightly runs measure the build.
 **An LLVM upgrade** checks the reader against the new parser before it lands: what changed in LLParser.cpp
 read for the calls it makes, and `KPP_IR_READER=check` over the specification (CI) and the game.
 
+## 12. Cuts inside kpp's codegen (2026-12-07)
+
+kovarex asked on 2026-12-06 whether codegen had low-hanging fruit of its own ("smaller memory representation of
+nodes, memory pools, less code generated") and chose to take it before any experiment with owning the back end
+("first the low hanging fruit, and later experiment with monolith?"). A profile of the game's Linux debug build (kpp
+5fd03e0e, wube/kpp-factorio 84e3b64c, a cloud container's 4 cores, perf at 1,999 Hz, `kpp factorio debug --no-server`
+with its objects cached) put codegen at 53.1 CPU-s of emission and 5.2 of module assembly, with no single hot spot
+but these:
+
+| where codegen's CPU went | share |
+|---|---:|
+| hash tables: std::unordered_map's lookups, node insertions and growing | 13.6% (34% of the modules' assembly) |
+| the allocator (rpmalloc, new, delete), with what it calls | 10.8% |
+| memcpy, memset, memcmp, strlen | 9.4% |
+| TypeTable::intern | 6.6% (and 10.5% of the rest of kpp's) |
+| page faults | 3.9% |
+
+The syntax tree is not where the time or the memory goes (452 MB, 5.0 million nodes, about 90 bytes each); codegen
+grows the process from 1.56 to 5.9 GB, 3.6 times the text it writes. Each cut below is measured in paired builds: the
+game's debug build as above, the two kpp binaries built with the same version string (the older one with a dummy
+edit, so both say `+dirty` and the 32 objects stay cached: kpp's own work and the link are timed), the rounds
+interleaved after a warm-up each, and the 32 module texts compared after every run.
+
+**Derived types kept on the type** (7723138a). About half of TypeTable::intern's time went to making a type from one
+it already has: a pointer to it, its references, it const, it unqualified. `Ty::Derived` keeps those five on the type
+they are made from, written and read through `atomic_ref`, so the next ask is a load. 6 rounds: kpp's user CPU 85.3
+-> 81.4 s (-4.6%), codegen 13.95 -> 13.25 s (-5.0%), lower in 6 of 6 pairs, the IR identical.
+
+**Flat tables for names** (compiler/src/FlatHash.hpp). Codegen's tables keyed by a name (NameKeyMap, NameKeySet,
+NameViewKeyMap, NameViewKeySet, 118 uses, all in codegen) were std::unordered_maps with NameHash: a node allocated for
+each entry, a bucket's nodes chained, and every name hashed again whenever a table grew. FlatMap and FlatSet keep the
+entries in one vector, in the order they were added, each with its hash, and an index of buckets probed Robin Hood
+style: a bucket is one word of its distance from its home and 8 bits of the hash, and the entry's place, so a lookup
+compares a key only where those match and stops at the first bucket nearer its home than the probe, and growing places
+the kept hashes again. What std's tables promise and these do not: an insertion may move every entry, and an erasure
+moves the last one into the erased one's place, so no reference, pointer or iterator to an entry, nor a view of its
+key, may outlive the next change of its table. Each of the 118 uses was read for that, and none does (those that point
+into a table, `moduleDefining`'s answer, `programPieceText`'s declarations, `collectInParallel`'s requests and
+`rebuildModules`' candidates, are done with it before it changes); the specification passed with kpp built with the
+address sanitizer, and so did a randomized test against std::unordered_map, with a hash that puts every key in one
+bucket too. On top of the cut above, 10 rounds: codegen 16.62 -> 15.48 s (-6.9%), kpp's user CPU 87.4 -> 82.9 s
+(-5.1%), wall 30.1 -> 28.8 s (-4.3%), lower in 9 of 10 pairs, the IR identical, peak memory the same (6.7 GB). (An
+earlier series of 5 rounds, when the container was quieter: codegen 13.15 -> 12.39 s, user CPU 80.5 -> 77.7 s.)
+
+Next: the allocator's share, from a profile of where codegen allocates.
+
 ## Reproduce
 
 All in `C:\kpp-sandbox\scratch\templates\cg` (thread D's scratch, not committed):
@@ -2162,6 +2208,9 @@ LLVM 19, kept in the project's files (debug-ir-text/reader/, with how to build t
 `objcheck` (`compileModule` both ways, the objects compared) and `objtime` (`compileModule` timed both ways, the
 rounds alternating which goes first). The 2026-11-29 study's irreplay and irscan are compiler/bench/irtext in
 commit 5f426612, kept off master.
+
+Section 12's paired builds are `pair.sh ROUNDS NAME_A KPP_A NAME_B KPP_B` in the project's files (monolith-study/fruit/,
+with the profile's scripts), not committed.
 
 ## Sources
 

@@ -14,6 +14,7 @@
 #include <string_view>
 #include <unordered_map>
 #include <unordered_set>
+#include "FlatHash.hpp"
 #if defined(_MSC_VER) && !defined(__SIZEOF_INT128__)
 #include <intrin.h>
 #endif
@@ -95,10 +96,10 @@ private:
   }
 };
 
-// The tables keyed by a name: std's, with NameHash, and equal_to<> so that a string_view finds a std::string key.
+// The tables keyed by a name: FlatHash's, with NameHash, and equal_to<> so that a string_view finds a std::string key.
 template<typename Value>
-using NameKeyMap = std::unordered_map<std::string, Value, NameHash, std::equal_to<>>;
-using NameKeySet = std::unordered_set<std::string, NameHash, std::equal_to<>>;
+using NameKeyMap = FlatMap<std::string, Value, NameHash, std::equal_to<>>;
+using NameKeySet = FlatSet<std::string, NameHash, std::equal_to<>>;
 template<typename Value>
-using NameViewKeyMap = std::unordered_map<std::string_view, Value, NameHash, std::equal_to<>>;
-using NameViewKeySet = std::unordered_set<std::string_view, NameHash, std::equal_to<>>;
+using NameViewKeyMap = FlatMap<std::string_view, Value, NameHash, std::equal_to<>>;
+using NameViewKeySet = FlatSet<std::string_view, NameHash, std::equal_to<>>;

@@ -3338,7 +3338,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   if (!releasedNames.empty())
     onEachEmitter([&](Emitter& em)
     {
-      std::erase_if(em.usedFunctions, [&](const auto& used) { return releasedNames.count(used.first) || releasedNames.count(used.second.name); });
+      erase_if(em.usedFunctions, [&](const auto& used) { return releasedNames.count(used.first) || releasedNames.count(used.second.name); });
     });
   // --debug-info: a class whose layout goes below (one that nothing uses any more, or made for an old closure) has no definition
   // in a build from scratch, where homeDebugClasses defines the classes that are laid out: its debug definition goes with the
@@ -3464,7 +3464,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         return out;
       }
     }
-    std::erase_if(sh.irTypeNames, [&](const auto& named) { return mentions(named.second); });
+    erase_if(sh.irTypeNames, [&](const auto& named) { return mentions(named.second); });
     // Their layouts go too (`Hold<closure>`, laid out for the old closure): a build from scratch never
     // lays them out, nor counts them; every answer computed from them with them.
     std::unordered_set<const StructInfo*> goneLayouts;
@@ -3510,7 +3510,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     for (auto& [t, info] : sh.closures)
       if (!sh.definedIn.count(info.functionName))
         sh.closuresEmitted.erase(t);
-    std::erase_if(sh.lambdaInstances, [&](const std::string& name) { return !sh.definedIn.count(name); });
+    erase_if(sh.lambdaInstances, [&](const std::string& name) { return !sh.definedIn.count(name); });
   }
   sh.functions -= std::min<size_t>(sh.functions, droppedFunctions);
   size_t sharedBefore = sh.decls.entries.size() + sh.shared.entries.size(), sharedEntriesBefore = sh.shared.entries.size();
