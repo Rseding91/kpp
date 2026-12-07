@@ -980,6 +980,9 @@ auto codegen::Emitter::addDefinition(const std::string& name, const std::string&
   definition.owner = ownItself || owner.empty() ? name : owner;
   definition.counted = counted;
   bool onDemand = !onDemandNow.name.empty() && name == onDemandNow.name;
+  // (a call operator a constant made, emitOwnCallOperator: no function's emission makes it again, so it has no record of one;
+  // rebuildLLVM emits it again on its own when a layout it used, a body it inlined or a position it holds changes)
+  bool ownOperator = onDemand && !onDemandNow.writer;
   if (onDemand)
   {
     definition.closure = onDemandNow.closure;
@@ -1011,14 +1014,15 @@ auto codegen::Emitter::addDefinition(const std::string& name, const std::string&
     inlinedNow.erase(std::unique(inlinedNow.begin(), inlinedNow.end()), inlinedNow.end());
     definition.inlined = std::move(inlinedNow);
     inlinedNow.clear();
-    definition.emitted = std::make_unique<Instantiation>(
-      onDemand ? Instantiation{onDemandNow.writer, {}, nullptr, currentModule, "", "", 0} : emittingNow);
+    if (!ownOperator)
+      definition.emitted = std::make_unique<Instantiation>(
+        onDemand ? Instantiation{onDemandNow.writer, {}, nullptr, currentModule, "", "", 0} : emittingNow);
   }
   else if (!ownItself && name == owner && !onDemand && (!emittingNow.args.empty() || emittingNow.classTy || !definition.layouts.empty()))
     definition.emitted = std::make_unique<Instantiation>(emittingNow); // an instance, or a user of layouts: emitted again when they change
-  else if (onDemand && !definition.layouts.empty())
+  else if (onDemand && !ownOperator && !definition.layouts.empty())
     definition.emitted = std::make_unique<Instantiation>(Instantiation{onDemandNow.writer, {}, nullptr, currentModule, "", "", 0});
-  if (!ownItself && !definition.emitted && !definition.positions.empty())
+  if (!ownItself && !ownOperator && !definition.emitted && !definition.positions.empty())
     definition.emitted = std::make_unique<Instantiation>(onDemand ? Instantiation{onDemandNow.writer, {}, nullptr, currentModule, "", "", 0} : emittingNow);
   std::lock_guard lock(sh.definitionsMutex);
   sh.definitions[currentModule].push_back(std::move(definition));

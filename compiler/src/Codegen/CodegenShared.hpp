@@ -450,6 +450,10 @@ namespace codegen
     std::unordered_map<const Ty*, ClosureInfo> closures; // keyed by the lambda type (one per enclosing instantiation)
     std::unordered_map<const Ty*, ClosureWriter> closureWriters; // by the (unqualified) lambda type
     std::unordered_set<const Ty*> closuresEmitted;       // lambdas whose call operator is emitted (or being emitted)
+    // The lambdas written outside any function whose call operators a constant made (Emitter::emitOwnCallOperator), by the
+    // (unqualified) lambda type: the arguments of the template instance that made the closure, under which rebuildLLVM emits
+    // one again on its own when a layout it used, a body it inlined or a position it holds changed.
+    std::unordered_map<const Ty*, std::vector<std::pair<Decl*, const Ty*>>> ownCallOperators;
     NameKeySet lambdaInstances;     // call operators of generic lambdas emitted so far, by IR name
     NameSet requested;                                   // instantiated names queued or emitted
     FinalAnswers<const Ty*, StructInfo*> finalLayouts;   // complete (or failed) layouts, by any spelling of the class type

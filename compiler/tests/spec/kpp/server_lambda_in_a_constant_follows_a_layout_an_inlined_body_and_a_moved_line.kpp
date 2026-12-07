@@ -1,0 +1,118 @@
+// spec: a compile server's builds after each edit are what a build from scratch gives (docs/compile-speed.md, "The compile server"): a lambda written outside any function, its call operator made by the constant that holds it (a table's entry, a class template's static member), is emitted again on its own when a layout it used changes (a data member added before the one it returns the address of), a body it inlined is edited, or a line is added above the caller location it takes (until 2026-12-07 the server kept its code: the address of the member before, 7 for 2, the old body's 11 for 16, the old line; OpenTTD's tables of old savegames)
+// steps: incremental
+//--- step: the program
+struct Entry
+{
+  void* (*get)(void*) = nullptr;
+  i32 (*grow)(i32) = nullptr;
+  i32 (*at)() = nullptr;
+};
+private const Entry table[] = { { [] (void* p) -> void* { return &static_cast<Thing*>(p)->b; }, [] (i32 x) -> i32 { return twice(x) + 1; },
+                                  [] () -> i32 { return where(); } } };
+template <typename T> struct Table
+{
+  static constexpr void* (*get)(void*) = [] (void* p) -> void* { return &static_cast<T*>(p)->b; };
+};
+int main()
+{
+  Thing t;
+  std::println(*static_cast<i32*>(table[0].get(&t)), " ", *static_cast<i32*>(Table<Thing>::get(&t)), " ", table[0].grow(5), " ", table[0].at());
+  return 0;
+}
+// expect: 2 2 11 857
+//--- file: thing.kpp
+struct Thing
+{
+  i32 a = 1;
+  i32 b = 2;
+};
+i32 twice(i32 x) { return x * 2; }
+i32 where(std::CallerLocation here = caller) { return i32(here.line()) * 100 + i32(here.column()); }
+//--- step: a data member added before the one the lambdas return the address of
+struct Entry
+{
+  void* (*get)(void*) = nullptr;
+  i32 (*grow)(i32) = nullptr;
+  i32 (*at)() = nullptr;
+};
+private const Entry table[] = { { [] (void* p) -> void* { return &static_cast<Thing*>(p)->b; }, [] (i32 x) -> i32 { return twice(x) + 1; },
+                                  [] () -> i32 { return where(); } } };
+template <typename T> struct Table
+{
+  static constexpr void* (*get)(void*) = [] (void* p) -> void* { return &static_cast<T*>(p)->b; };
+};
+int main()
+{
+  Thing t;
+  std::println(*static_cast<i32*>(table[0].get(&t)), " ", *static_cast<i32*>(Table<Thing>::get(&t)), " ", table[0].grow(5), " ", table[0].at());
+  return 0;
+}
+// expect: 2 2 11 857
+//--- file: thing.kpp
+struct Thing
+{
+  i32 a = 1;
+  i32 c = 7;
+  i32 b = 2;
+};
+i32 twice(i32 x) { return x * 2; }
+i32 where(std::CallerLocation here = caller) { return i32(here.line()) * 100 + i32(here.column()); }
+//--- step: the body the second lambda inlines edited
+struct Entry
+{
+  void* (*get)(void*) = nullptr;
+  i32 (*grow)(i32) = nullptr;
+  i32 (*at)() = nullptr;
+};
+private const Entry table[] = { { [] (void* p) -> void* { return &static_cast<Thing*>(p)->b; }, [] (i32 x) -> i32 { return twice(x) + 1; },
+                                  [] () -> i32 { return where(); } } };
+template <typename T> struct Table
+{
+  static constexpr void* (*get)(void*) = [] (void* p) -> void* { return &static_cast<T*>(p)->b; };
+};
+int main()
+{
+  Thing t;
+  std::println(*static_cast<i32*>(table[0].get(&t)), " ", *static_cast<i32*>(Table<Thing>::get(&t)), " ", table[0].grow(5), " ", table[0].at());
+  return 0;
+}
+// expect: 2 2 16 857
+//--- file: thing.kpp
+struct Thing
+{
+  i32 a = 1;
+  i32 c = 7;
+  i32 b = 2;
+};
+i32 twice(i32 x) { return x * 3; }
+i32 where(std::CallerLocation here = caller) { return i32(here.line()) * 100 + i32(here.column()); }
+//--- step: a line added above the table
+struct Entry
+{
+  void* (*get)(void*) = nullptr;
+  i32 (*grow)(i32) = nullptr;
+  i32 (*at)() = nullptr;
+};
+// the table
+private const Entry table[] = { { [] (void* p) -> void* { return &static_cast<Thing*>(p)->b; }, [] (i32 x) -> i32 { return twice(x) + 1; },
+                                  [] () -> i32 { return where(); } } };
+template <typename T> struct Table
+{
+  static constexpr void* (*get)(void*) = [] (void* p) -> void* { return &static_cast<T*>(p)->b; };
+};
+int main()
+{
+  Thing t;
+  std::println(*static_cast<i32*>(table[0].get(&t)), " ", *static_cast<i32*>(Table<Thing>::get(&t)), " ", table[0].grow(5), " ", table[0].at());
+  return 0;
+}
+// expect: 2 2 16 957
+//--- file: thing.kpp
+struct Thing
+{
+  i32 a = 1;
+  i32 c = 7;
+  i32 b = 2;
+};
+i32 twice(i32 x) { return x * 3; }
+i32 where(std::CallerLocation here = caller) { return i32(here.line()) * 100 + i32(here.column()); }

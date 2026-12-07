@@ -2704,6 +2704,8 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
           owners.insert(d.name);
           globalsAgain.push_back(g->second);
         }
+        else if (d.closure && d.owner == d.name && sh.ownCallOperators.count(d.closure))
+          owners.insert(d.name); // (a call operator a constant made: emitted again on its own, as the definitions go below)
         else
         {
           out.declined = d.name + " holds a source position an edit moved, and nothing emits it again on its own";
@@ -3113,7 +3115,17 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   for (unsigned k = 0; k < sh.moduleCount; ++k)
     for (const Shared::Definition& d : sh.definitions[k])
     {
-      if (!d.emitted || owners.holdsOwnerOf(d))
+      if (!d.emitted)
+      {
+        // A call operator a constant made (Emitter::emitOwnCallOperator), its own owner and no record of an emission: emitted
+        // again on its own (as the definitions go below) when a layout it used changed or a body it inlined was edited.
+        if (d.closure && !owners.holdsOwnerOf(d) && sh.ownCallOperators.count(d.closure) &&
+            ((!droppedLayouts.empty() && usesDropped(d)) ||
+             std::any_of(d.inlined.begin(), d.inlined.end(), [&](const FunctionDecl* body) { return edited.count(body) != 0 || rechecked.count(body) != 0; })))
+          owners.insert(d.owner);
+        continue;
+      }
+      if (owners.holdsOwnerOf(d))
         continue;
       bool local = madeOfLocals(d);
       bool forOld = local && ((oldWriters && d.asked.hasLambda) || goneIn(d)) && forOldClosure(*d.emitted);
@@ -3324,6 +3336,10 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     const Ty* callType;
   };
   std::vector<Operator> operators;
+  // The call operators a constant made (Shared::ownCallOperators) whose definitions go: emitted again on their own, as they were
+  // made, their closures the types they were.
+  std::vector<const Ty*> ownOperators;
+  std::unordered_set<const Ty*> ownOperatorClosures;
   // The functions the dropped texts name that are defined and no program function: one of them made on demand may have lost its
   // last naming (a call the edit took out), which the texts emitted now say (unreachedOnDemand, once they are).
   NameKeySet lost;
@@ -3358,7 +3374,12 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         {
           // (not the old lambda's of a writer emitted again: the new lambda's operator is emitted by its first use)
           auto writer = sh.closureWriters.find(defs[i].closure);
-          if (writer == sh.closureWriters.end() || !owners.count(writer->second.writtenIn))
+          if (sh.ownCallOperators.count(defs[i].closure))
+          {
+            if (ownOperatorClosures.insert(defs[i].closure).second)
+              ownOperators.push_back(defs[i].closure);
+          }
+          else if (writer == sh.closureWriters.end() || !owners.count(writer->second.writtenIn))
             operators.push_back({defs[i].name, defs[i].closure, defs[i].callType});
         }
         was.definitions.push_back(std::move(defs[i].text));
@@ -3470,7 +3491,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         (writer != sh.closureWriters.end() && owners.holds(writer->second.writtenIn, writer->second.writtenInHash, writer->second.writtenInHashed))) // (a generic lambda's operators are instances: by its writer)
     {
       sh.closuresEmitted.erase(t);
-      if (writer == sh.closureWriters.end() || !sameClosures.count(writer->second.writtenIn))
+      if (!ownOperatorClosures.count(t) && (writer == sh.closureWriters.end() || !sameClosures.count(writer->second.writtenIn)))
         droppedTypes.insert(t);
     }
   // So do the class instances the resolver took out (no one asks for them now: `Boxed<int>` after an
@@ -3608,7 +3629,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         level.push_back(std::move(item));
       holding.erase(it);
     }
-    if (level.empty() && (depth > 0 || operators.empty()))
+    if (level.empty() && (depth > 0 || (operators.empty() && ownOperators.empty())))
     {
       if (holding.empty())
         break;
@@ -3651,6 +3672,25 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         catch (Emitter::Unsupported&)
         {
           out.declined = "the call operator " + o.name + " could not be emitted";
+          return out;
+        }
+        ++out.emittedAgain;
+      }
+    if (depth == 0)
+      for (const Ty* t : ownOperators)
+      {
+        std::vector<std::pair<Decl*, const Ty*>> instance = sh.ownCallOperators.at(t);
+        bool emitted = false;
+        try
+        {
+          emitted = emitters[0]->emitOwnCallOperator(t, instance, emitters[0]->lambdaOf(t));
+        }
+        catch (Emitter::Unsupported&)
+        {
+        }
+        if (!emitted)
+        {
+          out.declined = "the call operator of a constant's lambda (" + e.types.toString(t, &e.symbols) + ") could not be emitted again";
           return out;
         }
         ++out.emittedAgain;

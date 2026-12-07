@@ -1,0 +1,42 @@
+// spec: a compile server's builds after each edit are what a build from scratch gives (docs/compile-speed.md, "The compile server"), with --debug-info: a line added above a lambda written in a constant's initializer (a table's entry, whose call operator the constant makes) moves its call operator's debug lines (its DISubprogram's, its statements' locations), emitted again for them (until 2026-12-07 the server kept them: what it wrote was not a build from scratch's)
+// steps: incremental
+// kpp: --debug-info
+//--- step: the program
+struct Entry
+{
+  i32 (*apply)(i32) = nullptr;
+};
+private const Entry entries[] = { Entry{[] (i32 x) -> i32 { return x * 2; }} };
+int main()
+{
+  std::println(entries[0].apply(4));
+  return 0;
+}
+// expect: 8
+//--- step: a line added above the table
+// the entries
+struct Entry
+{
+  i32 (*apply)(i32) = nullptr;
+};
+private const Entry entries[] = { Entry{[] (i32 x) -> i32 { return x * 2; }} };
+int main()
+{
+  std::println(entries[0].apply(4));
+  return 0;
+}
+// expect: 8
+//--- step: another one
+// the entries
+// of a table
+struct Entry
+{
+  i32 (*apply)(i32) = nullptr;
+};
+private const Entry entries[] = { Entry{[] (i32 x) -> i32 { return x * 2; }} };
+int main()
+{
+  std::println(entries[0].apply(4));
+  return 0;
+}
+// expect: 8

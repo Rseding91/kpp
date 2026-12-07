@@ -1341,7 +1341,17 @@ auto codegen::Emitter::emitOwnCallOperator(const Ty* t, const std::vector<std::p
       return true;
   }
   ClosureInfo info = closureFor(t, at);
-  // Not the function or global being emitted's: what it inlines and the positions it holds are its own.
+  // Not the function or global being emitted's: its own, as an operator emitted on demand is (Shared::Definition::closure). What
+  // it inlines, the positions it holds and the layouts it uses are its definition's, and an edit that changes one of them emits
+  // it again on its own (rebuildLLVM), under the arguments recorded here (Shared::ownCallOperators). Until 2026-12-07 it recorded
+  // no layouts (no owner: noteLayout noted none), nor what it inlined or the positions it held, and a compile server kept its
+  // code: a data member added to a class before the member it returns the address of left it at the old member, silently
+  // (OpenTTD's tables of old savegames, `static_cast<Vehicle *>(b)->progress`: 7 for 2 in kpp/server_lambda_in_a_constant_
+  // follows_a_layout_an_inlined_body_and_a_moved_line).
+  {
+    auto lock = sharedLock();
+    sh.ownCallOperators[t] = instance;
+  }
   struct Restore
   {
     ~Restore()
@@ -1349,21 +1359,40 @@ auto codegen::Emitter::emitOwnCallOperator(const Ty* t, const std::vector<std::p
       e.owner = std::move(owner);
       e.inlinedNow = std::move(inlined);
       e.positionsNow = std::move(positions);
+      e.layoutsNow = std::move(layouts);
       e.onDemandNow = std::move(onDemand);
+      e.currentFunction = function;
     }
 
     Emitter& e;
     std::string owner;
     std::vector<const FunctionDecl*> inlined;
     std::vector<std::pair<const ParsedFile*, uint32_t>> positions;
+    std::vector<const Ty*> layouts;
     OnDemand onDemand;
-  } restore{*this, owner, std::move(inlinedNow), std::move(positionsNow), onDemandNow};
+    FunctionDecl* function;
+  } restore{*this, owner, std::move(inlinedNow), std::move(positionsNow), std::move(layoutsNow), onDemandNow, currentFunction};
   inlinedNow.clear();
   positionsNow.clear();
-  owner.clear();
-  onDemandNow = OnDemand{};
+  layoutsNow.clear();
+  const Ty* callTy = types.function(t->inner ? t->inner : types.voidType(), t->args, false);
+  owner = info.functionName;
+  onDemandNow = {info.functionName, t, callTy, nullptr}; // (no writer: no function's emission makes it again)
+  // Its line (--debug-info: its DISubprogram's, its statements' locations) is a position it holds: a line moved above it emits it
+  // again, as a moved line emits again the function a lambda is written in (rebuildLLVM's positions' pass).
+  if (sh.debugInfo && l->closure && l->closure->file)
+  {
+    ParsedFile* file = currentFile;
+    currentFile = l->closure->file;
+    lineColumnOf(l->token);
+    currentFile = file;
+  }
+  // Written outside any function, it is in none: not in the function whose use of the constant emitted it first, nor in the
+  // one a compile server's emitter emitted last (a caller location's function in its body: rebuildLLVM's emission of it again
+  // named the function emitted before it, kpp/server_lambda_in_a_constant_follows_a_layout_an_inlined_body_and_a_moved_line).
+  currentFunction = nullptr;
   NameHome home(*this, lambdaHome(l, info.functionName));
-  emitLambda(l, t, types.function(t->inner ? t->inner : types.voidType(), t->args, false), info.functionName, inTemplate ? &args : nullptr);
+  emitLambda(l, t, callTy, info.functionName, inTemplate ? &args : nullptr);
   return true;
 }
 
