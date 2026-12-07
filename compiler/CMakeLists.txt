@@ -158,11 +158,13 @@ else()
   target_link_options(kpp PRIVATE -rdynamic)
 endif()
 
-# LLVM's back end inside kpp (src/backend.cpp, docs/codegen-speed.md): KPP_LLVM_DIR names the
-# official clang+llvm-19.1.7 release's lib and include, as compiler/llvm.ps1 unpacks them. Without
-# it kpp runs clang per module as before.
+# LLVM's back end inside kpp (src/backend.cpp): KPP_LLVM_DIR names LLVM 19's lib and include: on
+# Windows the official clang+llvm-19.1.7 release, as compiler/llvm.ps1 unpacks it; on Linux the
+# distribution's LLVM 19 (Ubuntu's llvm-19-dev: /usr/lib/llvm-19; the official release's static
+# libraries are LLVM bitcode, for its own ThinLTO, which no other linker takes). Without it kpp runs
+# clang per module.
 set(KPP_LLVM_DIR "" CACHE PATH "LLVM (lib and include) for the in-process back end; empty: none")
-if (KPP_LLVM_DIR)
+if (KPP_LLVM_DIR AND WIN32)
   # The release's static libraries (not its DLLs' import libraries: LLVM-C, LTO, Remarks); the linker
   # takes what the back end uses. (Its CMake package names its tools in bin\, which kpp needs not.)
   file(GLOB kpp_llvm_libs "${KPP_LLVM_DIR}/lib/LLVM*.lib")
@@ -174,5 +176,24 @@ if (KPP_LLVM_DIR)
   if (MSVC)
     # (LLVM's headers are not warning-free at /W4.)
     set_source_files_properties(src/backend.cpp src/irreader.cpp src/cppwriter.cpp PROPERTIES COMPILE_OPTIONS "/W0;/WX-")
+  endif()
+elseif (KPP_LLVM_DIR)
+  # Linux: LLVM's static libraries, in one group (their order: each other's), with what LLVM's Support
+  # links (zlib and zstd, statically, so that kpp needs no library the system may lack). (Not its CMake
+  # package, which wants the whole of LLVM's install.) kpp's files that derive from LLVM's classes compile
+  # without RTTI, as LLVM's default build does: then they need no typeinfo of LLVM's classes, which an LLVM
+  # built so has not (Ubuntu's has it).
+  file(GLOB kpp_llvm_libs "${KPP_LLVM_DIR}/lib/libLLVM*.a")
+  target_include_directories(kpp SYSTEM PRIVATE "${KPP_LLVM_DIR}/include")
+  target_compile_definitions(kpp PRIVATE KPP_WITH_LLVM)
+  target_link_libraries(kpp PRIVATE -Wl,--start-group ${kpp_llvm_libs} -Wl,--end-group -l:libzstd.a -l:libz.a rt m)
+  set_source_files_properties(src/backend.cpp src/irreader.cpp src/cppwriter.cpp PROPERTIES COMPILE_OPTIONS "-fno-rtti")
+  # TPDE (third_party/tpde), the back end KPP_BACKEND=tpde selects: x86-64 ELF only.
+  if (CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
+    include(third_party/tpde/tpde.cmake)
+    target_sources(kpp PRIVATE src/elfmerge.cpp src/tpdedwarf.cpp)
+    set_source_files_properties(src/tpdedwarf.cpp PROPERTIES COMPILE_OPTIONS "-fno-rtti")
+    target_compile_definitions(kpp PRIVATE KPP_WITH_TPDE)
+    target_link_libraries(kpp PRIVATE kpp_tpde_llvm)
   endif()
 endif()

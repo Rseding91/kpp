@@ -4,6 +4,7 @@ out/
 *.user
 *.exe
 *.ll
+!compiler/third_party/tpde/tpde-llvm/src/encode_template.ll
 *.obj
 *.o
 *.rsp

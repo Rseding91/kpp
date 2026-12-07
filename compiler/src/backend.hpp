@@ -4,8 +4,21 @@
 // it (the same -O0 pipeline, the same target options), without writing the IR to a file or starting a
 // process. Built only when CMake is given LLVM (KPP_LLVM_DIR); otherwise inProcessBackend() is false
 // and the driver runs clang per module as before.
+#include <atomic>
+#include <cstddef>
 #include <string>
 #include <string_view>
+
+// What KPP_BACKEND=tpde's modules came to, for the build's summary line: the functions TPDE compiled and those LLVM
+// did, the modules TPDE compiled again (it had failed on a function, which went to LLVM), and the modules LLVM
+// compiled whole (TPDE failed on the module itself: a global it does not take).
+struct TpdeCounts
+{
+  std::atomic<size_t> tpdeFunctions{0};
+  std::atomic<size_t> llvmFunctions{0};
+  std::atomic<size_t> again{0};
+  std::atomic<size_t> wholeModules{0};
+};
 
 struct BackendOptions
 {
@@ -13,10 +26,17 @@ struct BackendOptions
                        // `.file` symbol, and the text is written there only when LLVM fails on it
   unsigned module = 0; // its number, for the messages
   bool functionSections = true; // -ffunction-sections -fdata-sections: not in an --incremental-link build (main.cpp)
+  // KPP_BACKEND=tpde (a debug build for Linux x86-64): TPDE compiles the module's functions, LLVM those TPDE does not
+  // take, and the two objects are one (backend.cpp, elfmerge.cpp); counts, where given, adds up what each compiled.
+  bool tpde = false;
+  TpdeCounts* counts = nullptr;
 };
 
 // Whether this kpp was built with LLVM's back end in it.
 bool inProcessBackend();
+
+// Whether this kpp was built with TPDE in it (third_party/tpde: Linux x86-64 with LLVM), for KPP_BACKEND=tpde.
+bool tpdeBackend();
 
 // The object file for module text ir (textual LLVM IR, followed by a 0 byte as a std::string's text
 // is: kpp's reader of its IR reads up to it), in object; false with error set when the IR is rejected

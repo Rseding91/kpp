@@ -1,0 +1,38 @@
+// spec: under KPP_BACKEND=tpde (CI's linux_tpde) a debug build's function TPDE does not take (one with vector values: SSE's __m128i) is LLVM's, in its module beside TPDE's functions: TPDE's code calls it and it calls TPDE's, across the module's two objects, and a template's instance folded into another (an alias of it) is defined by the object that defines the one kept, LLVM's or TPDE's (`9 10 12 14 8`)
+// arch: x86_64 (x86's SSE: intrin.h, which another processor's C headers refuse)
+extern "C" import "intrin.h";
+
+struct Meters
+{
+  i32 value = 0;
+};
+
+struct Seconds
+{
+  i32 value = 0;
+};
+
+template<typename T>
+i32 doubled(T x) { return x.value * 2; }
+
+// LLVM's: one of its instances folded into the other, which TPDE's main calls by both names
+template<typename T>
+i32 plusFive(T x)
+{
+  __m128i sum = _mm_add_epi32(_mm_set1_epi32(x.value), _mm_set1_epi32(5));
+  return _mm_cvtsi128_si32(sum);
+}
+
+// LLVM's, calling TPDE's doubled<Seconds>, folded into doubled<Meters>
+i32 tripledPlusFive(Seconds x)
+{
+  __m128i sum = _mm_add_epi32(_mm_set1_epi32(x.value + doubled(x)), _mm_set1_epi32(5));
+  return _mm_cvtsi128_si32(sum);
+}
+
+i32 main()
+{
+  std::println(plusFive(Meters{4}), " ", plusFive(Seconds{5}), " ", doubled(Meters{6}), " ", doubled(Seconds{7}), " ",
+               tripledPlusFive(Seconds{1}));
+  return 0;
+}

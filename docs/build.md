@@ -19,9 +19,18 @@ interrupted build"). The object a module's new text replaces is kept, under its 
 `EXE.versions` beside the executable, so that an edit taken back, or made again, takes its modules'
 objects from there instead of compiling them (each module keeps its last four, all of them together no
 more than the build's own objects take; CI's linux_host "an edit taken back takes its earlier objects").
-A debug build for Windows (windows or windows-gnu) compiles its modules in
-kpp, with LLVM's back end linked in (src/backend.cpp, docs/codegen-speed.md), when kpp was built
-with it; every other build runs the bundled clang per module on its `.N.ll` file. In kpp, a module's
+A debug build for Windows (windows or windows-gnu) or Linux compiles its modules in kpp, with LLVM's
+back end linked in (src/backend.cpp, docs/codegen-speed.md), when kpp was built with it (CMake's
+`KPP_LLVM_DIR`: on Windows the official clang+llvm release compiler\llvm.ps1 unpacks, on Linux the
+distribution's LLVM 19, Ubuntu's `llvm-19-dev` in /usr/lib/llvm-19); every other build runs the bundled
+clang per module on its `.N.ll` file, as `KPP_BACKEND=clang` has every build do. In a Linux x86-64 kpp
+built so, `KPP_BACKEND=tpde` has TPDE (compiler/third_party/tpde) compile a debug build's functions, in
+one pass over each module, and LLVM only the functions TPDE does not take (vector types, LLVM's x86
+intrinsics, inline assembly but an empty one, `nop`, `pause` and `int3`), each function and global
+variable in a section of its own, as clang's; kpp merges the two objects of a module (src/elfmerge.cpp)
+and writes the DWARF of TPDE's functions itself (src/tpdedwarf.cpp: lines, lexical blocks, parameters
+and locals, types, global variables), which gdb reads as it reads LLVM's. The build's report counts the
+functions each compiled (`TPDE N functions, LLVM M`). In kpp, a module's
 text is read by kpp's own reader of its IR (src/irreader.cpp), which makes the module LLVM's parser makes
 in under half its time (design.md, section 2); `KPP_IR_READER=llvm` has LLVM's parser read it instead,
 and `KPP_IR_READER=check` reads it both ways and fails the module where the two differ. Either way
@@ -2011,6 +2020,9 @@ or on the runner named by the repository variable `KPP_CI_RUNNER`, as parallel j
   and packages kpp's Linux release. Until 2026-11-08 one job ran the build, the spec and its release
   one after another, 19 to 26 minutes, every other job ending by 9. Their tools are
   .github/actions/linux-tools.
+- **linux_tpde:** kpp built with Ubuntu's LLVM 19 (llvm-19-dev's static libraries) and so with TPDE in
+  it, which no release has; hello world built with `KPP_BACKEND=tpde` (its report counts no function
+  LLVM compiled), then the spec with `KPP_BACKEND=tpde`, without and with `--debug-info`.
 - **macos_host:** kpp on a Mac (macos-15, Apple Silicon, Xcode 16.4, 3 CPUs), built with Apple's clang, its
   programs with Homebrew's llvm@19 and lld@19 (KPP_CLANG): hello world, the C library project, `--toolchain
   xcode`, Objective-C and frameworks, a universal executable, iOS, the compile server, the language server

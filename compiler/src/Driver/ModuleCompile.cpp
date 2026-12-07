@@ -642,16 +642,33 @@ void runCodegen(Build& build)
   };
   std::vector<ModuleFailure> moduleFailures;
   std::mutex moduleFailuresMutex;
-  // LLVM's back end in this process when kpp has it (src/backend.cpp, docs/codegen-speed.md): a
-  // debug build's module for Windows (windows or windows-gnu, with --debug-info too) compiled from
-  // its text in memory, no IR file written, no clang started. Its objects are clang's apart from
-  // what names the compiler in CodeView (S_COMPILE3's back-end version, LF_BUILDINFO's tool and
-  // command line, which kpp leaves empty). A release build (ThinLTO, lld), Linux and --clang-flags
-  // (their objects not compared with clang's) stay clang's; so does any build with
-  // KPP_BACKEND=clang (the comparison).
+  // LLVM's back end in this process when kpp has it (src/backend.cpp): a debug build's module for Windows
+  // (windows or windows-gnu, with --debug-info too) or Linux compiled from its text in memory, no IR file
+  // written, no clang started. Its objects are clang's, Windows' apart from what names the compiler (CodeView's
+  // S_COMPILE3 back-end version and LF_BUILDINFO's tool and command line, which kpp leaves empty). A release
+  // build (ThinLTO, lld), the other targets and --clang-flags (their objects not compared with clang's) stay
+  // clang's; so does any build with KPP_BACKEND=clang (the comparison).
   const char* backendChoice = getenv("KPP_BACKEND");
-  bool inProcess = inProcessBackend() && !options.optimize && options.target.windows() && options.clangFlags.empty() && !options.viaCpp &&
-                   !(backendChoice && std::string(backendChoice) == "clang");
+  bool inProcess = inProcessBackend() && !options.optimize && (options.target.windows() || options.target.os == Target::Os::Linux) &&
+                   options.clangFlags.empty() && !options.viaCpp && !(backendChoice && std::string(backendChoice) == "clang");
+  // A module's text as its target takes it (forTarget), before its hash: what clang compiles, and what the back end
+  // in this process compiles for Linux. (Windows' functions have their unwind tables without the attribute.)
+  const bool textForTarget = !inProcess || !options.target.windows();
+  // KPP_BACKEND=tpde: TPDE compiles the modules LLVM's back end in this process would for Linux x86-64 (a debug build:
+  // backend.cpp, third_party/tpde), LLVM the functions TPDE does not take; any other build is as without it, which the
+  // report says. Its objects are not LLVM's, so their hash says which made them.
+  const bool tpdeAsked = backendChoice && std::string(backendChoice) == "tpde";
+  if (tpdeAsked && !tpdeBackend())
+  {
+    fprintf(stderr, "error: KPP_BACKEND=tpde: this kpp was built without TPDE (CMake's KPP_LLVM_DIR on Linux x86-64 builds it in)\n");
+    codegenExit = 1;
+    return;
+  }
+  const bool tpde = tpdeAsked && inProcess && options.target.os == Target::Os::Linux && !options.target.arm64();
+  if (tpdeAsked && !tpde)
+    report("note: KPP_BACKEND=tpde: TPDE compiles a debug build for linux x86-64 without --clang-flags; this one is %s\n",
+           inProcess ? "LLVM's" : "clang's");
+  TpdeCounts tpdeCounts;
   // KPP_TEST_BROKEN_MODULE=K (run_tests' "rejected module"): module K gets a function LLVM's verifier
   // rejects (a use its definition does not dominate), as an IR bug of kpp's would be.
   // KPP_TEST_BROKEN_ASM=K: module K gets an instruction the assembler rejects, which the verifier
@@ -685,7 +702,7 @@ void runCodegen(Build& build)
     // --verify-incremental reported the patched kept object "not what its compile gives", 2026-11-21)
     std::error_code cwdError;
     objectCacheFlags = targetFlags(options) + " " + compileFlags + " " + options.clangFlags + (functionSections ? " sections" : " no-sections") + (options.viaCpp ? " via-cpp" : "") +
-                       (options.target.mac() ? " compact-unwind-non-canonical" : "") + " in " + std::filesystem::current_path(cwdError).string();
+                       (options.target.mac() ? " compact-unwind-non-canonical" : "") + (tpde ? " tpde" : "") + " in " + std::filesystem::current_path(cwdError).string();
   }
   std::vector<std::string> objectCacheKeys(outputModules);
   std::atomic<int> sharedHits{0};
@@ -718,6 +735,9 @@ void runCodegen(Build& build)
       h = (h ^ 0xff) * 1099511628211ull;
     if (options.viaCpp) // (an object made through C++ is not the one made from the IR, nor one another kpp wrote)
       for (unsigned char c : "via-cpp " + objectcache::stamp(compilerPath()))
+        h = (h ^ c) * 1099511628211ull;
+    if (tpde) // (TPDE is this kpp's own copy, patched with it: another kpp may compile the same text otherwise)
+      for (unsigned char c : "tpde " + objectcache::stamp(compilerPath()))
         h = (h ^ c) * 1099511628211ull;
     hashText = std::to_string(h);
     std::error_code ec;
@@ -817,6 +837,8 @@ void runCodegen(Build& build)
     backend.path = llPath;
     backend.module = unsigned(k);
     backend.functionSections = functionSections;
+    backend.tpde = tpde;
+    backend.counts = &tpdeCounts;
     bool compiled = compileModule(text, backend, object, error);
     if (compiled && !writeFile(objects[k], object))
       error = "cannot write " + objects[k];
@@ -854,6 +876,8 @@ void runCodegen(Build& build)
         backEnd->push([&, k, text = std::move(text)]() mutable
         {
           std::string hashText;
+          if (textForTarget)
+            forTarget(text, options);
           if (!unchangedObject(k, text, level, hashText, true))
             compileInProcess(k, text, hashText);
         }, true, weight);
@@ -1221,7 +1245,7 @@ void runCodegen(Build& build)
       return;
     }
     std::string hashText;
-    if (!inProcess)
+    if (textForTarget)
       forTarget(cg.modules[k], options); // (before its hash: an object made without them is made again)
     // A text that changed only in its lines (an edit moved them: debug lines, assert lines): the kept object's line tables and
     // assert lines patched, as the edit's line maps say (kovarex, 2026-11-10), its hash file written once it is.
@@ -1332,6 +1356,14 @@ void runCodegen(Build& build)
   if (int patched = patchedObjects.load())
     logBuildNote(std::to_string(patched) + " object(s) of modules whose lines alone changed patched, not compiled");
   std::string during = backEnd ? ", " + std::to_string(backEnd->duringCodegen()) + " during codegen" : ""; // (step 4's P2)
+  if (tpde) // (what TPDE and LLVM compiled: KPP_BACKEND=tpde)
+  {
+    during += "; TPDE " + std::to_string(tpdeCounts.tpdeFunctions.load()) + " functions, LLVM " + std::to_string(tpdeCounts.llvmFunctions.load());
+    if (size_t again = tpdeCounts.again.load())
+      during += ", " + std::to_string(again) + " module(s) compiled again for functions TPDE failed on";
+    if (size_t whole = tpdeCounts.wholeModules.load())
+      during += ", " + std::to_string(whole) + " module(s) whole by LLVM";
+  }
   // A module clang or LLVM rejected is an error of the build whatever --quiet says, with what it said
   // (its first lines): with --keep-going the link goes on without its object and reports what it
   // would have defined, which names no cause.

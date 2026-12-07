@@ -4,6 +4,8 @@
 
 bool inProcessBackend() { return false; }
 
+bool tpdeBackend() { return false; }
+
 bool compileModule(std::string_view, const BackendOptions&, std::string&, std::string& error)
 {
   error = "this kpp was built without LLVM's back end (CMake's KPP_LLVM_DIR)";
@@ -13,11 +15,18 @@ bool compileModule(std::string_view, const BackendOptions&, std::string&, std::s
 #else
 
 #include "irreader.hpp"
+#ifdef KPP_WITH_TPDE
+#include "elfmerge.hpp"
+#include "tpdedwarf.hpp"
+#include "tpde-llvm/LLVMCompiler.hpp"
+#include <unordered_set>
+#endif
 #include "llvm/Analysis/TargetLibraryInfo.h"
 #include "llvm/CodeGen/MachineFunctionPass.h"
 #include "llvm/CodeGen/MachineInstrBuilder.h"
 #include "llvm/CodeGen/TargetInstrInfo.h"
 #include "llvm/CodeGen/TargetSubtargetInfo.h"
+#include "llvm/IR/DebugInfoMetadata.h"
 #include "llvm/IR/DiagnosticInfo.h"
 #include "llvm/IR/DiagnosticPrinter.h"
 #include "llvm/IR/InlineAsm.h"
@@ -43,11 +52,18 @@ bool compileModule(std::string_view, const BackendOptions&, std::string&, std::s
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <vector>
 
 bool inProcessBackend() { return true; }
+
+#ifdef KPP_WITH_TPDE
+bool tpdeBackend() { return true; }
+#else
+bool tpdeBackend() { return false; }
+#endif
 
 namespace
 {
@@ -364,6 +380,278 @@ namespace
             "\n  kpp's reader:  " + std::string(lineAt(read, start).substr(0, 400));
     return nullptr;
   }
+
+  // LLVM's object of module (the whole module, or with KPP_BACKEND=tpde the functions TPDE does not take): clang's -O0
+  // pipeline and its code generator, kpp's passes among it (ObjectPasses).
+  bool emitWithLLVM(llvm::Module& module, llvm::TargetMachine& machine, const llvm::Triple& triple, const Diagnostics& diagnostics,
+                    std::string& object, std::string& error)
+  {
+    // clang's -O0 pipeline: the always-inliner (kpp's alwaysinline functions) and what else it runs.
+    {
+      llvm::LoopAnalysisManager loops;
+      llvm::FunctionAnalysisManager functions;
+      llvm::CGSCCAnalysisManager cgscc;
+      llvm::ModuleAnalysisManager modules;
+      llvm::PassBuilder builder(&machine);
+      builder.registerModuleAnalyses(modules);
+      builder.registerCGSCCAnalyses(cgscc);
+      builder.registerFunctionAnalyses(functions);
+      builder.registerLoopAnalyses(loops);
+      builder.crossRegisterProxies(loops, functions, cgscc, modules);
+      llvm::ModulePassManager pipeline = builder.buildO0DefaultPipeline(llvm::OptimizationLevel::O0);
+      pipeline.run(module, modules);
+    }
+    llvm::SmallVector<char, 0> buffer;
+    llvm::raw_svector_ostream out(buffer);
+    llvm::legacy::PassManager codegen;
+    codegen.add(new llvm::TargetLibraryInfoWrapperPass(llvm::TargetLibraryInfoImpl(triple)));
+    // (DisableVerify: the module was verified above.)
+    ObjectPasses passes(codegen);
+    if (machine.addPassesToEmitFile(passes, out, nullptr, llvm::CodeGenFileType::ObjectFile, /*DisableVerify*/ true))
+    {
+      error = "the target cannot emit an object file";
+      return false;
+    }
+    codegen.run(module);
+    if (!diagnostics.errors.empty())
+    {
+      error = diagnostics.errors;
+      return false;
+    }
+    object.assign(buffer.data(), buffer.size());
+    return true;
+  }
+
+#ifdef KPP_WITH_TPDE
+  // KPP_BACKEND=tpde: TPDE (third_party/tpde), a back end of one pass over the IR, compiles the module's functions and
+  // LLVM the few TPDE does not take; the two objects are merged into one (elfmerge.cpp).
+
+  // A function TPDE is left none of, known before it tries:
+  // - one with vector values: TPDE takes some, but splits most into their elements; the game made its seed-12345 map with
+  //   20% more CPU time than LLVM's build where its 153 such functions were TPDE's, 5% with them LLVM's (2026-12-07);
+  // - inline asm other than what TPDE writes itself (none, a nop, pause, int3: kpp's spin waits), and x86's own
+  //   intrinsics, which it takes none of.
+  // (Any other function TPDE fails on goes to LLVM too: compileWithTpde.)
+  bool beyondTpde(const llvm::Function& function)
+  {
+    auto vector = [](const llvm::Value* value) { return value->getType()->isVectorTy(); };
+    for (const llvm::Argument& argument : function.args())
+      if (vector(&argument))
+        return true;
+    if (function.getReturnType()->isVectorTy())
+      return true;
+    for (const llvm::BasicBlock& block : function)
+      for (const llvm::Instruction& instruction : block)
+        if (vector(&instruction) || llvm::any_of(instruction.operands(), [&](const llvm::Use& operand) { return vector(operand.get()); }))
+          return true;
+        else if (const auto* call = llvm::dyn_cast<llvm::CallBase>(&instruction))
+        {
+          if (const auto* inlineAsm = llvm::dyn_cast<llvm::InlineAsm>(call->getCalledOperand()))
+          {
+            llvm::StringRef text = inlineAsm->getAsmString();
+            if (!call->getType()->isVoidTy() || call->arg_size() != 0 || !(text.empty() || text == "nop" || text == "pause" || text == "int3"))
+              return true;
+          }
+          else if (const llvm::Function* callee = call->getCalledFunction(); callee && callee->getName().starts_with("llvm.x86."))
+            return true;
+        }
+    return false;
+  }
+
+  // The module as TPDE and LLVM both take it, so that the halves agree:
+  // - "\1name", a C declaration's asm label (glibc's __isoc23_strtol): LLVM's mangler writes `name`, TPDE would write
+  //   the \1. Where the module declares `name` too, the two declarations are one.
+  // - a global variable without `align` (kpp writes none) at the data layout's preferred alignment, where LLVM places it:
+  //   TPDE places it at 1 (a std::mutex so placed made futex fail).
+  // - a private value internal: each half's object then names it in its symbol table (LLVM names no private one), where
+  //   the other half's reference to it finds it (elfmerge's localNames).
+  bool prepareForTpde(llvm::Module& module, std::string& error)
+  {
+    std::vector<llvm::GlobalValue*> labelled;
+    for (llvm::GlobalValue& value : module.global_values())
+      if (value.getName().starts_with("\1"))
+        labelled.push_back(&value);
+    for (llvm::GlobalValue* value : labelled)
+    {
+      std::string name = value->getName().drop_front(1).str();
+      llvm::GlobalValue* existing = module.getNamedValue(name);
+      if (!existing)
+      {
+        value->setName(name);
+        continue;
+      }
+      if (!value->isDeclaration() || !existing->isDeclaration() || value->getValueID() != existing->getValueID())
+      {
+        error = "the module has both \"\\1" + name + "\" and \"" + name + "\", which TPDE cannot tell apart";
+        return false;
+      }
+      value->replaceAllUsesWith(existing);
+      value->eraseFromParent();
+    }
+    const llvm::DataLayout& layout = module.getDataLayout();
+    for (llvm::GlobalVariable& global : module.globals())
+      if (!global.getAlign() && !global.isDeclaration() && !global.hasAppendingLinkage())
+        global.setAlignment(layout.getPreferredAlign(&global));
+    for (llvm::GlobalValue& value : module.global_values())
+      if (value.hasPrivateLinkage())
+        value.setLinkage(llvm::GlobalValue::InternalLinkage);
+    return true;
+  }
+
+  // The module with only the bodies of the functions in llvmHalf and the aliases of those (TPDE's object has them
+  // undefined): the rest of what it defines declared (TPDE's object has it), and none of its appending variables (the
+  // constructor and destructor lists, llvm.used: TPDE's object has them). A value of local linkage declared so stays
+  // dso_local: the reference finds it in the same object.
+  void keepOnly(llvm::Module& module, const std::unordered_set<const llvm::Function*>& llvmHalf)
+  {
+    for (llvm::Function& function : module)
+      if (!function.isDeclaration() && !llvmHalf.count(&function))
+      {
+        bool local = function.hasLocalLinkage();
+        function.deleteBody();
+        function.setComdat(nullptr);
+        if (local)
+          function.setDSOLocal(true);
+      }
+    for (llvm::GlobalVariable& global : llvm::make_early_inc_range(module.globals()))
+    {
+      if (global.hasAppendingLinkage())
+      {
+        global.eraseFromParent();
+        continue;
+      }
+      if (global.isDeclaration())
+        continue;
+      bool local = global.hasLocalLinkage();
+      global.setInitializer(nullptr);
+      global.setLinkage(llvm::GlobalValue::ExternalLinkage);
+      global.setComdat(nullptr);
+      if (local)
+        global.setDSOLocal(true);
+    }
+    // (TPDE's object describes the module's global variables and the types the unit keeps: LLVM's, the functions alone)
+    for (llvm::GlobalVariable& global : module.globals())
+      global.eraseMetadata(llvm::LLVMContext::MD_dbg);
+    if (llvm::NamedMDNode* units = module.getNamedMetadata("llvm.dbg.cu"))
+      for (llvm::MDNode* node : units->operands())
+        if (auto* unit = llvm::dyn_cast<llvm::DICompileUnit>(node))
+        {
+          llvm::MDTuple* none = llvm::MDTuple::get(module.getContext(), {});
+          unit->replaceGlobalVariables(none);
+          unit->replaceRetainedTypes(none);
+          unit->replaceEnumTypes(none);
+        }
+    for (llvm::GlobalAlias& alias : llvm::make_early_inc_range(module.aliases()))
+    {
+      if (const auto* function = llvm::dyn_cast_or_null<llvm::Function>(alias.getAliaseeObject()); function && llvmHalf.count(function))
+        continue;
+      bool local = alias.hasLocalLinkage();
+      llvm::GlobalValue* declaration;
+      if (auto* type = llvm::dyn_cast<llvm::FunctionType>(alias.getValueType()))
+        declaration = llvm::Function::Create(type, llvm::GlobalValue::ExternalLinkage, alias.getAddressSpace(), "", &module);
+      else
+        declaration = new llvm::GlobalVariable(module, alias.getValueType(), false, llvm::GlobalValue::ExternalLinkage, nullptr, "", nullptr,
+                                               alias.getThreadLocalMode(), alias.getAddressSpace());
+      declaration->takeName(&alias);
+      alias.replaceAllUsesWith(declaration);
+      alias.eraseFromParent();
+      if (local)
+        declaration->setDSOLocal(true);
+    }
+  }
+
+  // Module's object (an x86-64 ELF target's): TPDE's, with LLVM's of the functions TPDE does not take (withLLVM: LLVM's
+  // object of a module) merged into it. A function TPDE fails on goes to LLVM with those, and TPDE compiles the module
+  // again; where TPDE fails on the module itself (a global it does not take), LLVM compiles it whole, which a warning
+  // says.
+  bool compileWithTpde(llvm::Module& module, const llvm::Triple& triple, const BackendOptions& options,
+                       const std::function<bool(llvm::Module&, std::string&, std::string&)>& withLLVM, std::string& object,
+                       std::string& error)
+  {
+    if (!prepareForTpde(module, error))
+      return false;
+    std::vector<std::string> localNames;
+    for (llvm::GlobalValue& value : module.global_values())
+      if (value.hasLocalLinkage())
+        localNames.push_back(value.getName().str());
+    std::vector<llvm::Function*> llvmHalf;
+    size_t functions = 0;
+    for (llvm::Function& function : module)
+      if (!function.isDeclaration())
+      {
+        ++functions;
+        if (beyondTpde(function))
+          llvmHalf.push_back(&function);
+      }
+    thread_local std::unique_ptr<tpde_llvm::LLVMCompiler> compiler;
+    if (!compiler)
+      compiler = tpde_llvm::LLVMCompiler::create(triple);
+    if (!compiler)
+    {
+      error = "TPDE compiles no " + triple.str();
+      return false;
+    }
+    // (LLVM's functions are declarations in TPDE's object: available_externally, which TPDE compiles none of)
+    std::vector<std::pair<llvm::Function*, llvm::GlobalValue::LinkageTypes>> linkages;
+    std::vector<uint8_t> tpdeObject;
+    for (unsigned round = 0;; ++round)
+    {
+      for (size_t i = linkages.size(); i < llvmHalf.size(); ++i)
+      {
+        linkages.emplace_back(llvmHalf[i], llvmHalf[i]->getLinkage());
+        llvmHalf[i]->setLinkage(llvm::GlobalValue::AvailableExternallyLinkage);
+      }
+      std::unique_ptr<tpde_llvm::DebugWriter> debug = tpdeDebugWriter(module); // (TPDE writes no DWARF of its own)
+      compiler->debug_writer = debug.get();
+      compiler->function_sections = options.functionSections;
+      bool compiled = compiler->compile_to_elf(module, tpdeObject);
+      compiler->debug_writer = nullptr;
+      if (compiled)
+        break;
+      size_t before = llvmHalf.size();
+      for (const std::string& name : compiler->failed_functions)
+        if (llvm::Function* failed = module.getFunction(name); failed && !failed->isDeclarationForLinker())
+          llvmHalf.push_back(failed);
+      if (llvmHalf.size() == before || round == 2)
+      {
+        for (auto [function, linkage] : linkages)
+          function->setLinkage(linkage);
+        fprintf(stderr, "%s: warning: TPDE failed on module %u as a whole; LLVM compiled it\n", options.path.c_str(), options.module);
+        if (options.counts)
+        {
+          options.counts->wholeModules += 1;
+          options.counts->llvmFunctions += functions;
+        }
+        return withLLVM(module, object, error);
+      }
+      if (options.counts)
+        options.counts->again += 1;
+    }
+    for (auto [function, linkage] : linkages)
+      function->setLinkage(linkage);
+    if (options.counts)
+    {
+      options.counts->tpdeFunctions += functions - llvmHalf.size();
+      options.counts->llvmFunctions += llvmHalf.size();
+    }
+    if (llvmHalf.empty())
+    {
+      object.assign(reinterpret_cast<const char*>(tpdeObject.data()), tpdeObject.size());
+      return true;
+    }
+    keepOnly(module, std::unordered_set<const llvm::Function*>(llvmHalf.begin(), llvmHalf.end()));
+    std::string llvmObject;
+    if (!withLLVM(module, llvmObject, error))
+      return false;
+    std::unordered_set<std::string_view> names(localNames.begin(), localNames.end());
+    if (!mergeElfObjects(std::string_view(reinterpret_cast<const char*>(tpdeObject.data()), tpdeObject.size()), llvmObject, names, object, error))
+    {
+      error = "TPDE's and LLVM's objects of the module do not merge: " + error;
+      return false;
+    }
+    return true;
+  }
+#endif
 }
 
 bool compileModule(std::string_view ir, const BackendOptions& options, std::string& object, std::string& error)
@@ -434,7 +722,7 @@ bool compileModule(std::string_view ir, const BackendOptions& options, std::stri
     targetOptions.UseInitArray = false;
     targetOptions.ExceptionModel = llvm::ExceptionHandling::WinEH;
   }
-  else
+  else if (parsed.isOSWindows())
   {
     // Visual Studio's: objects link.exe /INCREMENTAL can patch, and constructors run in the order
     // llvm.global_ctors lists them (.CRT$XCU). LLVM's default (UseInitArray false: the legacy .ctors
@@ -443,6 +731,8 @@ bool compileModule(std::string_view ir, const BackendOptions& options, std::stri
     targetOptions.MCOptions.MCIncrementalLinkerCompatible = true;
     targetOptions.UseInitArray = true;
   }
+  else
+    targetOptions.UseInitArray = true; // (Linux's .init_array, clang's -fuse-init-array there)
   const char* cpu = parsed.getArch() == llvm::Triple::x86_64 ? "x86-64" : parsed.isAArch64() ? "generic" : "";
   std::unique_ptr<llvm::TargetMachine> machine(
     target->createTargetMachine(triple, cpu, "", targetOptions, llvm::Reloc::PIC_, std::nullopt, llvm::CodeGenOptLevel::None));
@@ -457,40 +747,17 @@ bool compileModule(std::string_view ir, const BackendOptions& options, std::stri
     error = "kpp's data layout \"" + module->getDataLayoutStr() + "\" is not LLVM's for " + triple + ": \"" + layout + "\"";
     return false;
   }
-  // clang's -O0 pipeline: the always-inliner (kpp's alwaysinline functions) and what else it runs.
+#ifdef KPP_WITH_TPDE
+  if (options.tpde)
   {
-    llvm::LoopAnalysisManager loops;
-    llvm::FunctionAnalysisManager functions;
-    llvm::CGSCCAnalysisManager cgscc;
-    llvm::ModuleAnalysisManager modules;
-    llvm::PassBuilder builder(machine.get());
-    builder.registerModuleAnalyses(modules);
-    builder.registerCGSCCAnalyses(cgscc);
-    builder.registerFunctionAnalyses(functions);
-    builder.registerLoopAnalyses(loops);
-    builder.crossRegisterProxies(loops, functions, cgscc, modules);
-    llvm::ModulePassManager pipeline = builder.buildO0DefaultPipeline(llvm::OptimizationLevel::O0);
-    pipeline.run(*module, modules);
+    auto withLLVM = [&](llvm::Module& half, std::string& halfObject, std::string& halfError)
+    {
+      return emitWithLLVM(half, *machine, parsed, diagnostics, halfObject, halfError);
+    };
+    return compileWithTpde(*module, parsed, options, withLLVM, object, error);
   }
-  llvm::SmallVector<char, 0> buffer;
-  llvm::raw_svector_ostream out(buffer);
-  llvm::legacy::PassManager codegen;
-  codegen.add(new llvm::TargetLibraryInfoWrapperPass(llvm::TargetLibraryInfoImpl(parsed)));
-  // (DisableVerify: the module was verified above.)
-  ObjectPasses passes(codegen);
-  if (machine->addPassesToEmitFile(passes, out, nullptr, llvm::CodeGenFileType::ObjectFile, /*DisableVerify*/ true))
-  {
-    error = "the target cannot emit an object file";
-    return false;
-  }
-  codegen.run(*module);
-  if (!diagnostics.errors.empty())
-  {
-    error = diagnostics.errors;
-    return false;
-  }
-  object.assign(buffer.data(), buffer.size());
-  return true;
+#endif
+  return emitWithLLVM(*module, *machine, parsed, diagnostics, object, error);
 }
 
 #endif

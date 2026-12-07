@@ -815,6 +815,52 @@ jobs:
           chmod +x compiler/build/kpp
           python3 compiler/tests/spec/run_spec.py --jobs "$(nproc)" ${{ matrix.flags }}
 
+  # kpp with LLVM's back end and TPDE in it (compiler/third_party/tpde), built with Ubuntu's LLVM 19 (llvm-19-dev's
+  # static libraries; no release has it), and the back end KPP_BACKEND=tpde selects: TPDE compiles a debug build's
+  # functions, LLVM those it does not take. Hello world (its report counts no function LLVM compiled), then the spec
+  # with it, without and with --debug-info (the DWARF kpp writes for TPDE's functions).
+  linux_tpde:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      # The whole history, as linux_build's.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: ./.github/actions/linux-tools
+
+      # (apt with time limits, tried 3 times, as linux-tools' packages)
+      - name: LLVM 19's libraries
+        run: |
+          apt="-q -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30"
+          for attempt in 1 2 3; do
+            if timeout 300 sudo apt-get update $apt && timeout 600 sudo apt-get install -y $apt llvm-19-dev libzstd-dev zlib1g-dev; then break; fi
+            [ "$attempt" -lt 3 ] || { echo "apt-get failed 3 times"; exit 1; }
+            echo "apt-get attempt $attempt failed; again in 30 s"
+            sleep 30
+          done
+
+      - name: Build kpp with LLVM and TPDE
+        run: |
+          cmake -S compiler -B compiler/build -G Ninja -DCMAKE_C_COMPILER=clang-19 -DCMAKE_CXX_COMPILER=clang++-19 -DCMAKE_BUILD_TYPE=Release "-DCMAKE_EXE_LINKER_FLAGS=-static-libstdc++ -static-libgcc" -DKPP_LLVM_DIR=/usr/lib/llvm-19
+          cmake --build compiler/build
+          compiler/build/kpp --version
+
+      - name: hello world with TPDE
+        run: |
+          mkdir -p /tmp/tpde && cd /tmp/tpde
+          printf 'int main()\n{\n  std::println("hello from tpde");\n  return 0;\n}\n' > hello.kpp
+          KPP_BACKEND=tpde "$GITHUB_WORKSPACE/compiler/build/kpp" --exe hello hello.kpp | tee build.txt
+          grep -q "; TPDE [0-9]* functions, LLVM 0)" build.txt
+          [ "$(./hello)" = "hello from tpde" ]
+
+      - name: spec with TPDE
+        run: KPP_BACKEND=tpde python3 compiler/tests/spec/run_spec.py --jobs "$(nproc)"
+
+      - name: spec with TPDE, --debug-info
+        run: KPP_BACKEND=tpde python3 compiler/tests/spec/run_spec.py --jobs "$(nproc)" --debug-info
+
   linux_host:
     needs: linux_build
     runs-on: ubuntu-24.04
